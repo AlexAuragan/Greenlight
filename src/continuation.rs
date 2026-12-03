@@ -22,6 +22,10 @@ pub enum Frame {
     Deviation {
         outcome: Outcome,
     },
+    ParallelReview {
+        baseline: String,
+        jobs: Vec<crate::parallel_review::Job>,
+    },
     Manager,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -88,15 +92,34 @@ impl Store {
     }
     pub fn save_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
         let blob = crate::conversation_dump::save_message(self, &serde_json::to_value(cp)?)?;
+        let grouped = matches!(&cp.frame, Frame::ParallelReview { .. });
+        let tx = if grouped && self.db.is_autocommit() {
+            Some(self.db.unchecked_transaction()?)
+        } else {
+            None
+        };
         self.event(
             s,
             Some(&cp.step),
             "continuation.state",
             &serde_json::to_string(&Reference {
                 manager: cp.purpose == "manager",
-                blob: Some(blob),
+                blob: Some(blob.clone()),
             })?,
         )?;
+        if grouped {
+            // Archived readers retain this reference after the active slot
+            // closes; future trace pruning must follow it as well.
+            self.event(
+                s,
+                Some(&cp.step),
+                "parallel.review-snapshot",
+                &serde_json::json!({"blob":blob}).to_string(),
+            )?;
+        }
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(())
     }
     pub fn close_continuation(&self, s: &Session, manager: bool) -> Result<()> {
@@ -113,7 +136,15 @@ impl Store {
     }
 }
 impl Engine {
-    fn continuation_fingerprint(&self, s: &Session) -> Result<String> {
+    pub(crate) fn continuation_fingerprint(&self, s: &Session) -> Result<String> {
+        let workflow = crate::config::load_workflow(&self.root, &s.workflow)?;
+        self.continuation_fingerprint_for(s, &workflow)
+    }
+    pub(crate) fn continuation_fingerprint_for(
+        &self,
+        s: &Session,
+        workflow: &crate::config::LoadedWorkflow,
+    ) -> Result<String> {
         let scan = crate::workspace::scan(&self.root)?;
         let controls: Vec<_> = self
             .store
@@ -142,26 +173,49 @@ impl Engine {
                 )
             })
             .collect();
-        let workflow = crate::config::load_workflow(&self.root, &s.workflow)?;
         let mut definitions: Vec<_> = workflow.steps.values().collect();
         definitions.sort_by(|a, b| a.id.cmp(&b.id));
         // Budget changes authorize dispatch capacity, not different prepared messages.
         let mut checkpoint_config = self.cfg.clone();
         checkpoint_config.budgets = Default::default();
-        let bytes = serde_json::to_vec(&(
+        let mut bytes = serde_json::to_vec(&(
             s.workflow.as_str(),
             s.current_step.as_str(),
             s.goal.as_str(),
             scan.files,
             controls,
-            definitions,
+            &definitions,
             &self.cfg.provider.base_url,
             self.cfg.provider.max_tokens,
             &checkpoint_config,
             crate::agent_protocol::SYSTEM,
             crate::manager::system_prompt(),
         ))?;
+        if definitions
+            .iter()
+            .any(|step| step.kind == "parallel_review")
+        {
+            bytes.extend_from_slice(crate::parallel_review::SYSTEM.as_bytes());
+        }
         Ok(format!("{:x}", Sha256::digest(bytes)))
+    }
+    /// Save only at a confirmed coding boundary, never an unfinished tool.
+    pub(crate) fn checkpoint_interrupted_coding(
+        &self,
+        s: &Session,
+        step: &str,
+        model: &str,
+        messages: &[Value],
+        response: Option<(String, i64)>,
+    ) -> Result<()> {
+        self.store.ensure_no_pending_writes()?;
+        crate::sandbox_job::ensure_clean(&self.store.directory_fd)?;
+        *self.frame.borrow_mut() = Frame::Coding {
+            messages: messages.to_vec(),
+            response,
+        };
+        self.checkpoint(s, step, "coding", model, messages, None)?;
+        Ok(())
     }
     pub(crate) fn checkpoint(
         &self,
@@ -180,8 +234,35 @@ impl Engine {
         if matches!(frame, Frame::None) {
             return Ok(None);
         }
+        let previous = if purpose == "parallel-review" {
+            self.store
+                .pending_continuation(s, false)?
+                .filter(|cp| cp.purpose == purpose)
+        } else {
+            None
+        };
+        let fingerprint = match &frame {
+            Frame::ParallelReview { baseline, .. } => baseline.clone(),
+            _ => self.continuation_fingerprint(s)?,
+        };
         let cp = Checkpoint {
-            schema_version: 1,
+            // Older binaries must refuse new execution frames instead of
+            // replaying them with obsolete continuation semantics.
+            schema_version: if purpose == "parallel-review" {
+                3
+            } else if purpose == "coding"
+                && matches!(
+                    &frame,
+                    Frame::Coding {
+                        response: Some(_),
+                        ..
+                    }
+                )
+            {
+                2
+            } else {
+                1
+            },
             id: uuid::Uuid::new_v4().to_string(),
             session: s.id.clone(),
             branch: s.active_branch.clone(),
@@ -193,14 +274,14 @@ impl Engine {
             interaction: interaction.map(|(a, b)| (a.into(), b.into())),
             frame,
             checks: self.checks.borrow().clone(),
-            fingerprint: self.continuation_fingerprint(s)?,
-            cooldown_until: None,
+            fingerprint,
+            cooldown_until: previous.and_then(|cp| cp.cooldown_until),
         };
         self.store.save_continuation(s, &cp)?;
         Ok(Some(cp))
     }
     pub(crate) fn validate_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
-        if cp.schema_version != 1 {
+        if !matches!(cp.schema_version, 1..=3) {
             bail!("Unsupported saved continuation version; checkpoint retained");
         }
         let current = self.store.session(&s.id)?;
@@ -269,11 +350,16 @@ impl Engine {
             .pending_continuation(s, purpose == "manager")?
             .filter(|cp| cp.purpose == purpose)
         {
-            cp.cooldown_until = failure.retry_after_seconds.map(|seconds| {
+            let cooldown = failure.retry_after_seconds.map(|seconds| {
                 chrono::Duration::try_seconds(seconds.min(i64::MAX as u64) as i64)
                     .and_then(|delay| chrono::Utc::now().checked_add_signed(delay))
                     .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
             });
+            cp.cooldown_until = if purpose == "parallel-review" {
+                cp.cooldown_until.max(cooldown)
+            } else {
+                cooldown
+            };
             self.store.save_continuation(s, &cp)?;
         }
         Ok(())

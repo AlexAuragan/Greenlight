@@ -12,6 +12,9 @@ Use these documents for current behavior. The [indexed backlog](../TODO.md) trac
 | Sandbox reliability and practical checks — accepted design | [Sandbox and verification proposal](53-sandbox-and-verification-design.md) |
 | Pinned artifact fetching, offline installation and cache cleanup | [Check dependencies](55-pinned-check-dependencies.md) |
 | Named offline checks, synthetic Git, generated diffs and guarded import | [Isolated verification](54-isolated-verification.md) |
+| Bounded parallel review groups (GL-021 first slice) | [Parallel review orchestration](60-parallel-review-orchestration.md) |
+| Reusable nested review-only workflow imports | [Nested review workflows](61-nested-review-workflows.md) |
+| Sequential review chains and parent return | [Sequential review subworkflows](62-sequential-review-workflows.md) |
 | Model role defaults and session dispatch budgets | [Roles and budgets](52-model-roles-and-session-budgets.md) |
 | Optional combined native diffs by step/attempt | [Grouped review](51-grouped-native-edit-review.md) |
 | Diff hunks and verification evidence exports | [Diff review and evidence](50-diff-hunks-and-verification-evidence.md) |
@@ -25,7 +28,9 @@ Use these documents for current behavior. The [indexed backlog](../TODO.md) trac
 | Full model/tool evidence and local exports | [Conversation dumps](35-conversation-dump.md) |
 | Input/cached-input/output counts and model pricing | [Usage and pricing](18-token-usage-and-pricing.md) |
 | Conversation routing, live guidance and clarification replies | [Manager guidance delivery](42-idle-manager-delivery.md) |
+| Per-file restore failures and rollback assessment | [Restore failure assessment](58-restore-failure-assessment.md) |
 | File-body retention decision and recovery limits | [Snapshot evaluation](45-file-body-snapshot-evaluation.md) |
+| Git-aware identity checkpoints and native patch export | [Git observations and patches](59-git-checkpoints-and-native-patches.md) |
 | Historical restart checkpoints and recorded branch comparisons | [Historical restarts](44-historical-restart-and-branches.md) |
 | Optional background summaries and saved evidence | [Optional summaries](43-optional-summaries.md) |
 | Read-only project/pipeline questions | [Manager Q&A](21-manager-qa.md) |

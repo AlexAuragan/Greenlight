@@ -243,7 +243,11 @@ pub struct Transition {
 pub struct Step {
     pub id: String,
     #[serde(default = "agent")]
-    pub kind: String, // agent | human | command
+    pub kind: String, // agent | human | command | parallel_review | review_workflow
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::parallel_review::Review>,
     pub command: Option<String>,
     pub model: Option<String>,
     /// Legacy configuration field, accepted but no longer enforced.
@@ -407,16 +411,34 @@ pub fn load_dotenv(path: &Path) -> Result<()> {
 }
 
 pub fn load_workflow(root: &Path, id: &str) -> Result<LoadedWorkflow> {
-    if id.contains('/') || id.contains('\\') || id == ".." || id.starts_with('.') {
+    load_workflow_inner(root, id, &[], false)
+}
+pub(crate) fn load_workflow_inner(
+    root: &Path,
+    id: &str,
+    ancestors: &[String],
+    review_child: bool,
+) -> Result<LoadedWorkflow> {
+    if ancestors.len() >= 4 || ancestors.iter().any(|parent| parent == id) {
+        bail!("Review workflow import cycle or nesting limit exceeded at {id}");
+    }
+    let mut ancestry = ancestors.to_vec();
+    ancestry.push(id.to_owned());
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id == ".." || id.starts_with('.') {
         bail!("invalid workflow name");
     }
     let folder = crate::paths::workflows_directory(root)?.join(id);
-    let definition: Workflow = serde_yaml::from_str(&crate::paths::read_project_file(
+    let mut definition: Workflow = serde_yaml::from_str(&crate::paths::read_project_file(
         root,
         &folder.join("workflow.yaml"),
     )?)?;
     if definition.id != id {
         bail!("workflow id does not match directory");
+    }
+    if review_child
+        && (definition.steps.len() != 1 || definition.steps.first() != Some(&definition.start))
+    {
+        bail!("Imported review workflow {id} must contain exactly one parallel_review step");
     }
     let mut steps = HashMap::new();
     for name in &definition.steps {
@@ -446,8 +468,82 @@ pub fn load_workflow(root: &Path, id: &str) -> Result<LoadedWorkflow> {
         if step.verification.is_none() {
             bail!("step {name} missing verification policy (including explicit none)");
         }
-        if !["agent", "human", "command"].contains(&step.kind.as_str()) {
+        if ![
+            "agent",
+            "human",
+            "command",
+            "parallel_review",
+            "review_workflow",
+        ]
+        .contains(&step.kind.as_str())
+        {
             bail!("unsupported kind for step {name}");
+        }
+        if step.workflow.is_some() && step.kind != "review_workflow" {
+            bail!("workflow references require kind: review_workflow");
+        }
+        if review_child
+            && (step.command.is_some()
+                || step.kind != "parallel_review"
+                || !step.inputs.required.is_empty()
+                || !step.inputs.from.is_empty()
+                || !step.deviations.is_empty()
+                || step.transitions.success.is_some())
+        {
+            bail!("Imported workflow {id} must be a review-only component without transitions, deviations or independent artifact inputs");
+        }
+        if step.kind == "parallel_review" {
+            let review = step
+                .review
+                .as_mut()
+                .context("parallel_review step requires review settings")?;
+            review.validate_children()?;
+            for import in review.children.clone() {
+                let child = load_workflow_inner(root, &import.workflow, &ancestry, true)?;
+                let child_step = child
+                    .steps
+                    .get(&child.definition.start)
+                    .context("Missing imported review entry")?;
+                let specification = child_step
+                    .review
+                    .as_ref()
+                    .context("Imported workflow is not a review group")?;
+                if review.tasks.len() + specification.tasks.len() > 4 {
+                    bail!("Expanded review imports exceed the four-task group limit");
+                }
+                let prompt = render_includes(&child_step.prompt, root, &child.folder)?;
+                for mut task in specification.tasks.clone() {
+                    task.id = format!("{}--{}", import.namespace, task.id);
+                    task.output = format!("{}/{}", import.namespace, task.output);
+                    task.prompt=format!("Imported review workflow: {}\nGroup instructions:\n{}\nTask instructions:\n{}",import.workflow,prompt,task.prompt);
+                    task.model = task.model.or_else(|| child_step.model.clone());
+                    task.files.extend(specification.files.clone());
+                    task.files.sort();
+                    task.files.dedup();
+                    review.tasks.push(task);
+                }
+            }
+            review.validate()?;
+            if !step.tools.as_deref().unwrap_or(&[]).is_empty()
+                || !matches!(step.verification, Some(Verify::None))
+            {
+                bail!("parallel_review supports no tools and requires explicit verification: type: none");
+            }
+            if step
+                .outputs
+                .required
+                .iter()
+                .any(|name| !review.tasks.iter().any(|task| &task.output == name))
+            {
+                bail!("parallel_review required outputs must name its task reports");
+            }
+            for task in &review.tasks {
+                if !step.outputs.required.contains(&task.output) {
+                    step.outputs.required.push(task.output.clone());
+                }
+            }
+        } else if step.review.is_some() {
+            bail!("review settings require kind: parallel_review");
         }
         if step.kind == "command" && step.command.is_none() {
             bail!("command step {name} missing command");
@@ -482,6 +578,7 @@ pub fn load_workflow(root: &Path, id: &str) -> Result<LoadedWorkflow> {
     if steps.len() != definition.steps.len() {
         bail!("duplicate step name");
     }
+    crate::review_workflow::expand(root, &folder, &ancestry, &mut definition, &mut steps)?;
     let ids: HashSet<_> = steps.keys().collect();
     for step in steps.values() {
         if let Some(next) = &step.transitions.success {

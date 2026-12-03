@@ -20,6 +20,7 @@ mod engine;
 mod file_discovery;
 #[cfg(test)]
 mod fs_race_tests;
+mod git_checkpoint;
 mod input_pins;
 mod locks;
 mod manager;
@@ -27,6 +28,7 @@ mod manager_delivery;
 mod manager_inbox;
 mod markdown;
 mod model_budget;
+mod parallel_review;
 mod paths;
 mod pricing;
 mod project;
@@ -37,6 +39,7 @@ mod provider_diagnostic;
 mod provider_failure;
 mod resource_limits;
 mod restore;
+mod review_workflow;
 mod sandbox;
 mod sandbox_job;
 mod sandbox_validation;
@@ -314,6 +317,32 @@ enum Commands {
     VerificationEvidence { session: String },
     /// Show configured session model budgets, reservations and model roles
     ModelBudget { session: String },
+    /// Record Git identity and workspace hashes without committing or restoring
+    Checkpoint {
+        session: String,
+        #[arg(long, default_value = "")]
+        label: String,
+    },
+    /// List observational checkpoint event IDs on the active branch
+    Checkpoints { session: String },
+    /// Inspect a branch-visible observational checkpoint
+    CheckpointShow { session: String, event: i64 },
+    /// Save a Git-compatible native-journal patch; never applies or stages it
+    PatchExport {
+        session: String,
+        #[arg(long)]
+        checkpoint: Option<i64>,
+    },
+    /// Inspect the latest review group or one retained report
+    Reviewers {
+        session: String,
+        #[arg(long)]
+        job: Option<String>,
+    },
+    /// Request cancellation of one live reviewer without stopping its sibling
+    StopReviewer { session: String, job: String },
+    /// Continue exactly one unfinished reviewer from the current saved group
+    ContinueReviewer { session: String, job: String },
     /// List native agent edits on the active branch
     Changes { session: String },
     /// Show a unified diff for one native agent write
@@ -922,6 +951,81 @@ async fn main() -> Result<()> {
             let store = store::Store::open(&root)?;
             let selected = store.session(&session)?;
             println!("{}", store.save_verification_export(&selected)?.display());
+        }
+        Commands::Checkpoint { session, label } => {
+            let store = store::Store::open(&root)?;
+            let selected = store.session(&session)?;
+            println!(
+                "Checkpoint #{} (observation only; no Git commit or rollback)",
+                store.record_git_checkpoint(&root, &selected, &label)?
+            );
+        }
+        Commands::Checkpoints { session } => {
+            let store = store::Store::open(&root)?;
+            for (id, _, kind, data) in store.history(&store.session(&session)?)? {
+                if kind == "workspace.checkpoint" {
+                    let value: serde_json::Value = serde_json::from_str(&data)?;
+                    println!("#{id} {}", serde_json::to_string(&value["label"])?);
+                }
+            }
+        }
+        Commands::CheckpointShow { session, event } => {
+            let store = store::Store::open(&root)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &store.git_checkpoint(&store.session(&session)?, event)?
+                )?
+            );
+        }
+        Commands::PatchExport {
+            session,
+            checkpoint,
+        } => {
+            let store = store::Store::open(&root)?;
+            println!(
+                "{}",
+                store
+                    .save_native_patch(&store.session(&session)?, checkpoint)?
+                    .display()
+            );
+        }
+        Commands::Reviewers { session, job } => {
+            let store = store::Store::open(&root)?;
+            let snapshot = store
+                .reviewer_snapshot(&store.session(&session)?)?
+                .context("No saved review group")?;
+            let selected = job
+                .as_ref()
+                .map(|id| {
+                    snapshot
+                        .jobs()
+                        .iter()
+                        .position(|j| &j.id == id)
+                        .context("Reviewer not found")
+                })
+                .transpose()?
+                .unwrap_or(0);
+            print!("{}", snapshot.display(selected, job.is_some()));
+        }
+        Commands::StopReviewer { session, job } => {
+            let store = store::Store::open(&root)?;
+            let selected = store.session(&session)?;
+            let snapshot = store
+                .reviewer_snapshot(&selected)?
+                .context("No saved review group")?;
+            store.request_reviewer_stop(&selected, &snapshot.checkpoint.id, &job)?;
+            println!("Cancellation requested for {job}; wait for worker acknowledgement. Completion may win; remote billing may remain uncertain.");
+        }
+        Commands::ContinueReviewer { session, job } => {
+            let mut engine = engine::Engine::open(&root)?;
+            let snapshot = engine
+                .store
+                .reviewer_snapshot(&engine.store.session(&session)?)?
+                .context("No saved review group")?;
+            engine
+                .resume_saved_reviewer(&session, &snapshot.checkpoint.id, &job)
+                .await?;
         }
         Commands::Changes { session } => {
             let engine = engine::Engine::open(&root)?;

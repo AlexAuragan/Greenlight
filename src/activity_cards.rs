@@ -332,6 +332,7 @@ pub fn is_protocol(kind: &str) -> bool {
     matches!(
         kind,
         "continuation.state"
+            | "parallel.review-snapshot"
             | "step.definition"
             | "context.assembled"
             | "model.output"
@@ -551,6 +552,42 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
         "file.changed" => card(
             format!("File changed · {}", short(raw)),
             "Recorded native write · d opens journal diff",
+            Tone::Info,
+        ),
+        "parallel.review-cancel-requested" => card(
+            "Reviewer stop requested",
+            "Waiting for local acknowledgement; completion/billing may be uncertain",
+            Tone::Attention,
+        ),
+        "parallel.review-started" | "parallel.review-returned" | "parallel.review-paused" => {
+            let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+            card(
+                match kind {
+                    "parallel.review-started" => "Reviewer running",
+                    "parallel.review-returned" => "Review report retained",
+                    _ => "Reviewer paused",
+                },
+                format!(
+                    "{} · {}",
+                    value["job"].as_str().unwrap_or("unknown reviewer"),
+                    if kind == "parallel.review-returned" {
+                        "Model-authored advice; not verification"
+                    } else if kind == "parallel.review-started" {
+                        "Frozen inputs; no tools"
+                    } else {
+                        "Continue saved work to retry unfinished reports"
+                    }
+                ),
+                if kind == "parallel.review-paused" {
+                    Tone::Attention
+                } else {
+                    Tone::Info
+                },
+            )
+        }
+        "workspace.checkpoint" => card(
+            "Checkpoint recorded",
+            "Git identity and workspace hashes only · no commit or rollback",
             Tone::Info,
         ),
         "workspace.restored" => card(

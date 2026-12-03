@@ -133,3 +133,47 @@ Merged GL-009 through GL-017, the GL-031 design and GL-032 implementation into `
 Accept the user-host v4 direct-fetch smoke as supplied compatible-host evidence, keeping the earlier cloud DNS failures and v3 Python-wheel failure intact. GL-035 completion means reviewed functional containment/offline dependency/result-integrity coverage, not every proposed performance metric. Move interactive/non-verification profiling into GL-025 and supported exclusive whole-tree memory/write accounting into GL-023, with explicit acceptance details in TODO. The current non-delegated cloud cannot supply trustworthy exclusive peak accounting; child RSS/block counters/final cache footprints remain narrower observations. Original Git semantics remain GL-020. See the [closure rationale and evidence](57-sandbox-validation-review.md).
 
 Merged GL-027/033/034/035/036 into `master` by fast-forward after 597 passing ordinary tests, two selected passing live Bubblewrap integrations, strict Clippy, formatting and locked offline build. Final post-merge changes only synchronize documentation status; the tested runtime code is unchanged.
+
+## 2026-11-28 — Keep guarded per-file restoration after GL-018 assessment
+
+Do not add full-workspace body collection or atomic multi-file rollback without a concrete recovery case that justifies it. Existing preflight/drift/ownership checks and partial-failure refusal remain the contract. Make preview and error guidance explicit, retain confirmed-versus-uncertain mutation distinctions, and cover both middle-file journaling failure and final completion-publication failure. Successful earlier writes remain applied; compensation is another fallible mutation and can overwrite external work. See the [assessment and reopen criteria](58-restore-failure-assessment.md).
+
+## 2026-11-28 — Preserve interrupted coding boundaries (GL-019)
+
+Reuse the existing cancellation token, exact-request checkpoints and accepted manager-guidance inbox. Preserve a completed tool outcome before stopping at the next coding boundary, or retain a completed response whose action has not started. Consume the saved response slot before processing its action so it cannot silently replay after an action crash, and use updated context for the next inference. Require clean write/sandbox state before saving; retain ownership, drift and permission checks on explicit continuation. Rename the workflow control to Continue saved work because resending inference is not always the next action. Live queued guidance remains owner/attempt-bound; no new general tool replay or concurrent worker protocol is introduced.
+
+## 2026-11-28 — Observe Git identity and export native journal patches (GL-020)
+
+Use direct bounded anchored metadata reads rather than invoking Git against repository configuration/hooks/filters. Checkpoints record identity/hash observations, not Git commits/index backups or external bodies. Checkpoint-relative text patches validate the first native preimage and continuous native history, preserve absence/empty/EOF distinctions and quote paths for Git. Export to a new private file without staging/applying or changing restore authority. Linked-worktree/gitfile metadata outside the project and original index/worktree equivalence remain unsupported, explicitly labelled. See [contract and commands](59-git-checkpoints-and-native-patches.md).
+
+## 2026-12-03 — Begin parallel orchestration with tool-free review groups
+
+Keep one parent execution lease. Use two concurrent report requests at a time with fixed inputs, bounded task count, shared physical-dispatch budgets and version-3 parent continuation frames. Persist accepted sibling results independently; publish all reports and the completion continuation together. Tool-like responses are advisory text, not executable actions, and reviewers have no approval channel. Existing input/permission gates, queue targets, drift refusal and uncertain billing remain explicit. GL-021 stays open for subworkflows, addressed child UI/approval transport and isolated editing/import policy. See the [contract and remaining gates](60-parallel-review-orchestration.md).
+
+## 2026-12-03 — Address reviewer inspection and selective continuation
+
+Publish a branch-visible group snapshot reference alongside each durable parallel continuation. Inspect retained reports/status without inference, and bind a selected retry to the saved checkpoint ID plus task ID under the original project/session lease. Stale or completed selections start no model call. Run only the chosen unfinished reviewer; keep the parent paused when siblings remain, and discard that invocation's selection before entering later workflow groups. Within a group preserve selection during updates; do not silently rebind an old reader to a new attempt. This adds neither live per-child cancellation nor tool approval authority. See [reviewer controls](60-parallel-review-orchestration.md#reviewer-panel-and-selective-continuation--2026-12-03).
+
+## 2026-12-03 — Address live reviewer cancellation without cancelling siblings
+
+Use a producer-only control request bound to the current parent owner, attempt, task and fresh run nonce. The live parent keeps execution authority and cancels only the target's local provider token, while the existing shared token remains group Stop. Settle the dispatch's usage/trace record; never drop the accounting future to pretend a remote request was free/cancelled. Completion can win, and billing remains uncertain. Intentional local child stops keep other eligible work running and leave the incomplete group available for explicit continuation. Old intentions cannot stop a later retry; queued/retained/stale/unsupported targets refuse the request. No child tool or permission authority is added.
+
+
+## 2026-12-03 — Compose nested review workflows before granting child execution
+
+Expand review-only imports at configuration load into bounded, namespaced leaf tasks under the existing parent lease, budget and completion barrier. Resolve child policy includes at their origin, keep child source inputs scoped to their descendants, and bind continuation to the originally compiled policy before dispatch. Reject cycles, oversized expansion and executable or independently routed child workflows. This reuses durable report/control semantics without introducing another owner or approval channel. General multi-step/executable subworkflows and isolated editing remain GL-021 work. See [nested review workflows](61-nested-review-workflows.md).
+
+
+## 2026-12-03 — Inline sequential review children into the parent graph
+
+Compile a bounded acyclic chain of review-only steps rather than create recursive executors or another ownership protocol. Namespace step/report identities, map control entry and final-report return separately, and resolve policy includes at their origin. Explicit parent inputs enter the first group; child inputs can select only earlier child reports. Existing human version gates, parent dispatch accounting, per-group atomic publication and saved-reviewer continuation remain in force. Earlier completed groups persist when later work pauses. Reject executable children and ambiguous/oversized graphs before inference; tool-capable subworkflows remain a separate GL-021 gate. See [sequential review subworkflows](62-sequential-review-workflows.md).
+
+
+## 2026-12-03 — Keep imported human review decisions in the parent transport
+
+Permit optional tool-free human gates inside sequential review imports, with no report outputs and a required final review group. Namespace their inputs and control edges like other imported steps. The existing parent human-review popup and exact-version manifest bind each decision to its gate/attempt; the parent lease remains held while waiting. Decline or cancellation holds the current gate without replaying completed reviews. Stop saves no unanswered decision, and a new run creates a fresh transport rather than consuming a late answer. Concurrent child tool approvals and executable children remain separate GL-021 work. See [imported human gates](62-sequential-review-workflows.md#human-gates-inside-the-child).
+
+
+## 2026-12-03 — Merge the bounded orchestration slice while keeping GL-021 open
+
+Merge the reviewed GL-018–020 recovery/Git work and completed GL-021 read-only orchestration without claiming general multi-agent execution. Parallel reports, nested imports, sequential review chains and optional internal human gates retain one parent owner and normal accounting/approval checks. Keep executable/general subworkflows, live steering, addressed child tool approvals and isolated editing/import policy in the open backlog rather than treat this merge as GL-021 completion. See the [merge validation](06-validation.md#recovery-and-read-only-orchestration-merge--2026-12-03).

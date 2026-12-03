@@ -1,6 +1,6 @@
 # Project execution coordination (GL-007)
 
-Status: implemented by GL-028 and merged into `master` on 2026-11-22. GL-007 supplied the design. This is exclusive project execution, not GL-021 parallel orchestration.
+Status: implemented by GL-028 and merged into `master` on 2026-11-22. GL-007 supplied the design. This is exclusive project execution. The later [GL-021 read-only review slice](60-parallel-review-orchestration.md) retains one parent owner while joining tool-free report requests; it does not permit independent child executors or concurrent project writers.
 
 ## Problem and first policy
 

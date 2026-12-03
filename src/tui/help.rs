@@ -13,7 +13,12 @@ Edits: [ and ] open the previous/next recorded hunk; D returns to the full file 
 Tab still cycles files. Hunk navigation changes no files or review decisions.
 Edits g opens optional grouped review; [ / ] select groups, t toggles step/attempt.
 Grouped review is a frozen read-only snapshot; reopen it to refresh. C/E exports its full text.
+B opens reviewer status. Arrows select; Enter/click reads a report or diagnostic.
+In Reviewers, t retries the selected unfinished reviewer while idle.
+x stops the selected live reviewer; k still stops the entire workflow/group.
 V exports historical verification evidence (also More / Details). No checks are rerun.
+K records an idle Git/workspace identity checkpoint; no commit or rollback.
+J exports the native journal as a Git-compatible patch; manual/shell changes excluded.
 
 Artifacts
 e edits the selected artifact into a new version; N adds a version-specific comment.
@@ -31,7 +36,7 @@ Review permission / Review retry reopens the pending request.
 Dismiss tool popups before opening Help; human checkpoints retain h Help.
 Help owns input above the pending decision; Esc closes Help only.
 Provider pause: y retries the exact request, n stops, Esc hides.
-[t] Retry saved request restores exact messages/attempt after reopening.
+[t] Continue saved work restores saved work/attempt after reopening; completed tools are not replayed.
 [T] Retry saved manager restores the original question and evidence snapshot.
 Changed workspace/settings block saved retry; fresh instructions start a new attempt.
 Recover an interrupted owner first. Credentials reload; earlier tools are not replayed.

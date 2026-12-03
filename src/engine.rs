@@ -29,8 +29,14 @@ macro_rules! console_eprintln {
     };
 }
 
+pub(crate) struct ModelRequest<'a> {
+    pub messages: &'a [serde_json::Value],
+    pub interaction: Option<(&'a str, &'a str)>,
+}
+
 pub struct Engine {
     pub(crate) continuation: std::cell::RefCell<Option<crate::continuation::Checkpoint>>,
+    pub(crate) review_selection: Option<(String, String)>,
     pub(crate) frame: std::cell::RefCell<crate::continuation::Frame>,
     pub(crate) checks: std::cell::RefCell<Vec<Result<(), String>>>,
     check_cursor: std::cell::Cell<usize>,
@@ -51,6 +57,7 @@ impl Engine {
         let tools = Tools::new(root.clone(), cfg.permissions.clone())?;
         Ok(Self {
             continuation: Default::default(),
+            review_selection: None,
             frame: Default::default(),
             checks: Default::default(),
             check_cursor: Default::default(),
@@ -200,6 +207,15 @@ impl Engine {
             };
             if continuing {
                 self.validate_continuation(&s, self.continuation.borrow().as_ref().unwrap())?;
+                if let Some((expected, job)) = &self.review_selection {
+                    let saved = self.continuation.borrow();
+                    let cp = saved.as_ref().context("No saved review group")?;
+                    if &cp.id != expected
+                        || !matches!(&cp.frame, crate::continuation::Frame::ParallelReview {jobs,..} if jobs.iter().any(|j| &j.id == job && j.report.is_none()))
+                    {
+                        bail!("Reviewer selection changed or completed; refresh before retrying");
+                    }
+                }
                 let attempt = self
                     .continuation
                     .borrow()
@@ -325,6 +341,10 @@ impl Engine {
                         self.store.event(&s, None, "session.completed", "")?;
                         self.notify(&s, "Session completed").await;
                     }
+                }
+                Ok(Outcome::Paused(reason)) => {
+                    self.block(&mut s, &reason, &step.id).await?;
+                    break;
                 }
                 Ok(Outcome::Deviation(id, summary))
                 | Ok(Outcome::DetectedDeviation(id, summary)) => {
@@ -692,12 +712,39 @@ impl Engine {
         messages: &[serde_json::Value],
         interaction: Option<(&str, &str)>,
     ) -> Result<String> {
+        self.dispatch_prepared_call(
+            s,
+            step,
+            purpose,
+            model,
+            ModelRequest {
+                messages,
+                interaction,
+            },
+            &self.provider,
+        )
+        .await
+    }
+    pub(crate) async fn dispatch_prepared_call(
+        &self,
+        s: &Session,
+        step: &str,
+        purpose: &str,
+        model: &str,
+        request: ModelRequest<'_>,
+        transport: &Provider,
+    ) -> Result<String> {
+        let messages = request.messages;
+        let interaction = request.interaction;
         use crate::provider_failure::{Failure, Kind};
         for attempt in 1..=5 {
-            if self
-                .provider
+            if transport
                 .retry_cancel
                 .load(std::sync::atomic::Ordering::SeqCst)
+                || self
+                    .provider
+                    .retry_cancel
+                    .load(std::sync::atomic::Ordering::SeqCst)
             {
                 return Err(Failure::local(Kind::Cancelled).into());
             }
@@ -707,7 +754,7 @@ impl Engine {
             let metadata = if discover {
                 tokio::select! {
                     biased;
-                    _ = crate::provider_failure::cancelled(&self.provider.retry_cancel) => {
+                    _ = crate::provider_failure::cancelled(&transport.retry_cancel) => {
                         return Err(Failure::local(Kind::Cancelled).into());
                     }
                     metadata = crate::pricing::resolve(&self.root, &self.cfg.provider, model, false) => metadata,
@@ -720,10 +767,13 @@ impl Engine {
                     .cloned()
                     .unwrap_or_default()
             };
-            if self
-                .provider
+            if transport
                 .retry_cancel
                 .load(std::sync::atomic::Ordering::SeqCst)
+                || self
+                    .provider
+                    .retry_cancel
+                    .load(std::sync::atomic::Ordering::SeqCst)
             {
                 return Err(Failure::local(Kind::Cancelled).into());
             }
@@ -739,7 +789,7 @@ impl Engine {
                 call.manager_message_id = Some(message.into());
                 call.manager_snapshot_id = Some(snapshot.into());
             }
-            if let Some(tier) = self.provider.cfg.service_tier.as_ref().or(self
+            if let Some(tier) = transport.cfg.service_tier.as_ref().or(self
                 .cfg
                 .provider
                 .service_tier
@@ -756,8 +806,8 @@ impl Engine {
                     s,
                     &self.cfg.budgets,
                     &mut call,
-                    self.provider.cfg.max_tokens,
-                    self.provider.cfg.service_tier.is_some()
+                    transport.cfg.max_tokens,
+                    transport.cfg.service_tier.is_some()
                         || self.cfg.provider.service_tier.is_some(),
                 )?;
                 self.store.begin_model_call(s, &mut call)?;
@@ -800,7 +850,20 @@ impl Engine {
                 return Err(error.context("Cannot persist prepared conversation; request not sent"));
             }
             let started = std::time::Instant::now();
-            let result = self.provider.complete(model, messages).await;
+            if self
+                .provider
+                .retry_cancel
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                transport
+                    .retry_cancel
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            let mut provider = transport.clone();
+            if purpose == "parallel-review" {
+                provider.live = None;
+            }
+            let result = provider.complete(model, messages).await;
             let elapsed = started.elapsed().as_millis();
             let failure = match &result {
                 Ok(response) => {
@@ -824,8 +887,7 @@ impl Engine {
                     call.estimated_cost = None;
                 }
             }
-            if self.provider.cfg.service_tier.is_some() || self.cfg.provider.service_tier.is_some()
-            {
+            if transport.cfg.service_tier.is_some() || self.cfg.provider.service_tier.is_some() {
                 call.estimated_cost = None;
             }
             self.store
@@ -864,7 +926,7 @@ impl Engine {
                     }
                     self.store.event(s,Some(step),"provider.retry",&serde_json::json!({"call_id":call.id,"purpose":purpose,"next_request":attempt+1,"wait_ms":delay.as_millis(),"message":if purpose=="summarizer" {"Waiting before summary retry; More → Stop summary cancels this background request"} else if purpose=="manager" {"Waiting before manager retry; /cancel-manager cancels future manager requests"} else {"Waiting before provider retry; k in TUI stops execution"}}).to_string())?;
                     if let Err(cancelled) =
-                        crate::provider_failure::wait(delay, &self.provider.retry_cancel).await
+                        crate::provider_failure::wait(delay, &transport.retry_cancel).await
                     {
                         self.store.event(
                             s,
@@ -1021,9 +1083,32 @@ impl Engine {
         let frame = self.frame.borrow().clone();
         if let crate::continuation::Frame::Verify { summary } = frame {
             self.verify(s, wf, step, model).await?;
+            if self
+                .continuation
+                .borrow()
+                .as_ref()
+                .is_some_and(|cp| cp.purpose == "parallel-review")
+            {
+                self.continuation.borrow_mut().take();
+                self.store.close_continuation(s, false)?;
+            }
             return Ok(Outcome::Done(summary));
         }
         match step.kind.as_str() {
+            "parallel_review" => {
+                let result = self
+                    .parallel_review(s, wf, step, extra, model, &inputs)
+                    .await;
+                // The user selected this saved group, not future review steps.
+                self.review_selection = None;
+                let summary = result.context(crate::provider_failure::ModelCallFailed)?;
+                let Some(summary) = summary else {
+                    return Ok(Outcome::Paused("Review group has unfinished reviewers. Choose one or continue all saved work.".into()));
+                };
+                self.verify(s, wf, step, model).await?;
+                self.store.close_continuation(s, false)?;
+                Ok(Outcome::Done(summary))
+            }
             "human" => {
                 let prompt = config::render_includes(&step.prompt, &self.root, &wf.folder)?;
                 console_println!(self, "{prompt}\n{extra}");
@@ -1279,6 +1364,11 @@ impl Engine {
                 .retry_cancel
                 .load(std::sync::atomic::Ordering::SeqCst)
             {
+                // A tool result/correction is already in messages. Preserve the
+                // next boundary rather than replaying its previous action.
+                if self.continuation.borrow().is_none() && replay.is_none() {
+                    self.checkpoint_interrupted_coding(s, &step.id, model, &messages, None)?;
+                }
                 bail!(crate::provider_failure::Failure::local(
                     crate::provider_failure::Kind::Cancelled
                 ));
@@ -1297,6 +1387,18 @@ impl Engine {
             }
             let replaying = replay.is_some();
             let (raw, model_event) = if let Some(response) = replay.take() {
+                if self
+                    .continuation
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|cp| cp.purpose == "coding")
+                {
+                    // This response already completed. Consume its saved slot
+                    // before its action; the next call needs the updated context.
+                    // A crash inside that action must not offer automatic replay.
+                    self.store.close_continuation(s, false)?;
+                    self.continuation.borrow_mut().take();
+                }
                 response
             } else {
                 *self.frame.borrow_mut() = crate::continuation::Frame::Coding {
@@ -1337,6 +1439,13 @@ impl Engine {
                 .retry_cancel
                 .load(std::sync::atomic::Ordering::SeqCst)
             {
+                self.checkpoint_interrupted_coding(
+                    s,
+                    &step.id,
+                    model,
+                    &messages,
+                    Some((raw.clone(), model_event)),
+                )?;
                 bail!(crate::provider_failure::Failure::local(
                     crate::provider_failure::Kind::Cancelled
                 ));
@@ -1817,6 +1926,7 @@ struct Detection {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Outcome {
     Done(String),
+    Paused(String),
     Deviation(String, String),
     DetectedDeviation(String, String),
 }

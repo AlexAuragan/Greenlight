@@ -221,6 +221,9 @@ impl App {
             Action::Provider,
             Action::ConversationDump,
             Action::ExportVerification,
+            Action::Reviewers,
+            Action::ExportNativePatch,
+            Action::RecordCheckpoint,
             Action::RouteStatus,
         ];
         if self.session().is_some_and(|s| s.status == "completed")
@@ -522,7 +525,11 @@ impl App {
             return vec![Action::FullDiagnostic, Action::Close];
         }
         if self.details.page.is_some() {
-            return self.details.actions();
+            let mut actions = self.details.actions();
+            if self.details.page == Some(details::Page::Reviewers) && self.runner.is_some() {
+                actions.push(Action::Stop);
+            }
+            return actions;
         }
         if self.edits.pending.is_some() {
             return vec![Action::CancelRevert, Action::ConfirmRevert, Action::Help];
@@ -859,6 +866,73 @@ impl App {
                         "Project available. Start explicitly when ready; no work was queued.".into()
                     });
             }
+            Reviewers => self.open_run_details(details::Page::Reviewers, store),
+            RefreshReviewers => {
+                self.details.reviewers = None;
+                self.details.reviewer_index = 0;
+                self.refresh_run_details(store);
+            }
+            OpenReviewer => {
+                if self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .and_then(|s| s.jobs().get(self.details.reviewer_index))
+                    .is_some()
+                {
+                    self.open_run_details(details::Page::ReviewerReport, store);
+                }
+            }
+            StopReviewer => {
+                let selected = self.session().context("No selected session")?;
+                let snapshot = self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .context("No reviewer snapshot")?;
+                let job = snapshot
+                    .jobs()
+                    .get(self.details.reviewer_index)
+                    .context("No selected reviewer")?;
+                self.notice=match store.request_reviewer_stop(selected,&snapshot.checkpoint.id,&job.id) {
+                    Ok(())=>"Reviewer cancellation requested; wait for acknowledgement. Its sibling continues; completion/billing may be uncertain.".into(),
+                    Err(error)=>format!("Reviewer stop not requested: {error:#}"),
+                };
+                self.refresh_run_details(store);
+            }
+            RetryReviewer => {
+                if self.runner.is_some() || self.manager_job.is_some() {
+                    self.notice = "Stop active execution before retrying a reviewer.".into();
+                    return Ok(false);
+                }
+                let session = self.session().context("No selected session")?;
+                let snapshot = self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .context("No reviewer snapshot")?;
+                let job = snapshot
+                    .jobs()
+                    .get(self.details.reviewer_index)
+                    .context("No selected reviewer")?;
+                if !snapshot.current || job.report.is_some() {
+                    self.notice =
+                        "Reviewer is historical or already retained; refresh before retrying."
+                            .into();
+                    return Ok(false);
+                }
+                store.ensure_project_available()?;
+                self.runner = Some(tui_actions::resume_reviewer(
+                    root.to_path_buf(),
+                    session.id.clone(),
+                    snapshot.checkpoint.id.clone(),
+                    job.id.clone(),
+                ));
+                self.details.close();
+                self.clear_diagnostic();
+                self.result_open = false;
+                self.notice="Validating selected reviewer and saved workspace; other reviewers will not be dispatched.".into();
+            }
             RetrySaved => {
                 if let Err(error) = store.ensure_project_available() {
                     self.notice = format!("Not started: {error:#}");
@@ -886,7 +960,7 @@ impl App {
                 ));
                 self.clear_diagnostic();
                 self.result_open = false;
-                self.notice = "Validating saved request and workspace. Exact messages and attempt will be retained; earlier tools will not run again. Credentials reload from current settings; remote billing may be uncertain.".into();
+                self.notice = "Validating saved work and workspace. Continue the saved request or unexecuted response in the same attempt; earlier tools will not run again. Credentials reload from current settings; remote billing may be uncertain.".into();
             }
             RetrySavedManager => {
                 self.retry_saved_manager(root, store);
@@ -1186,6 +1260,26 @@ impl App {
                 self.notice = "Full recorded file diff; no files changed.".into();
             }
             ExportVerification => self.export_verification(store),
+            ExportNativePatch => {
+                let result = self
+                    .session()
+                    .context("No selected session")
+                    .and_then(|s| store.save_native_patch(s, None));
+                self.notice = match result {
+                    Ok(path) => format!("Native-history patch saved: {}. Shell/manual changes excluded; nothing staged or applied.", path.display()),
+                    Err(error) => format!("Native patch export failed: {error:#}"),
+                };
+            }
+            RecordCheckpoint => {
+                let result = self
+                    .session()
+                    .context("No selected session")
+                    .and_then(|s| store.record_git_checkpoint(root, s, "TUI checkpoint"));
+                self.notice = match result {
+                    Ok(event) => format!("Checkpoint #{event} recorded: Git identity/workspace hashes only; no Git commit or rollback."),
+                    Err(error) => format!("Checkpoint operation failed; inspect history/recovery: {error:#}"),
+                };
+            }
             EditArtifact | CommentArtifact => {
                 if let Err(error) = self.prepare_artifact_review(store, action == CommentArtifact) {
                     self.notice = format!("Artifact review unavailable: {error:#}");
@@ -1352,6 +1446,18 @@ impl App {
             OpenRequest => {
                 if self.details.selected_call().is_some() {
                     self.open_run_details(details::Page::Request, store);
+                }
+            }
+            Reviewer(index) => {
+                if self.details.page == Some(details::Page::Reviewers)
+                    && self
+                        .details
+                        .reviewers
+                        .as_ref()
+                        .is_some_and(|s| index < s.jobs().len())
+                {
+                    self.details.reviewer_index = index;
+                    self.open_run_details(details::Page::ReviewerReport, store);
                 }
             }
             UsageRequest(index) => {

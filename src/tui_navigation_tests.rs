@@ -886,7 +886,7 @@ fn saved_provider_request_is_visible_after_reopen_and_help_cannot_retry_it() {
     app.refresh(&store).unwrap();
     assert!(app.saved_workflow_request);
     assert!(app.footer_actions().contains(&shell::Action::RetrySaved));
-    assert!(screen(&mut app, 120, 36).contains("[t] Retry saved request"));
+    assert!(screen(&mut app, 120, 36).contains("[t] Continue saved work"));
     key(&mut app, &store, root.path(), KeyCode::Char('h'));
     key(&mut app, &store, root.path(), KeyCode::Char('t'));
     assert!(app.runner.is_none());
@@ -920,4 +920,127 @@ fn malformed_checkpoint_metadata_preserves_the_tui_and_raw_history() {
         .any(|e| e.kind == "continuation.state" && e.data == "not-json"));
     key(&mut app, &store, root.path(), KeyCode::Char('t'));
     assert!(app.runner.is_none());
+}
+
+#[test]
+fn checkpoint_and_native_patch_controls_are_explicit_and_preserve_live_files() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let session = store.create("demo", "goal", "step").unwrap();
+    store
+        .add_change(&session, "step", "a.txt", Some("old\n"), "native\n")
+        .unwrap();
+    std::fs::write(root.path().join("a.txt"), "manual contents remain\n").unwrap();
+    let mut app = App::new(Some(&session.id));
+    app.refresh(&store).unwrap();
+    app.activate(shell::Action::More, root.path(), &store)
+        .unwrap();
+    let shown = screen(&mut app, 140, 50);
+    assert!(shown.contains("Record checkpoint"));
+    assert!(shown.contains("Export native patch"));
+    app.activate(shell::Action::RecordCheckpoint, root.path(), &store)
+        .unwrap();
+    assert!(app.notice.contains("no Git commit or rollback"));
+    app.activate(shell::Action::ExportNativePatch, root.path(), &store)
+        .unwrap();
+    assert!(app.notice.contains("nothing staged or applied"));
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("a.txt")).unwrap(),
+        "manual contents remain\n"
+    );
+    assert!(store
+        .history(&session)
+        .unwrap()
+        .iter()
+        .any(|e| e.2 == "workspace.checkpoint"));
+    let exports = store.directory.parent().unwrap().join("exports");
+    let patch = std::fs::read_to_string(
+        std::fs::read_dir(exports)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path(),
+    )
+    .unwrap();
+    assert!(patch.contains("+native"));
+    assert!(!patch.contains("manual contents remain"));
+}
+
+#[tokio::test]
+async fn reviewer_panel_preserves_selection_and_does_not_retarget_a_new_attempt() {
+    use crate::{engine::Engine, provider::Script};
+    use std::{
+        fs,
+        sync::{Arc, Mutex},
+    };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("greenlight.yaml"),
+        "provider:\n  model: fixture\n",
+    )
+    .unwrap();
+    let folder = root.path().join("workflows/demo");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("workflow.yaml"),
+        "id: demo\ntitle: Reviews\nstart: review\nsteps: [review]\n",
+    )
+    .unwrap();
+    fs::write(folder.join("review.md"),"---\nid: review\nkind: parallel_review\ntools: []\nverification:\n  type: none\nreview:\n  tasks:\n    - id: correctness\n      prompt: Check correctness\n      output: correctness.md\n    - id: risks\n      prompt: Check risks\n      output: risks.md\n---\nReview\n").unwrap();
+    let mut engine = Engine::open(root.path()).unwrap();
+    let script = Arc::new(Mutex::new(Script {
+        responses: vec![
+            Err("error A".into()),
+            Err("full diagnostic B".into()),
+            Ok("retained A".into()),
+            Err("new A".into()),
+            Err("new B".into()),
+        ]
+        .into(),
+        ..Default::default()
+    }));
+    engine.provider.script = Some(script.clone());
+    let s = engine.store.create("demo", "goal", "review").unwrap();
+    engine.run(&s.id, None, None).await.unwrap();
+    let mut app = App::new(Some(&s.id));
+    app.refresh(&engine.store).unwrap();
+    key(&mut app, &engine.store, root.path(), KeyCode::Esc);
+    key(&mut app, &engine.store, root.path(), KeyCode::Char('B'));
+    assert_eq!(app.details.page, Some(details::Page::Reviewers));
+    assert!(screen(&mut app, 120, 36).contains("correctness"));
+    key(&mut app, &engine.store, root.path(), KeyCode::Down);
+    key(&mut app, &engine.store, root.path(), KeyCode::Enter);
+    assert_eq!(app.details.page, Some(details::Page::ReviewerReport));
+    assert!(app.details.text.contains("full diagnostic B"));
+    assert_eq!(script.lock().unwrap().requests.len(), 2);
+    key(&mut app, &engine.store, root.path(), KeyCode::Esc);
+    app.activate(shell::Action::Reviewer(0), root.path(), &engine.store)
+        .unwrap();
+    assert_eq!(app.details.page, Some(details::Page::ReviewerReport));
+    assert!(app.details.text.contains("error A"));
+    key(&mut app, &engine.store, root.path(), KeyCode::Esc);
+    key(&mut app, &engine.store, root.path(), KeyCode::Down);
+    let snapshot = engine.store.reviewer_snapshot(&s).unwrap().unwrap();
+    engine
+        .resume_saved_reviewer(&s.id, &snapshot.checkpoint.id, "correctness")
+        .await
+        .unwrap();
+    app.refresh(&engine.store).unwrap();
+    assert!(app.details.text.contains("Report retained"));
+    assert_eq!(app.details.reviewer_index, 1);
+    engine.run(&s.id, None, None).await.unwrap();
+    app.refresh(&engine.store).unwrap();
+    assert!(!app.details.reviewers.as_ref().unwrap().current);
+    assert!(!app.footer_actions().contains(&shell::Action::RetryReviewer));
+    app.activate(shell::Action::RetryReviewer, root.path(), &engine.store)
+        .unwrap();
+    assert!(app.runner.is_none());
+    key(&mut app, &engine.store, root.path(), KeyCode::Esc);
+    // Closing a new attention diagnostic also closes its underlying reader.
+    // Explicitly reopen the panel rather than treating Refresh as navigation.
+    key(&mut app, &engine.store, root.path(), KeyCode::Char('B'));
+    assert!(app.details.reviewers.as_ref().unwrap().current);
+    assert_eq!(app.details.reviewer_index, 0);
+    assert_eq!(script.lock().unwrap().requests.len(), 5);
 }
