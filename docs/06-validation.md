@@ -1,19 +1,22 @@
 # Validation
 
+## Recovery and read-only orchestration merge — 2026-12-03
+
+Reviewed and merged GL-018's per-file restore assessment, GL-019's interrupted coding boundaries, GL-020's observational Git checkpoints/native patch export, and the completed read-only GL-021 orchestration slices. Ownership, saved-request binding, sibling retention, per-group publication and imported human input gates retain their explicit boundaries. **637 ordinary Rust tests and six installer tests pass**, twelve opt-in Rust tests ignored; strict all-target Clippy, formatting and locked offline build pass. No paid provider request or live sandbox namespace test is needed for this merge. The ignored live/host-dependent cases are not claimed as passes. GL-021 remains open for executable/general subworkflows, child steering/tool approvals and isolated parallel editing/import policy.
+
+The entries below record evidence at each historical implementation slice, including their then-pending merge status; the current merge status above and canonical TODO take precedence.
+
 ## GL-021 imported human decision gates — 2026-12-03
 
 Sequential review subworkflows now allow ordinary, namespaced human gates before their final review group. Four focused regressions exercise the actual TUI approval transport: decline then fresh approval without replaying completed review groups; stale displayed-report refusal before follow-up inference; parent ownership exclusion throughout the wait; and Stop followed by a fresh prompt that cannot consume an old answer. Follow-up input manifests retain the gate's exact approval event. Human tools/commands/output declarations and chains ending without a report group are rejected. **637 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. Documentation YAML is validated through the built CLI without provider traffic. No new approval transport or executable child authority is introduced. See [configuration and behavior](62-sequential-review-workflows.md#human-gates-inside-the-child).
-
 
 ## GL-021 sequential review subworkflows — 2026-12-03
 
 `review_workflow` wrappers compile reusable review-only chains into namespaced parent steps, retaining one session/lease and the existing per-group completion barrier. Seven scripted regressions cover source/include scope, internal report flow, parent return and consecutive wrapper exports, nested sequential/parallel composition, shared accounting, unfinished-leaf continuation without replaying prior groups, child-policy drift and upstream human input-version gates. Invalid authority, hidden/forward inputs, cycles, unreachable steps, namespaces, collisions, depth and expansion overflow are rejected before inference. **633 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. The documentation's parent/child YAML validates through the built CLI as three compiled steps, without inference or provider traffic. General executable children remain open. See [configuration, recovery and limits](62-sequential-review-workflows.md).
 
-
 ## GL-021 nested review-only workflow imports — 2026-12-03
 
 Configuration-time imports expand into scoped, namespaced leaf tasks under the same parent ownership, shared budget and atomic completion barrier. Regressions cover correct child include origins, source isolation, nested retained-sibling continuation and changed-policy refusal. A stale compiled child is refused before any model dispatch. Cycles, depth/fan-out overflow, executable children, independent child inputs and private source paths are rejected. **626 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. Tests use scripted completions without paid provider calls. General executable/multi-step subworkflows remain open. See [configuration and limits](61-nested-review-workflows.md).
-
 
 ## GL-021 addressed live reviewer stop — 2026-12-03
 

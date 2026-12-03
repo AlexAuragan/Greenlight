@@ -1,6 +1,6 @@
 # Sequential review subworkflows — GL-021
 
-Implemented 2026-12-03 on the review branch, pending merge. A `review_workflow` step imports a reusable chain of read-only review groups and optional human decision gates. One group can assess the previous group's reports before execution returns to the parent's next step.
+Merged into `master` on 2026-12-03. A `review_workflow` step imports a reusable chain of read-only review groups and optional human decision gates. One group can assess the previous group's reports before execution returns to the parent's next step.
 
 This differs from [nested review imports](61-nested-review-workflows.md): `review.children` adds reviewers to one parallel group and one publication barrier. `kind: review_workflow` preserves sequential steps, their input selectors and their individual completion barriers.
 

@@ -172,3 +172,8 @@ Compile a bounded acyclic chain of review-only steps rather than create recursiv
 ## 2026-12-03 — Keep imported human review decisions in the parent transport
 
 Permit optional tool-free human gates inside sequential review imports, with no report outputs and a required final review group. Namespace their inputs and control edges like other imported steps. The existing parent human-review popup and exact-version manifest bind each decision to its gate/attempt; the parent lease remains held while waiting. Decline or cancellation holds the current gate without replaying completed reviews. Stop saves no unanswered decision, and a new run creates a fresh transport rather than consuming a late answer. Concurrent child tool approvals and executable children remain separate GL-021 work. See [imported human gates](62-sequential-review-workflows.md#human-gates-inside-the-child).
+
+
+## 2026-12-03 — Merge the bounded orchestration slice while keeping GL-021 open
+
+Merge the reviewed GL-018–020 recovery/Git work and completed GL-021 read-only orchestration without claiming general multi-agent execution. Parallel reports, nested imports, sequential review chains and optional internal human gates retain one parent owner and normal accounting/approval checks. Keep executable/general subworkflows, live steering, addressed child tool approvals and isolated editing/import policy in the open backlog rather than treat this merge as GL-021 completion. See the [merge validation](06-validation.md#recovery-and-read-only-orchestration-merge--2026-12-03).

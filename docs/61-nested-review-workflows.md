@@ -1,6 +1,6 @@
 # Nested review workflows — GL-021
 
-Implemented 2026-12-03 on the review branch, pending merge. Review-only workflows can import other review-only workflows. Loading expands their tasks into one bounded parent group; imports do not create independently executing child sessions.
+Merged into `master` on 2026-12-03. Review-only workflows can import other review-only workflows. Loading expands their tasks into one bounded parent group; imports do not create independently executing child sessions.
 
 ## Configuration
 

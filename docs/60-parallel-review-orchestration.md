@@ -1,6 +1,6 @@
 # Parallel review orchestration — GL-021 first slice
 
-Status: bounded read-only review groups implemented on the existing review branch, 2026-12-03; broader subworkflows and parallel editing remain open. This implements the recommended investigation/review-first scope. It does not lift GL-028's one-executor-per-project rule.
+Status: bounded read-only review groups merged into `master`, 2026-12-03; broader subworkflows and parallel editing remain open. This implements the recommended investigation/review-first scope. It does not lift GL-028's one-executor-per-project rule.
 
 ## Configure a review group
 
