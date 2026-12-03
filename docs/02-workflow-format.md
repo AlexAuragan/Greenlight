@@ -18,7 +18,9 @@ Legacy root configuration/workflows remain supported; local configuration and wo
 
 Each `.md` file begins with `---` YAML frontmatter; the required `id` matches the filename. Fields:
 
-- `kind`: `agent` (default), `human`, or `command` (`command` field mandatory for command steps).
+- `kind`: `agent` (default), `human`, `command` (`command` field mandatory), `parallel_review` ([tool-free review groups](60-parallel-review-orchestration.md)), or `review_workflow` ([sequential review-only imports](62-sequential-review-workflows.md)).
+- `review`: declared sources, tasks and optional nested review imports; only for `parallel_review`.
+- `workflow`: imported workflow ID; required and only permitted for `review_workflow`. These wrappers compile into namespaced parent review steps before execution.
 - `model`: provider model ID, optional override of default.
 - `max_turns`: legacy field accepted for compatibility but ignored. Agent steps no longer have a fixed model-response count cutoff; existing per-step/workflow values and `session.max_turns_per_attempt` do not stop execution.
 - `tools`: subset of `read`, `shell`, `write`, `web`; a step can override defaults.

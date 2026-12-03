@@ -71,7 +71,7 @@ The existing [reviewer panel and controls](60-parallel-review-orchestration.md#r
 
 ## Remaining GL-021 work
 
-General multi-step, agent or command subworkflows, child steering and addressed tool approvals, isolated editing and guarded imports/conflict handling remain open. This configuration composition grants no executable child authority and adds no concurrent project writer.
+Sequential multi-step review-only chains are now supported through [review_workflow steps](62-sequential-review-workflows.md), with one publication barrier per group. General agent or command subworkflows, child steering and addressed tool approvals, isolated editing and guarded imports/conflict handling remain open. This configuration composition grants no executable child authority and adds no concurrent project writer.
 
 ## Validation
 

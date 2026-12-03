@@ -162,3 +162,8 @@ Use a producer-only control request bound to the current parent owner, attempt, 
 ## 2026-12-03 — Compose nested review workflows before granting child execution
 
 Expand review-only imports at configuration load into bounded, namespaced leaf tasks under the existing parent lease, budget and completion barrier. Resolve child policy includes at their origin, keep child source inputs scoped to their descendants, and bind continuation to the originally compiled policy before dispatch. Reject cycles, oversized expansion and executable or independently routed child workflows. This reuses durable report/control semantics without introducing another owner or approval channel. General multi-step/executable subworkflows and isolated editing remain GL-021 work. See [nested review workflows](61-nested-review-workflows.md).
+
+
+## 2026-12-03 — Inline sequential review children into the parent graph
+
+Compile a bounded acyclic chain of review-only steps rather than create recursive executors or another ownership protocol. Namespace step/report identities, map control entry and final-report return separately, and resolve policy includes at their origin. Explicit parent inputs enter the first group; child inputs can select only earlier child reports. Existing human version gates, parent dispatch accounting, per-group atomic publication and saved-reviewer continuation remain in force. Earlier completed groups persist when later work pauses. Reject executable children and ambiguous/oversized graphs before inference; tool-capable subworkflows remain a separate GL-021 gate. See [sequential review subworkflows](62-sequential-review-workflows.md).

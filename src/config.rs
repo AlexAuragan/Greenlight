@@ -243,7 +243,9 @@ pub struct Transition {
 pub struct Step {
     pub id: String,
     #[serde(default = "agent")]
-    pub kind: String, // agent | human | command | parallel_review
+    pub kind: String, // agent | human | command | parallel_review | review_workflow
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<crate::parallel_review::Review>,
     pub command: Option<String>,
@@ -411,7 +413,7 @@ pub fn load_dotenv(path: &Path) -> Result<()> {
 pub fn load_workflow(root: &Path, id: &str) -> Result<LoadedWorkflow> {
     load_workflow_inner(root, id, &[], false)
 }
-fn load_workflow_inner(
+pub(crate) fn load_workflow_inner(
     root: &Path,
     id: &str,
     ancestors: &[String],
@@ -426,7 +428,7 @@ fn load_workflow_inner(
         bail!("invalid workflow name");
     }
     let folder = crate::paths::workflows_directory(root)?.join(id);
-    let definition: Workflow = serde_yaml::from_str(&crate::paths::read_project_file(
+    let mut definition: Workflow = serde_yaml::from_str(&crate::paths::read_project_file(
         root,
         &folder.join("workflow.yaml"),
     )?)?;
@@ -466,8 +468,19 @@ fn load_workflow_inner(
         if step.verification.is_none() {
             bail!("step {name} missing verification policy (including explicit none)");
         }
-        if !["agent", "human", "command", "parallel_review"].contains(&step.kind.as_str()) {
+        if ![
+            "agent",
+            "human",
+            "command",
+            "parallel_review",
+            "review_workflow",
+        ]
+        .contains(&step.kind.as_str())
+        {
             bail!("unsupported kind for step {name}");
+        }
+        if step.workflow.is_some() && step.kind != "review_workflow" {
+            bail!("workflow references require kind: review_workflow");
         }
         if review_child
             && (step.command.is_some()
@@ -565,6 +578,7 @@ fn load_workflow_inner(
     if steps.len() != definition.steps.len() {
         bail!("duplicate step name");
     }
+    crate::review_workflow::expand(root, &folder, &ancestry, &mut definition, &mut steps)?;
     let ids: HashSet<_> = steps.keys().collect();
     for step in steps.values() {
         if let Some(next) = &step.transitions.success {

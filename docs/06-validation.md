@@ -1,5 +1,10 @@
 # Validation
 
+## GL-021 sequential review subworkflows — 2026-12-03
+
+`review_workflow` wrappers compile reusable review-only chains into namespaced parent steps, retaining one session/lease and the existing per-group completion barrier. Seven scripted regressions cover source/include scope, internal report flow, parent return and consecutive wrapper exports, nested sequential/parallel composition, shared accounting, unfinished-leaf continuation without replaying prior groups, child-policy drift and upstream human input-version gates. Invalid authority, hidden/forward inputs, cycles, unreachable steps, namespaces, collisions, depth and expansion overflow are rejected before inference. **633 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. The documentation's parent/child YAML validates through the built CLI as three compiled steps, without inference or provider traffic. General executable children remain open. See [configuration, recovery and limits](62-sequential-review-workflows.md).
+
+
 ## GL-021 nested review-only workflow imports — 2026-12-03
 
 Configuration-time imports expand into scoped, namespaced leaf tasks under the same parent ownership, shared budget and atomic completion barrier. Regressions cover correct child include origins, source isolation, nested retained-sibling continuation and changed-policy refusal. A stale compiled child is refused before any model dispatch. Cycles, depth/fan-out overflow, executable children, independent child inputs and private source paths are rejected. **626 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. Tests use scripted completions without paid provider calls. General executable/multi-step subworkflows remain open. See [configuration and limits](61-nested-review-workflows.md).
