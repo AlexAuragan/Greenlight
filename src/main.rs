@@ -28,6 +28,7 @@ mod manager_delivery;
 mod manager_inbox;
 mod markdown;
 mod model_budget;
+mod parallel_review;
 mod paths;
 mod pricing;
 mod project;

@@ -232,7 +232,7 @@ impl Store {
         budget.charge(text.len())?;
         Ok(text)
     }
-    fn write_blob(&self, name: &str, text: &str) -> Result<()> {
+    pub(crate) fn write_blob(&self, name: &str, text: &str) -> Result<()> {
         let dir = self.directory_fd.create_dirs(Path::new("blobs"))?;
         let mut file = dir.create_new(Path::new(name))?;
         file.write_all(text.as_bytes())?;

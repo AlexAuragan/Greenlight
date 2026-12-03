@@ -800,7 +800,11 @@ impl Engine {
                 return Err(error.context("Cannot persist prepared conversation; request not sent"));
             }
             let started = std::time::Instant::now();
-            let result = self.provider.complete(model, messages).await;
+            let mut provider = self.provider.clone();
+            if purpose == "parallel-review" {
+                provider.live = None;
+            }
+            let result = provider.complete(model, messages).await;
             let elapsed = started.elapsed().as_millis();
             let failure = match &result {
                 Ok(response) => {
@@ -1021,9 +1025,27 @@ impl Engine {
         let frame = self.frame.borrow().clone();
         if let crate::continuation::Frame::Verify { summary } = frame {
             self.verify(s, wf, step, model).await?;
+            if self
+                .continuation
+                .borrow()
+                .as_ref()
+                .is_some_and(|cp| cp.purpose == "parallel-review")
+            {
+                self.continuation.borrow_mut().take();
+                self.store.close_continuation(s, false)?;
+            }
             return Ok(Outcome::Done(summary));
         }
         match step.kind.as_str() {
+            "parallel_review" => {
+                let summary = self
+                    .parallel_review(s, wf, step, extra, model, &inputs)
+                    .await
+                    .context(crate::provider_failure::ModelCallFailed)?;
+                self.verify(s, wf, step, model).await?;
+                self.store.close_continuation(s, false)?;
+                Ok(Outcome::Done(summary))
+            }
             "human" => {
                 let prompt = config::render_includes(&step.prompt, &self.root, &wf.folder)?;
                 console_println!(self, "{prompt}\n{extra}");

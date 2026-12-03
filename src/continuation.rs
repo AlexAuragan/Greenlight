@@ -22,6 +22,10 @@ pub enum Frame {
     Deviation {
         outcome: Outcome,
     },
+    ParallelReview {
+        baseline: String,
+        jobs: Vec<crate::parallel_review::Job>,
+    },
     Manager,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -113,7 +117,7 @@ impl Store {
     }
 }
 impl Engine {
-    fn continuation_fingerprint(&self, s: &Session) -> Result<String> {
+    pub(crate) fn continuation_fingerprint(&self, s: &Session) -> Result<String> {
         let scan = crate::workspace::scan(&self.root)?;
         let controls: Vec<_> = self
             .store
@@ -148,19 +152,25 @@ impl Engine {
         // Budget changes authorize dispatch capacity, not different prepared messages.
         let mut checkpoint_config = self.cfg.clone();
         checkpoint_config.budgets = Default::default();
-        let bytes = serde_json::to_vec(&(
+        let mut bytes = serde_json::to_vec(&(
             s.workflow.as_str(),
             s.current_step.as_str(),
             s.goal.as_str(),
             scan.files,
             controls,
-            definitions,
+            &definitions,
             &self.cfg.provider.base_url,
             self.cfg.provider.max_tokens,
             &checkpoint_config,
             crate::agent_protocol::SYSTEM,
             crate::manager::system_prompt(),
         ))?;
+        if definitions
+            .iter()
+            .any(|step| step.kind == "parallel_review")
+        {
+            bytes.extend_from_slice(crate::parallel_review::SYSTEM.as_bytes());
+        }
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
     /// Save only at a confirmed coding boundary, never an unfinished tool.
@@ -198,17 +208,31 @@ impl Engine {
         if matches!(frame, Frame::None) {
             return Ok(None);
         }
+        let previous = if purpose == "parallel-review" {
+            self.store
+                .pending_continuation(s, false)?
+                .filter(|cp| cp.purpose == purpose)
+        } else {
+            None
+        };
+        let fingerprint = match &frame {
+            Frame::ParallelReview { baseline, .. } => baseline.clone(),
+            _ => self.continuation_fingerprint(s)?,
+        };
         let cp = Checkpoint {
-            // Older binaries must refuse this new consume-before-action
-            // continuation instead of replaying it with their old semantics.
-            schema_version: if purpose == "coding"
+            // Older binaries must refuse new execution frames instead of
+            // replaying them with obsolete continuation semantics.
+            schema_version: if purpose == "parallel-review" {
+                3
+            } else if purpose == "coding"
                 && matches!(
                     &frame,
                     Frame::Coding {
                         response: Some(_),
                         ..
                     }
-                ) {
+                )
+            {
                 2
             } else {
                 1
@@ -224,14 +248,14 @@ impl Engine {
             interaction: interaction.map(|(a, b)| (a.into(), b.into())),
             frame,
             checks: self.checks.borrow().clone(),
-            fingerprint: self.continuation_fingerprint(s)?,
-            cooldown_until: None,
+            fingerprint,
+            cooldown_until: previous.and_then(|cp| cp.cooldown_until),
         };
         self.store.save_continuation(s, &cp)?;
         Ok(Some(cp))
     }
     pub(crate) fn validate_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
-        if !matches!(cp.schema_version, 1 | 2) {
+        if !matches!(cp.schema_version, 1..=3) {
             bail!("Unsupported saved continuation version; checkpoint retained");
         }
         let current = self.store.session(&s.id)?;
@@ -300,11 +324,16 @@ impl Engine {
             .pending_continuation(s, purpose == "manager")?
             .filter(|cp| cp.purpose == purpose)
         {
-            cp.cooldown_until = failure.retry_after_seconds.map(|seconds| {
+            let cooldown = failure.retry_after_seconds.map(|seconds| {
                 chrono::Duration::try_seconds(seconds.min(i64::MAX as u64) as i64)
                     .and_then(|delay| chrono::Utc::now().checked_add_signed(delay))
                     .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC)
             });
+            cp.cooldown_until = if purpose == "parallel-review" {
+                cp.cooldown_until.max(cooldown)
+            } else {
+                cooldown
+            };
             self.store.save_continuation(s, &cp)?;
         }
         Ok(())

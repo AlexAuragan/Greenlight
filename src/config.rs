@@ -243,7 +243,9 @@ pub struct Transition {
 pub struct Step {
     pub id: String,
     #[serde(default = "agent")]
-    pub kind: String, // agent | human | command
+    pub kind: String, // agent | human | command | parallel_review
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::parallel_review::Review>,
     pub command: Option<String>,
     pub model: Option<String>,
     /// Legacy configuration field, accepted but no longer enforced.
@@ -446,8 +448,35 @@ pub fn load_workflow(root: &Path, id: &str) -> Result<LoadedWorkflow> {
         if step.verification.is_none() {
             bail!("step {name} missing verification policy (including explicit none)");
         }
-        if !["agent", "human", "command"].contains(&step.kind.as_str()) {
+        if !["agent", "human", "command", "parallel_review"].contains(&step.kind.as_str()) {
             bail!("unsupported kind for step {name}");
+        }
+        if step.kind == "parallel_review" {
+            let review = step
+                .review
+                .as_ref()
+                .context("parallel_review step requires review settings")?;
+            review.validate()?;
+            if !step.tools.as_deref().unwrap_or(&[]).is_empty()
+                || !matches!(step.verification, Some(Verify::None))
+            {
+                bail!("parallel_review supports no tools and requires explicit verification: type: none");
+            }
+            if step
+                .outputs
+                .required
+                .iter()
+                .any(|name| !review.tasks.iter().any(|task| &task.output == name))
+            {
+                bail!("parallel_review required outputs must name its task reports");
+            }
+            for task in &review.tasks {
+                if !step.outputs.required.contains(&task.output) {
+                    step.outputs.required.push(task.output.clone());
+                }
+            }
+        } else if step.review.is_some() {
+            bail!("review settings require kind: parallel_review");
         }
         if step.kind == "command" && step.command.is_none() {
             bail!("command step {name} missing command");

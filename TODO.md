@@ -1,6 +1,6 @@
 # Remaining work
 
-Updated 2026-11-28. This is the canonical open backlog; completed work is recorded in Git, the [decision log](docs/16-decision-log.md) and [runtime documentation](docs/README.md). IDs remain stable when priorities change. New findings use new IDs, rather than renumbering existing references.
+Updated 2026-12-03. This is the canonical open backlog; completed work is recorded in Git, the [decision log](docs/16-decision-log.md) and [runtime documentation](docs/README.md). IDs remain stable when priorities change. New findings use new IDs, rather than renumbering existing references.
 
 P0/P1 feature work, installer, TUI redesign and recovery improvements merged into master on 2026-11-19. This does not mean no defects remain. Implement one feature at a time, preserve audit evidence and distinguish model claims from recorded verification.
 
@@ -14,7 +14,7 @@ Functional sandbox validation is merged into `master` (2026-11-28). Remaining re
 
 ## Later: scale and integrations
 
-- [ ] **GL-021** — Parallel/subworkflow orchestration with explicit session ownership and approval routing.
+- [ ] **GL-021** — **Read-only review-group slice implemented on the existing review branch (2026-12-03), pending merge:** `parallel_review` steps run 2–4 fixed report tasks at concurrency two under one parent lease, with frozen inputs, shared budgets, durable completed-sibling reuse and atomic report publication. Children have no tools/approval channel; model report text cannot authorize actions. **Remaining:** general/nested subworkflows, child-specific interaction/approval UI, and isolated parallel editing with guarded import/conflict policy. [Ownership contract, configuration, tested boundaries and limits](docs/60-parallel-review-orchestration.md).
 - [ ] **GL-022** — Provider flexibility, context compaction, bounded code retrieval/indexing and opt-in MCP tool integrations.
 - [ ] **GL-023** — More complete sandbox resource limits and secret-handling defenses, plus security regression tests. **GL-035 follow-up (2026-11-28):** design supported-host exclusive job accounting/delegation before measuring concurrent whole-tree peak memory and byte-level writes. Record descendant ownership, cleanup and unsupported-host behavior; never substitute largest-child RSS, block-operation counters, final cache footprint or whole-environment cgroup totals. Evaluate memory/PID/CPU/tmp/cache quotas separately from observation; no automatic host configuration changes.
 - [ ] **GL-024** — Add optional desktop notifications, authenticated remote decisions and customizable keybindings/themes. Outbound Discord notifications are already supported.
@@ -23,7 +23,7 @@ Functional sandbox validation is merged into `master` (2026-11-28). Remaining re
 
 ## Dependencies and design gates
 
-GL-007 defines the coordination contract; GL-028 implements project exclusion and recovery. GL-021 parallel orchestration needs a new explicit concurrency design rather than bypassing this lease. GL-012/GL-032 already implement bounded read-only inspection and safe pipe-only classification. Broader argument-varying executable grants and verification execution profiles still require scoped design; unsupported commands retain exact approval and the existing sandbox boundary. Keep docs, embedded prompts and the decision log synchronized with implementation.
+GL-007 defines the coordination contract; GL-028 implements project exclusion and recovery. GL-021’s [read-only review contract](docs/60-parallel-review-orchestration.md) retains that parent lease; nested/tool-capable children still require addressed decisions and an explicit workspace/isolation design rather than bypassing ownership. GL-012/GL-032 already implement bounded read-only inspection and safe pipe-only classification. Broader argument-varying executable grants and verification execution profiles still require scoped design; unsupported commands retain exact approval and the existing sandbox boundary. Keep docs, embedded prompts and the decision log synchronized with implementation.
 
 ## Completed recovery and code improvements
 
