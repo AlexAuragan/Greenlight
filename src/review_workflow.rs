@@ -64,13 +64,14 @@ pub(crate) fn expand(
                 .get(&current)
                 .context("Missing review child step")?;
             if !visited.insert(current.clone())
-                || step.kind != "parallel_review"
+                || !matches!(step.kind.as_str(), "parallel_review" | "human")
                 || step.command.is_some()
                 || !step.deviations.is_empty()
+                || (step.kind == "human" && !step.outputs.required.is_empty())
                 || !step.tools.as_deref().unwrap_or(&[]).is_empty()
                 || !matches!(step.verification, Some(config::Verify::None))
             {
-                bail!("Sequential review children must be an acyclic chain of tool-free parallel_review steps");
+                bail!("Sequential review children must be an acyclic chain of tool-free parallel_review/human steps; human gates cannot declare outputs");
             }
             for input in &step.inputs.from {
                 if chain.is_empty()
@@ -94,6 +95,12 @@ pub(crate) fn expand(
         }
         if chain.len() != child.steps.len() {
             bail!("Sequential review children cannot contain unreachable steps");
+        }
+        if chain
+            .last()
+            .is_none_or(|last| child.steps[last].kind != "parallel_review")
+        {
+            bail!("Sequential review children must end with a parallel_review report group");
         }
         let policy = config::render_includes(&wrapper.prompt, root, folder)?;
         let mut names = BTreeMap::new();
@@ -120,14 +127,12 @@ pub(crate) fn expand(
             step.prompt = config::render_includes(
                 &format!("Sequential review workflow: {child_id}\nParent instructions:\n{policy}\nChild instructions:\n{child_policy}"), root, &child.folder)?;
             step.model = step.model.or_else(|| wrapper.model.clone());
-            let review = step
-                .review
-                .as_mut()
-                .context("Missing child review settings")?;
-            for task in &mut review.tasks {
-                task.output = format!("{id}/{}", task.output);
+            if let Some(review) = step.review.as_mut() {
+                for task in &mut review.tasks {
+                    task.output = format!("{id}/{}", task.output);
+                }
+                review.validate()?;
             }
-            review.validate()?;
             for output in &mut step.outputs.required {
                 *output = format!("{id}/{output}");
             }
@@ -279,6 +284,264 @@ mod tests {
         }));
         engine.provider.script = Some(script.clone());
         script
+    }
+
+    fn gated_fixture() -> tempfile::TempDir {
+        let root = fixture();
+        let mut scan = group("scan");
+        scan["transitions"] = json!({"success":"approve"});
+        let gate = json!({"id":"approve","kind":"human","tools":[],"verification":{"type":"none"},
+            "inputs":{"from":[{"source":"scan","select":"required"}],"required":["scan-a.md"]},
+            "transitions":{"success":"assess"}});
+        let mut assess = group("assess");
+        assess["inputs"] =
+            json!({"from":[{"source":"scan","select":"required"}],"required":["scan-a.md"]});
+        workflow(
+            root.path(),
+            "child",
+            &[
+                ("scan", scan, "Scan"),
+                ("approve", gate, "{{ include \"approval.md\" }}"),
+                ("assess", assess, "Assess the approved reports"),
+            ],
+        );
+        fs::write(
+            root.path().join("workflows/child/approval.md"),
+            "CHILD_APPROVAL_POLICY",
+        )
+        .unwrap();
+        root
+    }
+
+    fn human_run(mut engine: Engine, session: &str) -> crate::tui_actions::Runner {
+        let (sent, prompts) = std::sync::mpsc::channel();
+        let (answers, received) = std::sync::mpsc::channel();
+        let (finished_tx, finished) = std::sync::mpsc::channel();
+        let cancel_retry = engine.provider.retry_cancel.clone();
+        engine.tools.stop = cancel_retry.clone();
+        engine.tools.use_tui(sent, received);
+        let session_id = session.to_owned();
+        let worker_session = session.to_owned();
+        std::thread::spawn(move || {
+            let result = tokio::runtime::Runtime::new().unwrap().block_on(engine.run(
+                &worker_session,
+                None,
+                None,
+            ));
+            let _ = finished_tx.send(result.map_err(crate::tui_actions::RunnerError::from));
+        });
+        crate::tui_actions::Runner {
+            tool_rerun: false,
+            live: None,
+            cancel_retry: Some(cancel_retry),
+            session_id: Some(session_id),
+            prompts,
+            finished,
+            answers,
+        }
+    }
+
+    #[test]
+    fn imported_human_gate_declines_then_reviews_again_without_replaying_scan() {
+        use std::time::Duration;
+        let root = gated_fixture();
+        let wf = config::load_workflow(root.path(), "demo").unwrap();
+        assert_eq!(
+            wf.definition.steps,
+            ["audit--scan", "audit--approve", "audit--assess"]
+        );
+        let mut engine = Engine::open(root.path()).unwrap();
+        let s = engine
+            .store
+            .create("demo", "supervised review", &wf.definition.start)
+            .unwrap();
+        let calls = script(&mut engine, vec![Ok("scan-a"), Ok("scan-b")]);
+        let store = crate::store::Store::open(root.path()).unwrap();
+        let runner = human_run(engine, &s.id);
+        let prompt = runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(prompt.mode, crate::tools::ApprovalMode::Human));
+        let review = prompt.review.unwrap();
+        assert_eq!(review.step, "audit--approve");
+        assert!(review.question.contains("CHILD_APPROVAL_POLICY"));
+        assert_eq!(review.documents[0].name, "audit/scan-a.md");
+        assert_eq!(review.documents[0].content, "scan-a");
+        assert_eq!(calls.lock().unwrap().requests.len(), 2);
+        runner.answers.send("n".into()).unwrap();
+        runner
+            .finished
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        let state = store.session(&s.id).unwrap();
+        assert_eq!(state.status, "blocked");
+        assert_eq!(state.current_step, "audit--approve");
+        assert!(!store
+            .history(&s)
+            .unwrap()
+            .iter()
+            .any(|e| e.2 == "human.approved"));
+        assert_eq!(store.artifacts(&s, "session").unwrap().len(), 2);
+        let mut engine = Engine::open(root.path()).unwrap();
+        let retried = script(&mut engine, vec![Ok("assessment-a"), Ok("assessment-b")]);
+        let runner = human_run(engine, &s.id);
+        let prompt = runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(prompt.review.unwrap().step, "audit--approve");
+        assert!(retried.lock().unwrap().requests.is_empty());
+        runner.answers.send("y".into()).unwrap();
+        runner
+            .finished
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(store.session(&s.id).unwrap().status, "completed");
+        assert_eq!(retried.lock().unwrap().requests.len(), 2);
+        let history = store.history(&s).unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .filter(|e| e.1 == "audit--scan" && e.2 == "step.completed")
+                .count(),
+            1
+        );
+        let manifest = history
+            .iter()
+            .find(|e| e.1 == "audit--assess" && e.2 == "context.inputs")
+            .unwrap();
+        let manifest: crate::input_pins::InputManifest = serde_json::from_str(&manifest.3).unwrap();
+        assert_eq!(manifest.approval_events.len(), 1);
+        assert!(history.iter().any(|e| e.0 == manifest.approval_events[0]
+            && e.1 == "audit--approve"
+            && e.2 == "human.approved"));
+    }
+
+    #[test]
+    fn imported_human_gate_refuses_stale_report_versions_before_followup_dispatch() {
+        use std::time::Duration;
+        let root = gated_fixture();
+        let wf = config::load_workflow(root.path(), "demo").unwrap();
+        let mut engine = Engine::open(root.path()).unwrap();
+        let s = engine
+            .store
+            .create("demo", "review versions", &wf.definition.start)
+            .unwrap();
+        let calls = script(&mut engine, vec![Ok("original-a"), Ok("original-b")]);
+        let store = crate::store::Store::open(root.path()).unwrap();
+        let runner = human_run(engine, &s.id);
+        let shown = runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(shown.review.unwrap().documents[0].content, "original-a");
+        store
+            .add_artifact(&s, "audit--scan", "audit/scan-a.md", "REVISED_REPORT")
+            .unwrap();
+        runner.answers.send("y".into()).unwrap();
+        runner
+            .finished
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(store.session(&s.id).unwrap().current_step, "audit--approve");
+        assert_eq!(calls.lock().unwrap().requests.len(), 2);
+        assert!(!store
+            .history(&s)
+            .unwrap()
+            .iter()
+            .any(|e| e.2 == "human.approved"));
+        let mut engine = Engine::open(root.path()).unwrap();
+        let calls = script(&mut engine, vec![Ok("a"), Ok("b")]);
+        let runner = human_run(engine, &s.id);
+        let shown = runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(shown.review.unwrap().documents[0].content, "REVISED_REPORT");
+        runner.answers.send("y".into()).unwrap();
+        runner
+            .finished
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(store.session(&s.id).unwrap().status, "completed");
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.requests.len(), 2);
+        let packet: Value =
+            serde_json::from_str(calls.requests[0][1]["content"].as_str().unwrap()).unwrap();
+        assert_eq!(packet["artifacts"][0]["content"], "REVISED_REPORT");
+    }
+
+    #[test]
+    fn imported_human_gate_holds_parent_ownership_and_stop_requires_a_fresh_decision() {
+        use std::{sync::atomic::Ordering, time::Duration};
+        let root = gated_fixture();
+        let wf = config::load_workflow(root.path(), "demo").unwrap();
+        let mut engine = Engine::open(root.path()).unwrap();
+        let s = engine
+            .store
+            .create("demo", "stop at gate", &wf.definition.start)
+            .unwrap();
+        let calls = script(&mut engine, vec![Ok("a"), Ok("b")]);
+        let store = crate::store::Store::open(root.path()).unwrap();
+        let runner = human_run(engine, &s.id);
+        runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        let other = store
+            .create("demo", "other execution", &wf.definition.start)
+            .unwrap();
+        assert!(store
+            .claim_tool_execution(&other.id, &other.active_branch)
+            .is_err());
+        runner
+            .cancel_retry
+            .as_ref()
+            .unwrap()
+            .store(true, Ordering::SeqCst);
+        runner
+            .finished
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(calls.lock().unwrap().requests.len(), 2);
+        assert_eq!(store.session(&s.id).unwrap().current_step, "audit--approve");
+        assert!(store.pending_continuation(&s, false).unwrap().is_none());
+        assert!(!store
+            .history(&s)
+            .unwrap()
+            .iter()
+            .any(|e| matches!(e.2.as_str(), "human.approved" | "human.declined")));
+        // A late answer from the stopped foreground cannot become a new decision.
+        let _ = runner.answers.send("y".into());
+        let mut engine = Engine::open(root.path()).unwrap();
+        let calls = script(&mut engine, vec![Ok("c"), Ok("d")]);
+        let fresh = human_run(engine, &s.id);
+        fresh.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(calls.lock().unwrap().requests.is_empty());
+        fresh.answers.send("y".into()).unwrap();
+        fresh
+            .finished
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        assert_eq!(store.session(&s.id).unwrap().status, "completed");
+    }
+
+    #[test]
+    fn imported_human_gates_cannot_produce_reports_or_replace_the_final_report_group() {
+        let root = gated_fixture();
+        let path = root.path().join("workflows/child/approve.md");
+        let original = fs::read_to_string(&path).unwrap();
+        for (old, new) in [
+            ("tools: []", "tools: [write]"),
+            ("kind: human", "kind: human\ncommand: echo forbidden"),
+            (
+                "kind: human",
+                "kind: human\noutputs:\n  required: [extra.md]",
+            ),
+        ] {
+            fs::write(&path, original.replace(old, new)).unwrap();
+            assert!(config::load_workflow(root.path(), "demo").is_err(), "{new}");
+        }
+        fs::write(&path, &original).unwrap();
+        let gate = json!({"id":"only","kind":"human","tools":[],"verification":{"type":"none"}});
+        workflow(root.path(), "child", &[("only", gate, "No final reports")]);
+        assert!(config::load_workflow(root.path(), "demo")
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("end with"));
     }
 
     #[tokio::test]

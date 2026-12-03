@@ -1,5 +1,10 @@
 # Validation
 
+## GL-021 imported human decision gates — 2026-12-03
+
+Sequential review subworkflows now allow ordinary, namespaced human gates before their final review group. Four focused regressions exercise the actual TUI approval transport: decline then fresh approval without replaying completed review groups; stale displayed-report refusal before follow-up inference; parent ownership exclusion throughout the wait; and Stop followed by a fresh prompt that cannot consume an old answer. Follow-up input manifests retain the gate's exact approval event. Human tools/commands/output declarations and chains ending without a report group are rejected. **637 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. Documentation YAML is validated through the built CLI without provider traffic. No new approval transport or executable child authority is introduced. See [configuration and behavior](62-sequential-review-workflows.md#human-gates-inside-the-child).
+
+
 ## GL-021 sequential review subworkflows — 2026-12-03
 
 `review_workflow` wrappers compile reusable review-only chains into namespaced parent steps, retaining one session/lease and the existing per-group completion barrier. Seven scripted regressions cover source/include scope, internal report flow, parent return and consecutive wrapper exports, nested sequential/parallel composition, shared accounting, unfinished-leaf continuation without replaying prior groups, child-policy drift and upstream human input-version gates. Invalid authority, hidden/forward inputs, cycles, unreachable steps, namespaces, collisions, depth and expansion overflow are rejected before inference. **633 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. The documentation's parent/child YAML validates through the built CLI as three compiled steps, without inference or provider traffic. General executable children remain open. See [configuration, recovery and limits](62-sequential-review-workflows.md).

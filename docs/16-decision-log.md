@@ -167,3 +167,8 @@ Expand review-only imports at configuration load into bounded, namespaced leaf t
 ## 2026-12-03 — Inline sequential review children into the parent graph
 
 Compile a bounded acyclic chain of review-only steps rather than create recursive executors or another ownership protocol. Namespace step/report identities, map control entry and final-report return separately, and resolve policy includes at their origin. Explicit parent inputs enter the first group; child inputs can select only earlier child reports. Existing human version gates, parent dispatch accounting, per-group atomic publication and saved-reviewer continuation remain in force. Earlier completed groups persist when later work pauses. Reject executable children and ambiguous/oversized graphs before inference; tool-capable subworkflows remain a separate GL-021 gate. See [sequential review subworkflows](62-sequential-review-workflows.md).
+
+
+## 2026-12-03 — Keep imported human review decisions in the parent transport
+
+Permit optional tool-free human gates inside sequential review imports, with no report outputs and a required final review group. Namespace their inputs and control edges like other imported steps. The existing parent human-review popup and exact-version manifest bind each decision to its gate/attempt; the parent lease remains held while waiting. Decline or cancellation holds the current gate without replaying completed reviews. Stop saves no unanswered decision, and a new run creates a fresh transport rather than consuming a late answer. Concurrent child tool approvals and executable children remain separate GL-021 work. See [imported human gates](62-sequential-review-workflows.md#human-gates-inside-the-child).
