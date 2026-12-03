@@ -13,6 +13,8 @@ Edits: [ and ] open the previous/next recorded hunk; D returns to the full file 
 Tab still cycles files. Hunk navigation changes no files or review decisions.
 Edits g opens optional grouped review; [ / ] select groups, t toggles step/attempt.
 Grouped review is a frozen read-only snapshot; reopen it to refresh. C/E exports its full text.
+B opens reviewer status. Arrows select; Enter/click reads a report or diagnostic.
+In Reviewers, t retries only the selected unfinished reviewer while idle.
 V exports historical verification evidence (also More / Details). No checks are rerun.
 K records an idle Git/workspace identity checkpoint; no commit or rollback.
 J exports the native journal as a Git-compatible patch; manual/shell changes excluded.

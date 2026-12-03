@@ -31,6 +31,7 @@ macro_rules! console_eprintln {
 
 pub struct Engine {
     pub(crate) continuation: std::cell::RefCell<Option<crate::continuation::Checkpoint>>,
+    pub(crate) review_selection: Option<(String, String)>,
     pub(crate) frame: std::cell::RefCell<crate::continuation::Frame>,
     pub(crate) checks: std::cell::RefCell<Vec<Result<(), String>>>,
     check_cursor: std::cell::Cell<usize>,
@@ -51,6 +52,7 @@ impl Engine {
         let tools = Tools::new(root.clone(), cfg.permissions.clone())?;
         Ok(Self {
             continuation: Default::default(),
+            review_selection: None,
             frame: Default::default(),
             checks: Default::default(),
             check_cursor: Default::default(),
@@ -200,6 +202,15 @@ impl Engine {
             };
             if continuing {
                 self.validate_continuation(&s, self.continuation.borrow().as_ref().unwrap())?;
+                if let Some((expected, job)) = &self.review_selection {
+                    let saved = self.continuation.borrow();
+                    let cp = saved.as_ref().context("No saved review group")?;
+                    if &cp.id != expected
+                        || !matches!(&cp.frame, crate::continuation::Frame::ParallelReview {jobs,..} if jobs.iter().any(|j| &j.id == job && j.report.is_none()))
+                    {
+                        bail!("Reviewer selection changed or completed; refresh before retrying");
+                    }
+                }
                 let attempt = self
                     .continuation
                     .borrow()
@@ -325,6 +336,10 @@ impl Engine {
                         self.store.event(&s, None, "session.completed", "")?;
                         self.notify(&s, "Session completed").await;
                     }
+                }
+                Ok(Outcome::Paused(reason)) => {
+                    self.block(&mut s, &reason, &step.id).await?;
+                    break;
                 }
                 Ok(Outcome::Deviation(id, summary))
                 | Ok(Outcome::DetectedDeviation(id, summary)) => {
@@ -1038,10 +1053,15 @@ impl Engine {
         }
         match step.kind.as_str() {
             "parallel_review" => {
-                let summary = self
+                let result = self
                     .parallel_review(s, wf, step, extra, model, &inputs)
-                    .await
-                    .context(crate::provider_failure::ModelCallFailed)?;
+                    .await;
+                // The user selected this saved group, not future review steps.
+                self.review_selection = None;
+                let summary = result.context(crate::provider_failure::ModelCallFailed)?;
+                let Some(summary) = summary else {
+                    return Ok(Outcome::Paused("Selected reviewer retained. Other reviewers remain unfinished; choose one or continue all saved work.".into()));
+                };
                 self.verify(s, wf, step, model).await?;
                 self.store.close_continuation(s, false)?;
                 Ok(Outcome::Done(summary))
@@ -1863,6 +1883,7 @@ struct Detection {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Outcome {
     Done(String),
+    Paused(String),
     Deviation(String, String),
     DetectedDeviation(String, String),
 }

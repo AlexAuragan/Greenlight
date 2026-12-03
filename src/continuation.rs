@@ -92,15 +92,34 @@ impl Store {
     }
     pub fn save_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
         let blob = crate::conversation_dump::save_message(self, &serde_json::to_value(cp)?)?;
+        let grouped = matches!(&cp.frame, Frame::ParallelReview { .. });
+        let tx = if grouped && self.db.is_autocommit() {
+            Some(self.db.unchecked_transaction()?)
+        } else {
+            None
+        };
         self.event(
             s,
             Some(&cp.step),
             "continuation.state",
             &serde_json::to_string(&Reference {
                 manager: cp.purpose == "manager",
-                blob: Some(blob),
+                blob: Some(blob.clone()),
             })?,
         )?;
+        if grouped {
+            // Archived readers retain this reference after the active slot
+            // closes; future trace pruning must follow it as well.
+            self.event(
+                s,
+                Some(&cp.step),
+                "parallel.review-snapshot",
+                &serde_json::json!({"blob":blob}).to_string(),
+            )?;
+        }
+        if let Some(tx) = tx {
+            tx.commit()?;
+        }
         Ok(())
     }
     pub fn close_continuation(&self, s: &Session, manager: bool) -> Result<()> {

@@ -56,6 +56,14 @@ pub fn rerun(root: PathBuf, session_id: String, branch: String, request: i64) ->
     start(root, session_id, Work::Rerun(branch, request))
 }
 
+pub fn resume_reviewer(
+    root: PathBuf,
+    session_id: String,
+    checkpoint: String,
+    job: String,
+) -> Runner {
+    start(root, session_id, Work::Reviewer(checkpoint, job))
+}
 pub fn resume_saved(root: PathBuf, session_id: String) -> Runner {
     start(root, session_id, Work::Saved)
 }
@@ -65,6 +73,7 @@ pub fn resume_route(root: PathBuf, session_id: String, message: String) -> Runne
 }
 
 enum Work {
+    Reviewer(String, String),
     Route(String),
     Resume(String),
     Rerun(String, i64),
@@ -99,6 +108,9 @@ fn start(root: PathBuf, session_id: String, work: Work) -> Runner {
                 }
                 Work::Resume(instruction) => {
                     runtime.block_on(engine.run(&session_id, Some(&instruction), None))
+                }
+                Work::Reviewer(checkpoint, job) => {
+                    runtime.block_on(engine.resume_saved_reviewer(&session_id, &checkpoint, &job))
                 }
                 Work::Saved => runtime.block_on(engine.resume_saved(&session_id)),
                 Work::Route(message) => {

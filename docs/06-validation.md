@@ -1,5 +1,11 @@
 # Validation
 
+## GL-021 reviewer inspection and selected continuation — 2026-12-03
+
+Implemented on the existing review branch, pending merge. More/B opens compact per-reviewer status with report/diagnostic readers, click/arrow selection and idle selected-reviewer retry. CLI reviewers/continue-reviewer use the same snapshot and ownership-bound identity checks. Accepted progress remains private/durable; hidden archived snapshot references publish with their continuation reference. Selected retry leaves siblings untouched, keeps partial groups Blocked without partial artifacts, and does not constrain future groups. Stale/completed selections refuse dispatch; completed groups are read-only. Existing approval layers retain keyboard priority and parent Stop stays available; no live child-specific cancellation or new approval channel is introduced.
+
+Regressions cover selective dispatch, stale/completed refusal, archived reading after group completion, selection isolation across successive review steps, and actual Ratatui navigation/diagnostic reading without silent retargeting on a new attempt. **619 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. CLI help is checked without starting inference. See [contract, commands and remaining boundaries](60-parallel-review-orchestration.md#reviewer-panel-and-selective-continuation--2026-12-03).
+
 ## GL-021 bounded parallel review slice — 2026-12-03
 
 Implemented on the existing review branch, pending merge. `parallel_review` steps run 2–4 tool-free report tasks at concurrency two under the parent's existing project/session ownership. Every task receives frozen declared inputs and shares the normal per-session usage/budget ledger. Version-3 continuation frames retain accepted sibling reports and the original pre-capture workspace fingerprint; progress never rebaselines later source edits. Reports and the next recorded completion phase publish together, avoiding partial artifact batches or duplicated reports on recovery. Review reports remain model-authored advice; no child tools, approvals, source writes or verified-result claims are introduced. General/nested subworkflows, child-specific interaction and isolated editing remain open GL-021 work.

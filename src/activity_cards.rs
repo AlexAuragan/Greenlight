@@ -332,6 +332,7 @@ pub fn is_protocol(kind: &str) -> bool {
     matches!(
         kind,
         "continuation.state"
+            | "parallel.review-snapshot"
             | "step.definition"
             | "context.assembled"
             | "model.output"

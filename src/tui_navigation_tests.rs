@@ -966,3 +966,81 @@ fn checkpoint_and_native_patch_controls_are_explicit_and_preserve_live_files() {
     assert!(patch.contains("+native"));
     assert!(!patch.contains("manual contents remain"));
 }
+
+#[tokio::test]
+async fn reviewer_panel_preserves_selection_and_does_not_retarget_a_new_attempt() {
+    use crate::{engine::Engine, provider::Script};
+    use std::{
+        fs,
+        sync::{Arc, Mutex},
+    };
+    let root = tempfile::tempdir().unwrap();
+    fs::write(
+        root.path().join("greenlight.yaml"),
+        "provider:\n  model: fixture\n",
+    )
+    .unwrap();
+    let folder = root.path().join("workflows/demo");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("workflow.yaml"),
+        "id: demo\ntitle: Reviews\nstart: review\nsteps: [review]\n",
+    )
+    .unwrap();
+    fs::write(folder.join("review.md"),"---\nid: review\nkind: parallel_review\ntools: []\nverification:\n  type: none\nreview:\n  tasks:\n    - id: correctness\n      prompt: Check correctness\n      output: correctness.md\n    - id: risks\n      prompt: Check risks\n      output: risks.md\n---\nReview\n").unwrap();
+    let mut engine = Engine::open(root.path()).unwrap();
+    let script = Arc::new(Mutex::new(Script {
+        responses: vec![
+            Err("error A".into()),
+            Err("full diagnostic B".into()),
+            Ok("retained A".into()),
+            Err("new A".into()),
+            Err("new B".into()),
+        ]
+        .into(),
+        ..Default::default()
+    }));
+    engine.provider.script = Some(script.clone());
+    let s = engine.store.create("demo", "goal", "review").unwrap();
+    engine.run(&s.id, None, None).await.unwrap();
+    let mut app = App::new(Some(&s.id));
+    app.refresh(&engine.store).unwrap();
+    key(&mut app, &engine.store, root.path(), KeyCode::Esc);
+    key(&mut app, &engine.store, root.path(), KeyCode::Char('B'));
+    assert_eq!(app.details.page, Some(details::Page::Reviewers));
+    assert!(screen(&mut app, 120, 36).contains("correctness"));
+    key(&mut app, &engine.store, root.path(), KeyCode::Down);
+    key(&mut app, &engine.store, root.path(), KeyCode::Enter);
+    assert_eq!(app.details.page, Some(details::Page::ReviewerReport));
+    assert!(app.details.text.contains("full diagnostic B"));
+    assert_eq!(script.lock().unwrap().requests.len(), 2);
+    key(&mut app, &engine.store, root.path(), KeyCode::Esc);
+    app.activate(shell::Action::Reviewer(0), root.path(), &engine.store)
+        .unwrap();
+    assert_eq!(app.details.page, Some(details::Page::ReviewerReport));
+    assert!(app.details.text.contains("error A"));
+    key(&mut app, &engine.store, root.path(), KeyCode::Esc);
+    key(&mut app, &engine.store, root.path(), KeyCode::Down);
+    let snapshot = engine.store.reviewer_snapshot(&s).unwrap().unwrap();
+    engine
+        .resume_saved_reviewer(&s.id, &snapshot.checkpoint.id, "correctness")
+        .await
+        .unwrap();
+    app.refresh(&engine.store).unwrap();
+    assert!(app.details.text.contains("Report retained"));
+    assert_eq!(app.details.reviewer_index, 1);
+    engine.run(&s.id, None, None).await.unwrap();
+    app.refresh(&engine.store).unwrap();
+    assert!(!app.details.reviewers.as_ref().unwrap().current);
+    assert!(!app.footer_actions().contains(&shell::Action::RetryReviewer));
+    app.activate(shell::Action::RetryReviewer, root.path(), &engine.store)
+        .unwrap();
+    assert!(app.runner.is_none());
+    key(&mut app, &engine.store, root.path(), KeyCode::Esc);
+    // Closing a new attention diagnostic also closes its underlying reader.
+    // Explicitly reopen the panel rather than treating Refresh as navigation.
+    key(&mut app, &engine.store, root.path(), KeyCode::Char('B'));
+    assert!(app.details.reviewers.as_ref().unwrap().current);
+    assert_eq!(app.details.reviewer_index, 0);
+    assert_eq!(script.lock().unwrap().requests.len(), 5);
+}

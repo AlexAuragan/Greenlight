@@ -4,6 +4,8 @@ use crate::usage::{Call, Report, TokenCount, TokenTotals};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
+    Reviewers,
+    ReviewerReport,
     GroupedEdits,
     Run,
     Technical,
@@ -16,6 +18,8 @@ pub(super) enum Page {
 }
 #[derive(Default)]
 pub(super) struct Details {
+    pub reviewers: Option<crate::parallel_review::Snapshot>,
+    pub reviewer_index: usize,
     pub groups: Option<crate::edit_groups::Review>,
     pub group_index: usize,
     pub groups_by_step: bool,
@@ -37,6 +41,8 @@ pub(super) struct Details {
 impl Details {
     pub fn close(&mut self) {
         self.page = None;
+        self.reviewers = None;
+        self.reviewer_index = 0;
         self.groups = None;
         self.group_rendered = None;
         self.dump = None;
@@ -53,6 +59,25 @@ impl Details {
     pub fn actions(&self) -> Vec<shell::Action> {
         use shell::Action::*;
         match self.page {
+            Some(Page::Reviewers) => {
+                let mut actions = vec![DetailsBack, RefreshReviewers];
+                if let Some(snapshot) = &self.reviewers {
+                    if snapshot.jobs().get(self.reviewer_index).is_some() {
+                        actions.push(OpenReviewer);
+                    }
+                    if snapshot.current
+                        && snapshot.idle
+                        && snapshot
+                            .jobs()
+                            .get(self.reviewer_index)
+                            .is_some_and(|job| job.report.is_none())
+                    {
+                        actions.push(RetryReviewer);
+                    }
+                }
+                actions
+            }
+            Some(Page::ReviewerReport) => vec![DetailsBack, Copy, Editor],
             Some(Page::GroupedEdits) => vec![
                 PreviousGroup,
                 NextGroup,
@@ -388,6 +413,44 @@ impl App {
                 .and_then(|r| r.calls.first())
                 .map(|c| c.id.clone());
         }
+        if matches!(page, Page::Reviewers | Page::ReviewerReport) {
+            if page == Page::Reviewers {
+                let next = match store.reviewer_snapshot(&session) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => {
+                        if let Some(old) = &mut self.details.reviewers {
+                            old.current = false;
+                        }
+                        self.details.text = format!("Reviewers unavailable: {error:#}");
+                        self.details.revision = self.details.revision.wrapping_add(1);
+                        return;
+                    }
+                };
+                if self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .zip(next.as_ref())
+                    .is_some_and(|(old, new)| old.checkpoint.attempt != new.checkpoint.attempt)
+                {
+                    if let Some(old) = &mut self.details.reviewers {
+                        old.current = false;
+                    }
+                    self.notice="Review group changed; Refresh opens the new group. The previous selection is read-only.".into();
+                } else {
+                    self.details.reviewers = next;
+                }
+            }
+            self.details.reviewer_index = self.details.reviewer_index.min(
+                self.details
+                    .reviewers
+                    .as_ref()
+                    .map_or(0, |s| s.jobs().len().saturating_sub(1)),
+            );
+            self.details.text=self.details.reviewers.as_ref().map(|s|s.display(self.details.reviewer_index,page==Page::ReviewerReport)).unwrap_or_else(||"No saved review group for this branch. Older groups without a reviewer snapshot remain available in the conversation dump.".into());
+            self.details.revision = self.details.revision.wrapping_add(1);
+            return;
+        }
         let workspace = self.workspace.as_ref();
         let ownership = match store.execution_state(&session.id) {
             Ok(crate::session_execution::ExecutionState::Live) => {
@@ -458,6 +521,7 @@ impl App {
             Page::Usage => self.details.report.as_ref().map(usage_text).unwrap_or_else(||"Usage unavailable\n\nAccounting could not be read. Missing data is not zero usage or cost.".into()),
             Page::Accounting => self.details.report.as_ref().map(Report::display).unwrap_or_else(||"Usage accounting unavailable".into()),
             Page::Request => self.details.selected_call().map(request_text).unwrap_or_else(||"Selected request unavailable\n\nThe recorded request could not be found. No other request has been substituted.".into()),
+            Page::Reviewers | Page::ReviewerReport => unreachable!("review pages handled above"),
             Page::Requests => {
                 let mut text = "Recorded requests · all session branches\n\n".to_string();
                 if let Some(r) = &self.details.report {
@@ -529,7 +593,69 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let Some(page) = app.details.page else {
         return;
     };
-    if page == Page::Requests {
+    if let Some(snapshot) = app.details.reviewers.as_ref().filter(|_| {
+        page == Page::Reviewers && !app.details.text.starts_with("Reviewers unavailable")
+    }) {
+        let rows = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).split(area);
+        frame.render_widget(Paragraph::new(format!("Reviewers · {} · model-authored advice\n↑/↓ select · Enter/click reads report or diagnostic · R refreshes\n{}",snapshot.checkpoint.step,if snapshot.current {"Saved group; retry only while idle"}else{"Retained group · read-only"})).style(Style::default().fg(theme::MUTED)),rows[0]);
+        let items = snapshot
+            .jobs()
+            .iter()
+            .enumerate()
+            .map(|(i, job)| {
+                let state = &snapshot.states[i];
+                let color = if state.starts_with("Paused") || state.starts_with("Unfinished") {
+                    theme::ATTENTION
+                } else if state == "Running" {
+                    theme::FOCUS
+                } else {
+                    theme::TEXT
+                };
+                ListItem::new(vec![
+                    Line::from(vec![
+                        Span::raw(super::view::fit(
+                            &job.id,
+                            rows[1].width.saturating_sub(30) as usize,
+                        )),
+                        Span::styled(format!(" · {state}"), Style::default().fg(color)),
+                    ]),
+                    Line::styled(
+                        super::view::fit(
+                            &format!("{} · {}", job.model, job.output),
+                            rows[1].width.saturating_sub(2) as usize,
+                        ),
+                        Style::default().fg(theme::MUTED),
+                    ),
+                ])
+            })
+            .collect::<Vec<_>>();
+        let mut state = ListState::default().with_selected(Some(app.details.reviewer_index));
+        frame.render_stateful_widget(
+            List::new(items).highlight_symbol("› ").highlight_style(
+                Style::default()
+                    .fg(theme::FOCUS)
+                    .bg(theme::PANEL)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            rows[1],
+            &mut state,
+        );
+        for (row, index) in (state.offset()..snapshot.jobs().len()).enumerate() {
+            let y = rows[1].y.saturating_add((row * 2) as u16);
+            if y >= rows[1].bottom() {
+                break;
+            }
+            app.shell.hit(
+                ratatui::layout::Rect::new(
+                    rows[1].x,
+                    y,
+                    rows[1].width,
+                    2.min(rows[1].bottom() - y),
+                ),
+                shell::Action::Reviewer(index),
+            );
+        }
+    } else if page == Page::Requests {
         let rows = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).split(area);
         frame.render_widget(
             Paragraph::new(

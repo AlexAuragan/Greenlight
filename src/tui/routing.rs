@@ -601,6 +601,31 @@ impl App {
             return Ok(false);
         }
         if self.details.page.is_some() && !self.approval_visible() && self.diagnostic.is_none() {
+            if self.details.page == Some(details::Page::Reviewers) {
+                match key.code {
+                    KeyCode::Up | KeyCode::Down => {
+                        if key.code == KeyCode::Up {
+                            self.details.reviewer_index =
+                                self.details.reviewer_index.saturating_sub(1);
+                        } else {
+                            self.details.reviewer_index =
+                                self.details.reviewer_index.saturating_add(1);
+                        }
+                        self.refresh_run_details(store);
+                        return Ok(false);
+                    }
+                    KeyCode::Enter => {
+                        return self.activate(shell::Action::OpenReviewer, root, store);
+                    }
+                    KeyCode::Char('R') => {
+                        return self.activate(shell::Action::RefreshReviewers, root, store);
+                    }
+                    KeyCode::Char('t') => {
+                        return self.activate(shell::Action::RetryReviewer, root, store);
+                    }
+                    _ => {}
+                }
+            }
             match key.code {
                 KeyCode::Esc => self.back_run_details(store),
                 KeyCode::Char('R') if self.details.page == Some(details::Page::Conversation) => {
@@ -920,6 +945,7 @@ impl App {
         }
         let workspace_actions = [
             shell::Action::ExportVerification,
+            shell::Action::Reviewers,
             shell::Action::ExportNativePatch,
             shell::Action::RecordCheckpoint,
             shell::Action::RouteStatus,

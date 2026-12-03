@@ -135,7 +135,7 @@ impl Engine {
         extra: &str,
         model: &str,
         inputs: &[Artifact],
-    ) -> Result<String> {
+    ) -> Result<Option<String>> {
         let review = step
             .review
             .as_ref()
@@ -203,9 +203,16 @@ impl Engine {
                 .context("Missing review frame")?;
         }
         let pending: Vec<_> = match self.frame.borrow().clone() {
-            Frame::ParallelReview { jobs, .. } => {
-                jobs.into_iter().filter(|j| j.report.is_none()).collect()
-            }
+            Frame::ParallelReview { jobs, .. } => jobs
+                .into_iter()
+                .filter(|j| {
+                    j.report.is_none()
+                        && self
+                            .review_selection
+                            .as_ref()
+                            .is_none_or(|(_, id)| id == &j.id)
+                })
+                .collect(),
             _ => bail!("Missing saved parallel-review frame"),
         };
         let mut failure = None;
@@ -249,6 +256,9 @@ impl Engine {
             Frame::ParallelReview { jobs, .. } => jobs,
             _ => bail!("Missing review results"),
         };
+        if jobs.iter().any(|j| j.report.is_none()) {
+            return Ok(None);
+        }
         let summary = format!(
             "{} model-authored review reports returned; no tools or tests executed by reviewers",
             jobs.len()
@@ -280,7 +290,180 @@ impl Engine {
         };
         self.checkpoint(s, &step.id, PURPOSE, model, &[], None)?;
         tx.commit()?;
-        Ok(summary)
+        Ok(Some(summary))
+    }
+    pub async fn resume_saved_reviewer(
+        &mut self,
+        session: &str,
+        checkpoint: &str,
+        job: &str,
+    ) -> Result<()> {
+        self.review_selection = Some((checkpoint.into(), job.into()));
+        let result = self.resume_saved(session).await;
+        self.review_selection = None;
+        result
+    }
+}
+
+pub struct Snapshot {
+    pub checkpoint: crate::continuation::Checkpoint,
+    pub states: Vec<String>,
+    pub errors: Vec<Option<String>>,
+    pub current: bool,
+    pub idle: bool,
+}
+impl Snapshot {
+    pub fn jobs(&self) -> &[Job] {
+        match &self.checkpoint.frame {
+            Frame::ParallelReview { jobs, .. } => jobs,
+            _ => &[],
+        }
+    }
+    pub fn display(&self, selected: usize, report: bool) -> String {
+        let mut out = format!(
+            "Reviewers · {}\n{}\nReports are model-authored advice, not verification.\n\n",
+            self.checkpoint.step,
+            if self.current {
+                "Saved group · retry requires idle ownership and unchanged context"
+            } else {
+                "Retained group · read-only; reviewer retry unavailable"
+            }
+        );
+        if report {
+            if let Some(job) = self.jobs().get(selected) {
+                out.push_str(&format!(
+                    "{} · {}\nModel: {}\nOutput: {}\n\n{}",
+                    job.id,
+                    self.states[selected],
+                    job.model,
+                    job.output,
+                    job.report
+                        .as_deref()
+                        .or(self.errors[selected].as_deref())
+                        .unwrap_or("No retained report yet.")
+                ));
+            }
+        } else {
+            for (i, job) in self.jobs().iter().enumerate() {
+                out.push_str(&format!(
+                    "{} {} · {}\n    {} · {}\n",
+                    if selected == i { "›" } else { " " },
+                    job.id,
+                    self.states[i],
+                    job.model,
+                    job.output
+                ));
+                if let Some(error) = &self.errors[i] {
+                    out.push_str(&format!(
+                        "    {}\n",
+                        error.chars().take(240).collect::<String>()
+                    ));
+                }
+            }
+            out.push_str("\nArrows select · Enter reads a retained report · Refresh updates this snapshot.\nRetry selected runs one unfinished reviewer; earlier reports remain saved.\nStop active execution before retrying. No report is applied as code.\n");
+        }
+        out
+    }
+}
+impl crate::store::Store {
+    pub fn reviewer_snapshot(&self, selected: &Session) -> Result<Option<Snapshot>> {
+        let execution = self.execution_state(&selected.id)?;
+        let execution_live = execution == crate::session_execution::ExecutionState::Live;
+        let idle = execution == crate::session_execution::ExecutionState::Idle
+            && self.project_status()?.is_none();
+        let tx = self.db.unchecked_transaction()?;
+        let current = self.session(&selected.id)?;
+        if current.active_branch != selected.active_branch {
+            bail!("Branch changed; refresh reviewers");
+        }
+        let live = execution_live && current.status == "running";
+        let pending = self.pending_continuation(selected, false)?;
+        let history = self.history(selected)?;
+        let cp = if let Some(cp) = pending
+            .as_ref()
+            .filter(|cp| matches!(&cp.frame, Frame::ParallelReview { .. }))
+        {
+            cp.clone()
+        } else {
+            let Some(event) = history
+                .iter()
+                .rev()
+                .find(|e| e.2 == "parallel.review-snapshot")
+            else {
+                return Ok(None);
+            };
+            let value: Value = serde_json::from_str(&event.3)?;
+            serde_json::from_value(crate::conversation_dump::load_message(
+                self,
+                value["blob"]
+                    .as_str()
+                    .context("Missing review snapshot reference")?,
+            )?)?
+        };
+        if cp.schema_version != 3
+            || cp.session != selected.id
+            || cp.branch != selected.active_branch
+            || cp.purpose != PURPOSE
+            || !matches!(&cp.frame, Frame::ParallelReview { .. })
+        {
+            bail!("Review snapshot identity mismatch");
+        }
+        let (start,end):(i64,Option<i64>)=self.db.query_row("SELECT start_event,end_event FROM step_attempts WHERE id=?1 AND session=?2 AND branch=?3",rusqlite::params![cp.attempt,cp.session,cp.branch],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let mut states = Vec::new();
+        let mut errors = Vec::new();
+        let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+            unreachable!()
+        };
+        let current =
+            pending.as_ref().is_some_and(|p| p.id == cp.id) && current.current_step == cp.step;
+        for job in jobs {
+            let event = history
+                .iter()
+                .rev()
+                .filter(|e| {
+                    e.0 >= start
+                        && end.is_none_or(|end| e.0 <= end)
+                        && e.1 == cp.step
+                        && matches!(
+                            e.2.as_str(),
+                            "parallel.review-started"
+                                | "parallel.review-returned"
+                                | "parallel.review-paused"
+                        )
+                })
+                .find_map(|e| {
+                    serde_json::from_str::<Value>(&e.3)
+                        .ok()
+                        .filter(|v| v["job"].as_str() == Some(job.id.as_str()))
+                        .map(|v| (e.2.as_str(), v))
+                });
+            let state = if job.report.is_some() {
+                "Report retained"
+            } else {
+                match event.as_ref().map(|(kind, _)| *kind) {
+                    Some("parallel.review-paused") => "Paused",
+                    Some("parallel.review-started") if live && current => "Running",
+                    Some("parallel.review-started") => {
+                        "Unfinished · remote billing may be uncertain"
+                    }
+                    _ => "Queued",
+                }
+            };
+            states.push(state.into());
+            errors.push(if job.report.is_some() {
+                None
+            } else {
+                event.and_then(|(_, v)| v["error"].as_str().map(str::to_owned))
+            });
+        }
+        tx.commit()?;
+        Ok(Some(Snapshot {
+            checkpoint: cp,
+            states,
+            errors,
+            current,
+            idle,
+        }))
     }
 }
 
@@ -617,5 +800,93 @@ mod tests {
         reopened.resume_saved(&s.id).await.unwrap();
         assert_eq!(reopened.store.session(&s.id).unwrap().status, "completed");
         assert!(calls.lock().unwrap().requests.is_empty());
+    }
+    #[tokio::test]
+    async fn selected_retry_is_checkpoint_bound_and_does_not_dispatch_its_sibling() {
+        let (root, mut engine, s) = fixture();
+        script(&mut engine, vec![Err("A paused"), Err("B paused")]);
+        engine.run(&s.id, None, None).await.unwrap();
+        let snapshot = engine.store.reviewer_snapshot(&s).unwrap().unwrap();
+        assert!(snapshot.current);
+        assert!(snapshot.states.iter().all(|state| state == "Paused"));
+        let old = snapshot.checkpoint.id.clone();
+        let mut reopened = Engine::open(root.path()).unwrap();
+        let calls = script(&mut reopened, vec![Ok("only selected A")]);
+        reopened
+            .resume_saved_reviewer(&s.id, &old, "correctness")
+            .await
+            .unwrap();
+        assert_eq!(calls.lock().unwrap().requests.len(), 1);
+        assert_eq!(reopened.store.session(&s.id).unwrap().status, "blocked");
+        assert!(reopened.store.artifacts(&s, "session").unwrap().is_empty());
+        let current = reopened.store.reviewer_snapshot(&s).unwrap().unwrap();
+        assert!(current.jobs()[0].report.is_some());
+        assert!(current.jobs()[1].report.is_none());
+        assert!(reopened
+            .resume_saved_reviewer(&s.id, &old, "risks")
+            .await
+            .is_err());
+        assert!(reopened
+            .resume_saved_reviewer(&s.id, &current.checkpoint.id, "correctness")
+            .await
+            .is_err());
+        assert_eq!(calls.lock().unwrap().requests.len(), 1);
+        let final_calls = script(&mut reopened, vec![Ok("only selected B")]);
+        reopened
+            .resume_saved_reviewer(&s.id, &current.checkpoint.id, "risks")
+            .await
+            .unwrap();
+        assert_eq!(reopened.store.session(&s.id).unwrap().status, "completed");
+        assert_eq!(final_calls.lock().unwrap().requests.len(), 1);
+        let archived = reopened.store.reviewer_snapshot(&s).unwrap().unwrap();
+        assert!(!archived.current);
+        assert!(archived.jobs().iter().all(|job| job.report.is_some()));
+        assert!(archived.display(0, true).contains("only selected A"));
+        assert!(reopened
+            .store
+            .pending_continuation(&s, false)
+            .unwrap()
+            .is_none());
+    }
+    #[tokio::test]
+    async fn selected_retry_does_not_constrain_a_later_review_group() {
+        let (root, mut engine, s) = fixture();
+        let dir = root.path().join("workflows/demo");
+        fs::write(
+            dir.join("workflow.yaml"),
+            "id: demo\ntitle: Review\nstart: review\nsteps: [review, second]\n",
+        )
+        .unwrap();
+        let first = fs::read_to_string(dir.join("review.md")).unwrap();
+        fs::write(
+            dir.join("second.md"),
+            first
+                .replace("id: review\n", "id: second\n")
+                .replace("correctness", "second-correctness")
+                .replace("risks", "second-risks"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("review.md"),
+            first.replace("tools: []", "tools: []\ntransitions:\n  success: second"),
+        )
+        .unwrap();
+        script(&mut engine, vec![Err("paused A"), Ok("retained B")]);
+        engine.run(&s.id, None, None).await.unwrap();
+        let cp = engine
+            .store
+            .pending_continuation(&s, false)
+            .unwrap()
+            .unwrap();
+        let requests = script(
+            &mut engine,
+            vec![Ok("selected A"), Ok("new C"), Ok("new D")],
+        );
+        engine
+            .resume_saved_reviewer(&s.id, &cp.id, "correctness")
+            .await
+            .unwrap();
+        assert_eq!(engine.store.session(&s.id).unwrap().status, "completed");
+        assert_eq!(requests.lock().unwrap().requests.len(), 3);
     }
 }

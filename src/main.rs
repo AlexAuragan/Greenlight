@@ -332,6 +332,14 @@ enum Commands {
         #[arg(long)]
         checkpoint: Option<i64>,
     },
+    /// Inspect the latest review group or one retained report
+    Reviewers {
+        session: String,
+        #[arg(long)]
+        job: Option<String>,
+    },
+    /// Continue exactly one unfinished reviewer from the current saved group
+    ContinueReviewer { session: String, job: String },
     /// List native agent edits on the active branch
     Changes { session: String },
     /// Show a unified diff for one native agent write
@@ -978,6 +986,34 @@ async fn main() -> Result<()> {
                     .save_native_patch(&store.session(&session)?, checkpoint)?
                     .display()
             );
+        }
+        Commands::Reviewers { session, job } => {
+            let store = store::Store::open(&root)?;
+            let snapshot = store
+                .reviewer_snapshot(&store.session(&session)?)?
+                .context("No saved review group")?;
+            let selected = job
+                .as_ref()
+                .map(|id| {
+                    snapshot
+                        .jobs()
+                        .iter()
+                        .position(|j| &j.id == id)
+                        .context("Reviewer not found")
+                })
+                .transpose()?
+                .unwrap_or(0);
+            print!("{}", snapshot.display(selected, job.is_some()));
+        }
+        Commands::ContinueReviewer { session, job } => {
+            let mut engine = engine::Engine::open(&root)?;
+            let snapshot = engine
+                .store
+                .reviewer_snapshot(&engine.store.session(&session)?)?
+                .context("No saved review group")?;
+            engine
+                .resume_saved_reviewer(&session, &snapshot.checkpoint.id, &job)
+                .await?;
         }
         Commands::Changes { session } => {
             let engine = engine::Engine::open(&root)?;

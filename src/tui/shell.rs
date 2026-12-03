@@ -221,6 +221,7 @@ impl App {
             Action::Provider,
             Action::ConversationDump,
             Action::ExportVerification,
+            Action::Reviewers,
             Action::ExportNativePatch,
             Action::RecordCheckpoint,
             Action::RouteStatus,
@@ -524,7 +525,11 @@ impl App {
             return vec![Action::FullDiagnostic, Action::Close];
         }
         if self.details.page.is_some() {
-            return self.details.actions();
+            let mut actions = self.details.actions();
+            if self.details.page == Some(details::Page::Reviewers) && self.runner.is_some() {
+                actions.push(Action::Stop);
+            }
+            return actions;
         }
         if self.edits.pending.is_some() {
             return vec![Action::CancelRevert, Action::ConfirmRevert, Action::Help];
@@ -860,6 +865,56 @@ impl App {
                     .unwrap_or_else(|| {
                         "Project available. Start explicitly when ready; no work was queued.".into()
                     });
+            }
+            Reviewers => self.open_run_details(details::Page::Reviewers, store),
+            RefreshReviewers => {
+                self.details.reviewers = None;
+                self.details.reviewer_index = 0;
+                self.refresh_run_details(store);
+            }
+            OpenReviewer => {
+                if self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .and_then(|s| s.jobs().get(self.details.reviewer_index))
+                    .is_some()
+                {
+                    self.open_run_details(details::Page::ReviewerReport, store);
+                }
+            }
+            RetryReviewer => {
+                if self.runner.is_some() || self.manager_job.is_some() {
+                    self.notice = "Stop active execution before retrying a reviewer.".into();
+                    return Ok(false);
+                }
+                let session = self.session().context("No selected session")?;
+                let snapshot = self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .context("No reviewer snapshot")?;
+                let job = snapshot
+                    .jobs()
+                    .get(self.details.reviewer_index)
+                    .context("No selected reviewer")?;
+                if !snapshot.current || job.report.is_some() {
+                    self.notice =
+                        "Reviewer is historical or already retained; refresh before retrying."
+                            .into();
+                    return Ok(false);
+                }
+                store.ensure_project_available()?;
+                self.runner = Some(tui_actions::resume_reviewer(
+                    root.to_path_buf(),
+                    session.id.clone(),
+                    snapshot.checkpoint.id.clone(),
+                    job.id.clone(),
+                ));
+                self.details.close();
+                self.clear_diagnostic();
+                self.result_open = false;
+                self.notice="Validating selected reviewer and saved workspace; other reviewers will not be dispatched.".into();
             }
             RetrySaved => {
                 if let Err(error) = store.ensure_project_available() {
@@ -1374,6 +1429,18 @@ impl App {
             OpenRequest => {
                 if self.details.selected_call().is_some() {
                     self.open_run_details(details::Page::Request, store);
+                }
+            }
+            Reviewer(index) => {
+                if self.details.page == Some(details::Page::Reviewers)
+                    && self
+                        .details
+                        .reviewers
+                        .as_ref()
+                        .is_some_and(|s| index < s.jobs().len())
+                {
+                    self.details.reviewer_index = index;
+                    self.open_run_details(details::Page::ReviewerReport, store);
                 }
             }
             UsageRequest(index) => {

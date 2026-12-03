@@ -66,7 +66,7 @@ A report is not evidence that tests passed or that a suggested fix is correct. T
 
 The existing Conversation manager stays read-only while the parent runs. Its accepted-guidance inbox still targets ordinary agent steps; it cannot steer a child reviewer or rewrite an in-flight/frozen report request. To change reviewer scope, stop the group, inspect its reports and start a fresh attempt with the revised workflow/input configuration. Unanswered approvals do not become child decisions.
 
-Activity cards and the session usage/dump readers retain group progress and physical request evidence. Partial results stay in the saved group frame until every report can be published; they are not successful output artifacts yet. The initial version has no child tab, individual child cancel button or live reviewer streaming pane.
+Activity cards and the session usage/dump readers retain group progress and physical request evidence. Partial results stay in the saved group frame until every report can be published; they are not successful output artifacts yet. More → `[B] Reviewers` now opens per-reviewer status and retained report/diagnostic readers. There is still no individual live cancel button or reviewer streaming pane.
 
 ## Validation and remaining GL-021 work
 
@@ -82,3 +82,23 @@ Deterministic tests cover:
 GL-021 remains open for nested/general subworkflows, child-specific UI/decisions and isolated parallel code editing. Those need explicit workspace ownership, provenance, conflict/import policy and request-identity approval transport before any tool-capable children are introduced. Do not implement them by cloning an Engine with the parent's mutable project capability or sharing the current unaddressed approval channel. No Git worktree provisioning, automatic merging, command-level authority expansion or concurrent project writers is introduced here.
 
 Validation: 616 ordinary tests pass; twelve opt-in tests are ignored. Strict all-target Clippy, formatting, locked offline build and a standalone CLI workflow validation pass. Loopback and scripted completions are test fixtures, not paid provider runs.
+
+## Reviewer panel and selective continuation — 2026-12-03
+
+More → `[B] Reviewers` shows the latest saved group on the selected branch. Arrows select a reviewer; Enter or click opens its full retained report or diagnostic. Readable results are advisory, not verified outcomes. The list distinguishes queued, running, paused, retained and unfinished/uncertain states. Running requires positive current owner evidence; an old start event alone cannot establish liveness. A completed group's archived snapshot is read-only. Report readers preserve their opened body while the underlying group progresses; Copy/editor remain read-only exports.
+
+While a group is stopped, `[t] Retry selected reviewer` sends only that unfinished reviewer's saved request. The usual root `[t] Continue saved work` still handles all unfinished tasks. Selected retry validates the original checkpoint ID and job under the project/session lease before reopening the attempt. A stale selection or retained job refuses dispatch. Successful selected work is saved; if siblings remain unfinished, the parent stays Blocked with an explicit continuation message, without publishing partial artifacts or claiming step completion. If it finishes the group, the ordinary workflow may progress; the selection does not constrain later review groups.
+
+While execution is active, attached-TUI group Stop remains available and selective retry is hidden/guarded. Other processes cannot send a retry through the ownership lock. Within one attempt, status updates retain reviewer identity/selection; a changed group becomes read-only until explicit Refresh/reopen, avoiding a queued key targeting a different attempt.
+
+```sh
+greenlight reviewers SESSION
+greenlight reviewers SESSION --job correctness
+greenlight continue-reviewer SESSION correctness
+```
+
+CLI inspection is read-only; `continue-reviewer` takes the current checkpoint identity then revalidates it under ownership. Selection is an explicit action for that invocation, not an automatic restart policy. A later normal Continue saved work can resume the remaining group. Existing drift, budget, cooldown and uncertain-billing behavior is unchanged.
+
+Group checkpoints now publish a hidden branch-visible `parallel.review-snapshot` reference atomically with their continuation reference. The panel can therefore inspect the most recently retained group after workflow continuation closes its active slot. No new model work or original artifact revision is manufactured. Pending groups from the earlier implementation are readable; already-completed legacy groups without such a reference remain in conversation/history evidence rather than being guessed or backfilled. New child-specific controls still do not provide a tool approval channel or isolated editing authority.
+
+Reviewer-control validation: 619 ordinary tests pass; twelve opt-in tests ignored. Strict all-target Clippy, formatting, locked offline build and CLI help pass. These checks use scripted/loopback completions; no paid provider request is made.
