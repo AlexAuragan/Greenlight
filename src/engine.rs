@@ -29,6 +29,11 @@ macro_rules! console_eprintln {
     };
 }
 
+pub(crate) struct ModelRequest<'a> {
+    pub messages: &'a [serde_json::Value],
+    pub interaction: Option<(&'a str, &'a str)>,
+}
+
 pub struct Engine {
     pub(crate) continuation: std::cell::RefCell<Option<crate::continuation::Checkpoint>>,
     pub(crate) review_selection: Option<(String, String)>,
@@ -707,12 +712,39 @@ impl Engine {
         messages: &[serde_json::Value],
         interaction: Option<(&str, &str)>,
     ) -> Result<String> {
+        self.dispatch_prepared_call(
+            s,
+            step,
+            purpose,
+            model,
+            ModelRequest {
+                messages,
+                interaction,
+            },
+            &self.provider,
+        )
+        .await
+    }
+    pub(crate) async fn dispatch_prepared_call(
+        &self,
+        s: &Session,
+        step: &str,
+        purpose: &str,
+        model: &str,
+        request: ModelRequest<'_>,
+        transport: &Provider,
+    ) -> Result<String> {
+        let messages = request.messages;
+        let interaction = request.interaction;
         use crate::provider_failure::{Failure, Kind};
         for attempt in 1..=5 {
-            if self
-                .provider
+            if transport
                 .retry_cancel
                 .load(std::sync::atomic::Ordering::SeqCst)
+                || self
+                    .provider
+                    .retry_cancel
+                    .load(std::sync::atomic::Ordering::SeqCst)
             {
                 return Err(Failure::local(Kind::Cancelled).into());
             }
@@ -722,7 +754,7 @@ impl Engine {
             let metadata = if discover {
                 tokio::select! {
                     biased;
-                    _ = crate::provider_failure::cancelled(&self.provider.retry_cancel) => {
+                    _ = crate::provider_failure::cancelled(&transport.retry_cancel) => {
                         return Err(Failure::local(Kind::Cancelled).into());
                     }
                     metadata = crate::pricing::resolve(&self.root, &self.cfg.provider, model, false) => metadata,
@@ -735,10 +767,13 @@ impl Engine {
                     .cloned()
                     .unwrap_or_default()
             };
-            if self
-                .provider
+            if transport
                 .retry_cancel
                 .load(std::sync::atomic::Ordering::SeqCst)
+                || self
+                    .provider
+                    .retry_cancel
+                    .load(std::sync::atomic::Ordering::SeqCst)
             {
                 return Err(Failure::local(Kind::Cancelled).into());
             }
@@ -754,7 +789,7 @@ impl Engine {
                 call.manager_message_id = Some(message.into());
                 call.manager_snapshot_id = Some(snapshot.into());
             }
-            if let Some(tier) = self.provider.cfg.service_tier.as_ref().or(self
+            if let Some(tier) = transport.cfg.service_tier.as_ref().or(self
                 .cfg
                 .provider
                 .service_tier
@@ -771,8 +806,8 @@ impl Engine {
                     s,
                     &self.cfg.budgets,
                     &mut call,
-                    self.provider.cfg.max_tokens,
-                    self.provider.cfg.service_tier.is_some()
+                    transport.cfg.max_tokens,
+                    transport.cfg.service_tier.is_some()
                         || self.cfg.provider.service_tier.is_some(),
                 )?;
                 self.store.begin_model_call(s, &mut call)?;
@@ -815,7 +850,16 @@ impl Engine {
                 return Err(error.context("Cannot persist prepared conversation; request not sent"));
             }
             let started = std::time::Instant::now();
-            let mut provider = self.provider.clone();
+            if self
+                .provider
+                .retry_cancel
+                .load(std::sync::atomic::Ordering::SeqCst)
+            {
+                transport
+                    .retry_cancel
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            let mut provider = transport.clone();
             if purpose == "parallel-review" {
                 provider.live = None;
             }
@@ -843,8 +887,7 @@ impl Engine {
                     call.estimated_cost = None;
                 }
             }
-            if self.provider.cfg.service_tier.is_some() || self.cfg.provider.service_tier.is_some()
-            {
+            if transport.cfg.service_tier.is_some() || self.cfg.provider.service_tier.is_some() {
                 call.estimated_cost = None;
             }
             self.store
@@ -883,7 +926,7 @@ impl Engine {
                     }
                     self.store.event(s,Some(step),"provider.retry",&serde_json::json!({"call_id":call.id,"purpose":purpose,"next_request":attempt+1,"wait_ms":delay.as_millis(),"message":if purpose=="summarizer" {"Waiting before summary retry; More → Stop summary cancels this background request"} else if purpose=="manager" {"Waiting before manager retry; /cancel-manager cancels future manager requests"} else {"Waiting before provider retry; k in TUI stops execution"}}).to_string())?;
                     if let Err(cancelled) =
-                        crate::provider_failure::wait(delay, &self.provider.retry_cancel).await
+                        crate::provider_failure::wait(delay, &transport.retry_cancel).await
                     {
                         self.store.event(
                             s,
@@ -1060,7 +1103,7 @@ impl Engine {
                 self.review_selection = None;
                 let summary = result.context(crate::provider_failure::ModelCallFailed)?;
                 let Some(summary) = summary else {
-                    return Ok(Outcome::Paused("Selected reviewer retained. Other reviewers remain unfinished; choose one or continue all saved work.".into()));
+                    return Ok(Outcome::Paused("Review group has unfinished reviewers. Choose one or continue all saved work.".into()));
                 };
                 self.verify(s, wf, step, model).await?;
                 self.store.close_continuation(s, false)?;

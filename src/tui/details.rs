@@ -65,6 +65,9 @@ impl Details {
                     if snapshot.jobs().get(self.reviewer_index).is_some() {
                         actions.push(OpenReviewer);
                     }
+                    if snapshot.stoppable.get(self.reviewer_index) == Some(&true) {
+                        actions.push(StopReviewer);
+                    }
                     if snapshot.current
                         && snapshot.idle
                         && snapshot
@@ -604,7 +607,11 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
             .enumerate()
             .map(|(i, job)| {
                 let state = &snapshot.states[i];
-                let color = if state.starts_with("Paused") || state.starts_with("Unfinished") {
+                let color = if state.starts_with("Paused")
+                    || state.starts_with("Unfinished")
+                    || state.starts_with("Stopping")
+                    || state.starts_with("Stopped locally")
+                {
                     theme::ATTENTION
                 } else if state == "Running" {
                     theme::FOCUS

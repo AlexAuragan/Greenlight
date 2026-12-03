@@ -1,5 +1,11 @@
 # Validation
 
+## GL-021 addressed live reviewer stop — 2026-12-03
+
+Implemented on the existing review branch, pending merge. Reviewers `[x]`/CLI stop-reviewer submits a request bound to a live parent owner, branch/step/attempt, saved checkpoint and advertised reviewer run. The parent applies a per-call cancellation token; group `[k]` remains independent. Usage/trace recording settles rather than being dropped. Completion can win; remote billing remains uncertain. Siblings and eligible later batches remain runnable, with partial groups held for explicit continuation. Queued/retained/stale/unsupported targets are refused; old intentions cannot affect a later owner/run.
+
+The loopback regression withholds the selected HTTP response until local execution stops, delivers the sibling report, verifies accounting uncertainty and scope/duplicate guards, then retries only the stopped reviewer. A four-task fixture proves later batches remain eligible and a partial group is neither published nor marked complete. Existing whole-group cancellation, shared budgets, continuation and permission regressions remain covered. **621 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. CLI help is checked without starting inference. No paid provider request is made. See [semantics and limits](60-parallel-review-orchestration.md#stop-one-live-reviewer--2026-12-03).
+
 ## GL-021 reviewer inspection and selected continuation — 2026-12-03
 
 Implemented on the existing review branch, pending merge. More/B opens compact per-reviewer status with report/diagnostic readers, click/arrow selection and idle selected-reviewer retry. CLI reviewers/continue-reviewer use the same snapshot and ownership-bound identity checks. Accepted progress remains private/durable; hidden archived snapshot references publish with their continuation reference. Selected retry leaves siblings untouched, keeps partial groups Blocked without partial artifacts, and does not constrain future groups. Stale/completed selections refuse dispatch; completed groups are read-only. Existing approval layers retain keyboard priority and parent Stop stays available; no live child-specific cancellation or new approval channel is introduced.

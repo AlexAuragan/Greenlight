@@ -620,6 +620,9 @@ impl App {
                     KeyCode::Char('R') => {
                         return self.activate(shell::Action::RefreshReviewers, root, store);
                     }
+                    KeyCode::Char('x') => {
+                        return self.activate(shell::Action::StopReviewer, root, store);
+                    }
                     KeyCode::Char('t') => {
                         return self.activate(shell::Action::RetryReviewer, root, store);
                     }

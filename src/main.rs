@@ -338,6 +338,8 @@ enum Commands {
         #[arg(long)]
         job: Option<String>,
     },
+    /// Request cancellation of one live reviewer without stopping its sibling
+    StopReviewer { session: String, job: String },
     /// Continue exactly one unfinished reviewer from the current saved group
     ContinueReviewer { session: String, job: String },
     /// List native agent edits on the active branch
@@ -1004,6 +1006,15 @@ async fn main() -> Result<()> {
                 .transpose()?
                 .unwrap_or(0);
             print!("{}", snapshot.display(selected, job.is_some()));
+        }
+        Commands::StopReviewer { session, job } => {
+            let store = store::Store::open(&root)?;
+            let selected = store.session(&session)?;
+            let snapshot = store
+                .reviewer_snapshot(&selected)?
+                .context("No saved review group")?;
+            store.request_reviewer_stop(&selected, &snapshot.checkpoint.id, &job)?;
+            println!("Cancellation requested for {job}; wait for worker acknowledgement. Completion may win; remote billing may remain uncertain.");
         }
         Commands::ContinueReviewer { session, job } => {
             let mut engine = engine::Engine::open(&root)?;

@@ -883,6 +883,23 @@ impl App {
                     self.open_run_details(details::Page::ReviewerReport, store);
                 }
             }
+            StopReviewer => {
+                let selected = self.session().context("No selected session")?;
+                let snapshot = self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .context("No reviewer snapshot")?;
+                let job = snapshot
+                    .jobs()
+                    .get(self.details.reviewer_index)
+                    .context("No selected reviewer")?;
+                self.notice=match store.request_reviewer_stop(selected,&snapshot.checkpoint.id,&job.id) {
+                    Ok(())=>"Reviewer cancellation requested; wait for acknowledgement. Its sibling continues; completion/billing may be uncertain.".into(),
+                    Err(error)=>format!("Reviewer stop not requested: {error:#}"),
+                };
+                self.refresh_run_details(store);
+            }
             RetryReviewer => {
                 if self.runner.is_some() || self.manager_job.is_some() {
                     self.notice = "Stop active execution before retrying a reviewer.".into();

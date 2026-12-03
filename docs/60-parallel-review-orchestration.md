@@ -66,7 +66,7 @@ A report is not evidence that tests passed or that a suggested fix is correct. T
 
 The existing Conversation manager stays read-only while the parent runs. Its accepted-guidance inbox still targets ordinary agent steps; it cannot steer a child reviewer or rewrite an in-flight/frozen report request. To change reviewer scope, stop the group, inspect its reports and start a fresh attempt with the revised workflow/input configuration. Unanswered approvals do not become child decisions.
 
-Activity cards and the session usage/dump readers retain group progress and physical request evidence. Partial results stay in the saved group frame until every report can be published; they are not successful output artifacts yet. More → `[B] Reviewers` now opens per-reviewer status and retained report/diagnostic readers. There is still no individual live cancel button or reviewer streaming pane.
+Activity cards and the session usage/dump readers retain group progress and physical request evidence. Partial results stay in the saved group frame until every report can be published; they are not successful output artifacts yet. More → `[B] Reviewers` now opens per-reviewer status and retained report/diagnostic readers. The panel also supports addressed live reviewer cancellation (below); per-reviewer streaming remains unimplemented.
 
 ## Validation and remaining GL-021 work
 
@@ -79,7 +79,7 @@ Deterministic tests cover:
 - Second-artifact publication failure rolls back the batch; completion failure retains a verification continuation; reopening neither repeats model work nor duplicates artifacts.
 - Invalid tools, private sources, duplicate outputs, non-review settings, unrelated required outputs and non-none verification are rejected.
 
-GL-021 remains open for nested/general subworkflows, child-specific UI/decisions and isolated parallel code editing. Those need explicit workspace ownership, provenance, conflict/import policy and request-identity approval transport before any tool-capable children are introduced. Do not implement them by cloning an Engine with the parent's mutable project capability or sharing the current unaddressed approval channel. No Git worktree provisioning, automatic merging, command-level authority expansion or concurrent project writers is introduced here.
+GL-021 remains open for nested/general subworkflows, live steering/addressed decisions for future tool-capable children and isolated parallel code editing. Those need explicit workspace ownership, provenance, conflict/import policy and request-identity approval transport before any tool-capable children are introduced. Do not implement them by cloning an Engine with the parent's mutable project capability or sharing the current unaddressed approval channel. No Git worktree provisioning, automatic merging, command-level authority expansion or concurrent project writers is introduced here.
 
 Validation: 616 ordinary tests pass; twelve opt-in tests are ignored. Strict all-target Clippy, formatting, locked offline build and a standalone CLI workflow validation pass. Loopback and scripted completions are test fixtures, not paid provider runs.
 
@@ -102,3 +102,21 @@ CLI inspection is read-only; `continue-reviewer` takes the current checkpoint id
 Group checkpoints now publish a hidden branch-visible `parallel.review-snapshot` reference atomically with their continuation reference. The panel can therefore inspect the most recently retained group after workflow continuation closes its active slot. No new model work or original artifact revision is manufactured. Pending groups from the earlier implementation are readable; already-completed legacy groups without such a reference remain in conversation/history evidence rather than being guessed or backfilled. New child-specific controls still do not provide a tool approval channel or isolated editing authority.
 
 Reviewer-control validation: 619 ordinary tests pass; twelve opt-in tests ignored. Strict all-target Clippy, formatting, locked offline build and CLI help pass. These checks use scripted/loopback completions; no paid provider request is made.
+
+## Stop one live reviewer — 2026-12-03
+
+In the Reviewers panel, `[x] Stop selected reviewer` requests cancellation of a running reviewer. `[k]` retains its existing group/workflow Stop meaning. The controls are distinct; `x` does not set the group's cancellation flag. The child remains unfinished, and must be explicitly continued before the all-required group can finish/publish its report artifacts. Siblings and eligible later batches can continue; an unrelated real failure still follows the group's normal failure policy. An intentional local stop leaves the group Blocked for continuation rather than manufacturing a source failure.
+
+```sh
+greenlight stop-reviewer SESSION correctness
+```
+
+This works from an observer/other Greenlight process as well. A short transaction validates the live parent, current branch/step/attempt, saved checkpoint, unfinished task and its advertised owner/run identity. The producer only appends a control request; it never acquires execution authority, steals the lease, kills a PID or reports cancellation as already complete. Unknown/queued/completed tasks, stale checkpoints and clearly interrupted owners are refused. Duplicate requests for an unchanged active run do not append duplicate intentions. Old workers without run-addressed cancellation metadata do not advertise the control; use the existing group Stop instead.
+
+The parent polls new addressed requests while each joined call is active. The target gets a local provider cancellation token; the shared group token still stops all calls. Requests bind the owner token, attempt, task and a fresh per-run nonce, so a stopped/recovered/retried worker cannot consume an older intention. Once a local cancellation is observed, provider registration/usage/trace completion settles normally. The dispatcher is not silently dropped to evade accounting. The UI distinguishes Stop requested/Stopping from a locally stopped unfinished request. A completed response can win the race and remain retained.
+
+Local cancellation stops waiting; it cannot prove the remote model stopped, a TCP connection closed, or billing ceased. Unknown usage stays unknown. No tools, permissions, source mutations or automatic retry are introduced by this control. Later explicit continuation makes a new physical request and can incur billing, while accepted sibling reports remain saved.
+
+Validation uses a loopback server that holds both requests, queues a scope-checked stop, returns only the sibling report and withholds the selected response until the parent locally stops. It verifies one cancellation intention, unknown billing on the stopped call, retained sibling progress and explicit selected retry without replaying the old owner/run intention. A four-task fixture confirms local cancellation does not suppress later batches or falsely complete/publish a partial group. Group Stop and existing provider/accounting regressions remain covered.
+
+Addressed-stop validation: 621 ordinary tests pass, twelve opt-in tests ignored; strict all-target Clippy, formatting, locked offline build and stop-reviewer CLI help pass. These use scripted/loopback completions, not paid provider requests.

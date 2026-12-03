@@ -95,16 +95,51 @@ impl Engine {
         parent_model: &str,
         job: &Job,
     ) -> Result<()> {
-        self.store.event(
+        let owner = self
+            .store
+            .steering(s)?
+            .context("No active reviewer owner")?;
+        let run = uuid::Uuid::new_v4().to_string();
+        let local = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut provider = self.provider.clone();
+        provider.retry_cancel = local.clone();
+        provider.live = None;
+        let started_event=self.store.event(s,Some(step),"parallel.review-started",&json!({"job":job.id,"output":job.output,"model":job.model,"owner":owner.token,"attempt":owner.attempt,"run":run}).to_string())?;
+        let call = self.dispatch_prepared_call(
             s,
-            Some(step),
-            "parallel.review-started",
-            &json!({"job":job.id,"output":job.output,"model":job.model}).to_string(),
-        )?;
-        let report = self
-            .dispatch_model_call(s, step, PURPOSE, &job.model, &job.messages, None)
-            .await
-            .with_context(|| format!("Review {} failed", job.id))?;
+            step,
+            PURPOSE,
+            &job.model,
+            crate::engine::ModelRequest {
+                messages: &job.messages,
+                interaction: None,
+            },
+            &provider,
+        );
+        tokio::pin!(call);
+        let stopping = async {
+            loop {
+                if self.provider.retry_cancel.load(Ordering::SeqCst) {
+                    return Ok::<_, anyhow::Error>(());
+                }
+                let requested:bool=self.store.db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE session=?1 AND branch=?2 AND kind='parallel.review-cancel-requested' AND json_extract(data,'$.owner')=?3 AND json_extract(data,'$.run')=?4 AND id>?5)",rusqlite::params![s.id,s.active_branch,owner.token,run,started_event],|r|r.get(0))?;
+                if requested {
+                    return Ok(());
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        };
+        let result = tokio::select! {
+            biased;
+            signal=stopping=>{
+                local.store(true,Ordering::SeqCst);
+                let result=call.await; // Finish local usage/trace recording; never drop it silently.
+                signal?;
+                result
+            },
+            result=&mut call=>result,
+        };
+        let report = result.with_context(|| format!("Review {} failed", job.id))?;
         if report.len() > self.cfg.session.max_artifact_bytes {
             bail!(
                 "Review {} exceeded the artifact byte limit; result not accepted",
@@ -234,8 +269,14 @@ impl Engine {
             };
             for (job, result) in batch.iter().zip(results) {
                 if let Err(error) = result {
-                    self.store.event(s,Some(&step.id),"parallel.review-paused",&json!({"job":job.id,"error":format!("{error:#}"),"note":"Completed sibling reports remain saved; continue unfinished work explicitly"}).to_string())?;
-                    failure.get_or_insert(error);
+                    self.store.event(s,Some(&step.id),"parallel.review-paused",&json!({"job":job.id,"error":format!("{error:#}"),"cancelled":error.downcast_ref::<crate::provider_failure::Failure>().is_some_and(|f| f.kind==crate::provider_failure::Kind::Cancelled),"note":"Completed sibling reports remain saved; continue unfinished work explicitly"}).to_string())?;
+                    let local_stop = error
+                        .downcast_ref::<crate::provider_failure::Failure>()
+                        .is_some_and(|f| f.kind == crate::provider_failure::Kind::Cancelled)
+                        && !self.provider.retry_cancel.load(Ordering::SeqCst);
+                    if !local_stop {
+                        failure.get_or_insert(error);
+                    }
                 }
             }
             if failure.is_some() {
@@ -311,6 +352,7 @@ pub struct Snapshot {
     pub errors: Vec<Option<String>>,
     pub current: bool,
     pub idle: bool,
+    pub stoppable: Vec<bool>,
 }
 impl Snapshot {
     pub fn jobs(&self) -> &[Job] {
@@ -366,6 +408,75 @@ impl Snapshot {
     }
 }
 impl crate::store::Store {
+    pub fn request_reviewer_stop(
+        &self,
+        selected: &Session,
+        checkpoint: &str,
+        job: &str,
+    ) -> Result<()> {
+        if self.execution_state(&selected.id)? != crate::session_execution::ExecutionState::Live {
+            bail!("No live reviewer owner; inspect/recover before retrying");
+        }
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let current = self.session(&selected.id)?;
+        if current.active_branch != selected.active_branch {
+            bail!("Branch changed; refresh reviewers");
+        }
+        let cp = self
+            .pending_continuation(&current, false)?
+            .context("No active review group")?;
+        if cp.id != checkpoint
+            || cp.step != current.current_step
+            || cp.purpose != PURPOSE
+            || !matches!(&cp.frame,Frame::ParallelReview {jobs,..} if jobs.iter().any(|j|j.id==job && j.report.is_none()))
+        {
+            bail!("Reviewer changed or already retained; refresh before stopping");
+        }
+        let owner = self
+            .steering(&current)?
+            .context("Owner does not support addressed reviewer cancellation")?;
+        if owner.step.as_deref() != Some(cp.step.as_str()) || owner.attempt != cp.attempt {
+            bail!("Reviewer owner/attempt changed; refresh before stopping");
+        }
+        let history = self.history(&current)?;
+        let (kind, started) = history
+            .iter()
+            .rev()
+            .filter(|e| {
+                matches!(
+                    e.2.as_str(),
+                    "parallel.review-started"
+                        | "parallel.review-returned"
+                        | "parallel.review-paused"
+                )
+            })
+            .find_map(|e| {
+                serde_json::from_str::<Value>(&e.3)
+                    .ok()
+                    .filter(|v| v["job"].as_str() == Some(job))
+                    .map(|v| (e.2.as_str(), v))
+            })
+            .context("Reviewer has not started")?;
+        if kind != "parallel.review-started"
+            || started["owner"].as_str() != Some(owner.token.as_str())
+            || started["attempt"].as_str() != cp.attempt.as_deref()
+        {
+            bail!("Reviewer is no longer running or its worker lacks addressed cancellation; use group Stop if needed");
+        }
+        let run = started["run"]
+            .as_str()
+            .context("Reviewer run identity unavailable")?;
+        let duplicate:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE session=?1 AND branch=?2 AND kind='parallel.review-cancel-requested' AND json_extract(data,'$.owner')=?3 AND json_extract(data,'$.run')=?4)",rusqlite::params![current.id,current.active_branch,owner.token,run],|r|r.get(0))?;
+        if !duplicate {
+            self.event(&current,Some(&cp.step),"parallel.review-cancel-requested",&json!({"job":job,"owner":owner.token,"attempt":cp.attempt,"run":run,"note":"User requested local cancellation; completion may win and remote billing may remain uncertain"}).to_string())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn reviewer_snapshot(&self, selected: &Session) -> Result<Option<Snapshot>> {
         let execution = self.execution_state(&selected.id)?;
         let execution_live = execution == crate::session_execution::ExecutionState::Live;
@@ -409,6 +520,8 @@ impl crate::store::Store {
             bail!("Review snapshot identity mismatch");
         }
         let (start,end):(i64,Option<i64>)=self.db.query_row("SELECT start_event,end_event FROM step_attempts WHERE id=?1 AND session=?2 AND branch=?3",rusqlite::params![cp.attempt,cp.session,cp.branch],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let owner = self.steering(selected)?;
+        let mut stoppable = Vec::new();
         let mut states = Vec::new();
         let mut errors = Vec::new();
         let Frame::ParallelReview { jobs, .. } = &cp.frame else {
@@ -429,6 +542,7 @@ impl crate::store::Store {
                             "parallel.review-started"
                                 | "parallel.review-returned"
                                 | "parallel.review-paused"
+                                | "parallel.review-cancel-requested"
                         )
                 })
                 .find_map(|e| {
@@ -441,7 +555,18 @@ impl crate::store::Store {
                 "Report retained"
             } else {
                 match event.as_ref().map(|(kind, _)| *kind) {
+                    Some("parallel.review-paused")
+                        if event.as_ref().is_some_and(|(_, v)| v["cancelled"] == true) =>
+                    {
+                        "Stopped locally · unfinished"
+                    }
                     Some("parallel.review-paused") => "Paused",
+                    Some("parallel.review-cancel-requested") if live && current => {
+                        "Stopping · completion/billing uncertain"
+                    }
+                    Some("parallel.review-cancel-requested") => {
+                        "Unfinished · remote billing may be uncertain"
+                    }
                     Some("parallel.review-started") if live && current => "Running",
                     Some("parallel.review-started") => {
                         "Unfinished · remote billing may be uncertain"
@@ -449,6 +574,18 @@ impl crate::store::Store {
                     _ => "Queued",
                 }
             };
+            stoppable.push(
+                job.report.is_none()
+                    && live
+                    && current
+                    && event.as_ref().is_some_and(|(kind, v)| {
+                        *kind == "parallel.review-started"
+                            && v["run"].as_str().is_some()
+                            && owner
+                                .as_ref()
+                                .is_some_and(|o| v["owner"].as_str() == Some(o.token.as_str()))
+                    }),
+            );
             states.push(state.into());
             errors.push(if job.report.is_some() {
                 None
@@ -463,6 +600,7 @@ impl crate::store::Store {
             errors,
             current,
             idle,
+            stoppable,
         }))
     }
 }
@@ -888,5 +1026,189 @@ mod tests {
             .unwrap();
         assert_eq!(engine.store.session(&s.id).unwrap().status, "completed");
         assert_eq!(requests.lock().unwrap().requests.len(), 3);
+    }
+    #[tokio::test]
+    async fn addressed_stop_cancels_one_http_request_keeps_its_sibling_and_never_replays_on_retry()
+    {
+        use std::{
+            io::{Read, Write},
+            time::{Duration, Instant},
+        };
+        let (root, mut engine, s) = fixture();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let env = format!("GREENLIGHT_CHILD_STOP_{}", uuid::Uuid::new_v4().simple());
+        std::env::set_var(&env, "fixture-key");
+        engine.cfg.provider.base_url = format!("http://{address}/v1");
+        engine.cfg.provider.api_key_env = env.clone();
+        fs::write(
+            root.path().join("greenlight.yaml"),
+            serde_yaml::to_string(&engine.cfg).unwrap(),
+        )
+        .unwrap();
+        engine.provider = crate::provider::Provider::new(engine.cfg.provider.clone());
+        let path = root.path().to_path_buf();
+        let id = s.id.clone();
+        let (done, finished) = std::sync::mpsc::channel();
+        let server = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut sockets = std::collections::BTreeMap::new();
+            while sockets.len() < 2 {
+                match listener.accept() {
+                    Ok((mut socket, _)) => {
+                        socket
+                            .set_read_timeout(Some(Duration::from_secs(3)))
+                            .unwrap();
+                        let mut bytes = Vec::new();
+                        let mut buffer = [0; 4096];
+                        let body = loop {
+                            let count = socket.read(&mut buffer).unwrap();
+                            assert!(count > 0);
+                            bytes.extend_from_slice(&buffer[..count]);
+                            if let Some(end) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                                let headers = String::from_utf8_lossy(&bytes[..end]).to_lowercase();
+                                let len: usize = headers
+                                    .lines()
+                                    .find_map(|s| s.strip_prefix("content-length:"))
+                                    .unwrap()
+                                    .trim()
+                                    .parse()
+                                    .unwrap();
+                                if bytes.len() >= end + 4 + len {
+                                    break serde_json::from_slice::<Value>(
+                                        &bytes[end + 4..end + 4 + len],
+                                    )
+                                    .unwrap();
+                                }
+                            }
+                        };
+                        let packet: Value =
+                            serde_json::from_str(body["messages"][1]["content"].as_str().unwrap())
+                                .unwrap();
+                        sockets.insert(packet["review_job"].as_str().unwrap().to_string(), socket);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline);
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            }
+            let store = crate::store::Store::open(&path).unwrap();
+            let session = store.session(&id).unwrap();
+            let snapshot = store.reviewer_snapshot(&session).unwrap().unwrap();
+            assert_eq!(snapshot.stoppable, vec![true, true]);
+            assert!(store
+                .request_reviewer_stop(&session, "stale-checkpoint", "correctness")
+                .is_err());
+            assert!(store
+                .request_reviewer_stop(&session, &snapshot.checkpoint.id, "unknown")
+                .is_err());
+            store
+                .request_reviewer_stop(&session, &snapshot.checkpoint.id, "correctness")
+                .unwrap();
+            let _ = store.request_reviewer_stop(&session, &snapshot.checkpoint.id, "correctness");
+            assert_eq!(
+                store
+                    .history(&session)
+                    .unwrap()
+                    .iter()
+                    .filter(|e| e.2 == "parallel.review-cancel-requested")
+                    .count(),
+                1
+            );
+            let body = r##"{"choices":[{"message":{"content":"retained sibling"}}],"usage":{"prompt_tokens":12,"completion_tokens":4}}"##;
+            let mut sibling = sockets.remove("risks").unwrap();
+            write!(sibling,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            // Keep the selected peer unanswered until local execution stops.
+            // HTTP cancellation does not promise a remote disconnect or refund.
+            finished.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+        tokio::time::timeout(Duration::from_secs(10), engine.run(&s.id, None, None))
+            .await
+            .unwrap()
+            .unwrap();
+        done.send(()).unwrap();
+        server.join().unwrap();
+        let snapshot = engine.store.reviewer_snapshot(&s).unwrap().unwrap();
+        assert_eq!(engine.store.session(&s.id).unwrap().status, "blocked");
+        assert!(snapshot.jobs()[0].report.is_none());
+        assert_eq!(
+            snapshot.jobs()[1].report.as_deref(),
+            Some("retained sibling")
+        );
+        assert!(snapshot.states[0].starts_with("Stopped locally"));
+        assert!(engine
+            .store
+            .request_reviewer_stop(&s, &snapshot.checkpoint.id, "correctness")
+            .is_err());
+        let usage = engine.store.usage_report(&s, Scope::Session).unwrap();
+        assert_eq!(usage.totals.requests, 2);
+        assert!(usage
+            .calls
+            .iter()
+            .any(|c| c.status == "failed-or-unknown-billing"));
+        let mut resumed = Engine::open(root.path()).unwrap();
+        let requests = script(
+            &mut resumed,
+            vec![Ok("explicitly retried selected reviewer")],
+        );
+        resumed
+            .resume_saved_reviewer(&s.id, &snapshot.checkpoint.id, "correctness")
+            .await
+            .unwrap();
+        assert_eq!(resumed.store.session(&s.id).unwrap().status, "completed");
+        assert_eq!(requests.lock().unwrap().requests.len(), 1);
+        assert_eq!(
+            resumed
+                .store
+                .usage_report(&s, Scope::Session)
+                .unwrap()
+                .totals
+                .requests,
+            3
+        );
+        std::env::remove_var(env);
+    }
+    #[tokio::test]
+    async fn local_child_stop_keeps_later_batches_eligible_but_does_not_complete_the_group() {
+        let (root, mut engine, s) = fixture();
+        let path = root.path().join("workflows/demo/review.md");
+        let definition=fs::read_to_string(&path).unwrap().replace("---\nReview the frozen source", "    - id: later-a\n      prompt: Review later A\n      output: later-a.md\n    - id: later-b\n      prompt: Review later B\n      output: later-b.md\n---\nReview the frozen source");
+        fs::write(path, definition).unwrap();
+        let requests = script(
+            &mut engine,
+            vec![Ok("sibling"), Ok("later A"), Ok("later B")],
+        );
+        let mut completion = crate::provider::Completion::parse(
+            200,
+            r#"{"choices":[{"message":{"content":"unused"}}]}"#,
+        )
+        .unwrap();
+        let failure =
+            crate::provider_failure::Failure::local(crate::provider_failure::Kind::Cancelled);
+        completion.content = Err(failure.to_string());
+        completion.failure = Some(failure);
+        requests.lock().unwrap().completions.push_back(completion);
+        engine.run(&s.id, None, None).await.unwrap();
+        assert_eq!(requests.lock().unwrap().requests.len(), 4);
+        assert_eq!(engine.store.session(&s.id).unwrap().status, "blocked");
+        let cp = engine
+            .store
+            .pending_continuation(&s, false)
+            .unwrap()
+            .unwrap();
+        let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+            panic!("missing group")
+        };
+        assert_eq!(jobs.iter().filter(|j| j.report.is_some()).count(), 3);
+        assert!(engine.store.artifacts(&s, "session").unwrap().is_empty());
+        assert!(!engine
+            .store
+            .history(&s)
+            .unwrap()
+            .iter()
+            .any(|e| e.2 == "step.error"));
     }
 }

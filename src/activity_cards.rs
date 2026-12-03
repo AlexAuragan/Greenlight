@@ -554,6 +554,11 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
             "Recorded native write · d opens journal diff",
             Tone::Info,
         ),
+        "parallel.review-cancel-requested" => card(
+            "Reviewer stop requested",
+            "Waiting for local acknowledgement; completion/billing may be uncertain",
+            Tone::Attention,
+        ),
         "parallel.review-started" | "parallel.review-returned" | "parallel.review-paused" => {
             let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
             card(
