@@ -20,7 +20,16 @@ use std::{
 pub struct Review {
     #[serde(default)]
     pub files: Vec<String>,
+    #[serde(default)]
     pub tasks: Vec<Task>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<Child>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Child {
+    pub workflow: String,
+    pub namespace: String,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -29,9 +38,31 @@ pub struct Task {
     pub prompt: String,
     pub output: String,
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 impl Review {
+    pub(crate) fn validate_children(&self) -> Result<()> {
+        if self.children.len() > 4 {
+            bail!("At most four review workflow imports are supported");
+        }
+        let mut names = BTreeSet::new();
+        for child in &self.children {
+            if child.namespace.is_empty()
+                || child.namespace.len() > 16
+                || !child
+                    .namespace
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+                || !names.insert(&child.namespace)
+            {
+                bail!("Review import namespaces must be unique 1..16 byte alphanumeric/-/_ names");
+            }
+        }
+        Ok(())
+    }
     pub fn validate(&self) -> Result<()> {
+        self.validate_children()?;
         if !(2..=4).contains(&self.tasks.len()) || self.files.len() > 16 {
             bail!("parallel_review requires 2..4 tasks and at most 16 source files");
         }
@@ -56,6 +87,16 @@ impl Review {
             }
             if !safe_path(&task.output) || !outputs.insert(&task.output) {
                 bail!("Review outputs must be unique safe artifact names");
+            }
+        }
+        for task in &self.tasks {
+            let files: BTreeSet<_> = self.files.iter().chain(&task.files).collect();
+            if files.len() > 16
+                || files.iter().any(|file| {
+                    !safe_path(file) || !crate::workspace::path_in_scope(Path::new(file))
+                })
+            {
+                bail!("Each reviewer supports at most 16 included project-relative source paths");
             }
         }
         if self
@@ -192,15 +233,17 @@ impl Engine {
         } else {
             // Bind the group before source capture. Progress can never bless a
             // later workspace version while retaining older frozen messages.
-            let baseline = self.continuation_fingerprint(s)?;
+            let baseline = self.continuation_fingerprint_for(s, wf)?;
             let directory = crate::anchored_fs::Dir::open(&self.root)?;
+            let read_source = |path: &str| -> Result<String> {
+                crate::restore::checked_path(&self.root, path)?;
+                directory.read_string(Path::new(path), self.cfg.limits.source_bytes as u64)
+            };
             let mut files = Vec::new();
             let mut budget =
                 crate::resource_limits::Budget::new(self.cfg.session.max_conversation_bytes);
             for path in &review.files {
-                crate::restore::checked_path(&self.root, path)?;
-                let content =
-                    directory.read_string(Path::new(path), self.cfg.limits.source_bytes as u64)?;
+                let content = read_source(path)?;
                 budget.charge(path.len() + content.len())?;
                 files.push(json!({"path":path,"content":content}));
             }
@@ -211,6 +254,21 @@ impl Engine {
                 .collect();
             let mut jobs = Vec::new();
             for task in &review.tasks {
+                let mut files = files.clone();
+                let mut task_budget =
+                    crate::resource_limits::Budget::new(self.cfg.session.max_conversation_bytes);
+                task_budget.charge(serde_json::to_vec(&files)?.len())?;
+                for path in &task.files {
+                    if review.files.contains(path) {
+                        continue;
+                    }
+                    crate::restore::checked_path(&self.root, path)?;
+                    let content = directory
+                        .read_string(Path::new(path), self.cfg.limits.source_bytes as u64)?;
+                    task_budget.charge(path.len() + content.len())?;
+                    files.push(json!({"path":path,"content":content}));
+                }
+
                 let messages = vec![
                     json!({"role":"system","content":SYSTEM}),
                     json!({"role":"user","content":json!({"review_job":task.id,"goal":s.goal,"step":step.id,"task":task.prompt,"group_prompt":prompt,"instructions":extra,"files":files,"artifacts":artifacts}).to_string()}),
@@ -253,6 +311,8 @@ impl Engine {
         let mut failure = None;
         // Fixed concurrency two; no detached worker or shared mutable tool state.
         for batch in pending.chunks(2) {
+            self.validate_pending_retry(s, PURPOSE)?;
+
             if self.provider.retry_cancel.load(Ordering::SeqCst) {
                 bail!(crate::provider_failure::Failure::local(
                     crate::provider_failure::Kind::Cancelled
@@ -635,6 +695,44 @@ mod tests {
             .create("demo", "review source", "review")
             .unwrap();
         (root, engine, session)
+    }
+    fn component(
+        root: &Path,
+        id: &str,
+        files: &[&str],
+        children: &[(&str, &str)],
+        leaves: bool,
+        prompt: &str,
+    ) -> std::path::PathBuf {
+        let folder = root.join("workflows").join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("workflow.yaml"),
+            format!("id: {id}\ntitle: Review component\nstart: review\nsteps: [review]\n"),
+        )
+        .unwrap();
+        let tasks = if leaves {
+            vec![
+                json!({"id":"correctness","prompt":"Check correctness","output":"correctness.md"}),
+                json!({"id":"risks","prompt":"Check risks","output":"risks.md"}),
+            ]
+        } else {
+            vec![]
+        };
+        let children: Vec<_> = children
+            .iter()
+            .map(|(workflow, namespace)| json!({"workflow":workflow,"namespace":namespace}))
+            .collect();
+        let header = json!({"id":"review","kind":"parallel_review","tools":[],"verification":{"type":"none"},"review":{"files":files,"tasks":tasks,"children":children}});
+        fs::write(
+            folder.join("review.md"),
+            format!(
+                "---\n{}---\n{prompt}\n",
+                serde_yaml::to_string(&header).unwrap()
+            ),
+        )
+        .unwrap();
+        folder
     }
     fn script(engine: &mut Engine, responses: Vec<Result<&str, &str>>) -> Arc<Mutex<Script>> {
         let script = Arc::new(Mutex::new(Script {
@@ -1210,5 +1308,303 @@ mod tests {
             .unwrap()
             .iter()
             .any(|e| e.2 == "step.error"));
+    }
+    #[tokio::test]
+    async fn review_imports_namespace_reports_and_keep_child_source_and_include_origins_scoped() {
+        let (root, mut engine, s) = fixture();
+        component(
+            root.path(),
+            "demo",
+            &["source.txt"],
+            &[("quality", "qa")],
+            true,
+            "Root instructions",
+        );
+        let child = component(
+            root.path(),
+            "quality",
+            &["child-only.txt"],
+            &[],
+            true,
+            "{{ include \"policy.md\" }}",
+        );
+        fs::write(child.join("policy.md"), "CHILD_POLICY_MARKER").unwrap();
+        fs::write(
+            root.path().join("workflows/demo/policy.md"),
+            "WRONG_PARENT_POLICY",
+        )
+        .unwrap();
+        fs::write(root.path().join("child-only.txt"), "CHILD_ONLY_MARKER").unwrap();
+        let requests = script(
+            &mut engine,
+            vec![Ok("root A"), Ok("root B"), Ok("child A"), Ok("child B")],
+        );
+        engine.run(&s.id, None, None).await.unwrap();
+        let done = engine.store.session(&s.id).unwrap();
+        assert_eq!(done.status, "completed");
+        for request in &requests.lock().unwrap().requests {
+            let packet: Value =
+                serde_json::from_str(request[1]["content"].as_str().unwrap()).unwrap();
+            let child = packet["review_job"].as_str().unwrap().starts_with("qa--");
+            assert_eq!(
+                packet["files"].to_string().contains("CHILD_ONLY_MARKER"),
+                child
+            );
+            assert_eq!(
+                packet["task"]
+                    .as_str()
+                    .unwrap()
+                    .contains("CHILD_POLICY_MARKER"),
+                child
+            );
+            assert!(!packet.to_string().contains("WRONG_PARENT_POLICY"));
+        }
+        let outputs: BTreeSet<_> = engine
+            .store
+            .artifacts(&done, "session")
+            .unwrap()
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+        assert_eq!(
+            outputs,
+            BTreeSet::from([
+                "correctness.md".into(),
+                "risks.md".into(),
+                "qa/correctness.md".into(),
+                "qa/risks.md".into()
+            ])
+        );
+        let history = engine.store.history(&done).unwrap();
+        assert_eq!(history.iter().filter(|e| e.2 == "step.started").count(), 1);
+        assert_eq!(
+            engine
+                .store
+                .usage_report(&done, Scope::Session)
+                .unwrap()
+                .totals
+                .requests,
+            4
+        );
+    }
+    #[tokio::test]
+    async fn nested_review_imports_resume_only_the_unfinished_leaf_and_refuse_changed_child_policy()
+    {
+        let (root, mut engine, s) = fixture();
+        component(
+            root.path(),
+            "demo",
+            &["source.txt"],
+            &[("middle", "outer")],
+            false,
+            "Parent",
+        );
+        component(
+            root.path(),
+            "middle",
+            &[],
+            &[("leaf", "inner")],
+            false,
+            "Middle",
+        );
+        let leaf = component(
+            root.path(),
+            "leaf",
+            &[],
+            &[],
+            true,
+            "{{ include \"policy.md\" }}",
+        );
+        fs::write(leaf.join("policy.md"), "ORIGINAL_POLICY").unwrap();
+        let requests = script(&mut engine, vec![Ok("retained leaf"), Err("leaf paused")]);
+        engine.run(&s.id, None, None).await.unwrap();
+        let cp = engine
+            .store
+            .pending_continuation(&s, false)
+            .unwrap()
+            .unwrap();
+        let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+            panic!("missing group")
+        };
+        assert_eq!(jobs[1].id, "outer--inner--risks");
+        assert_eq!(jobs[1].output, "outer/inner/risks.md");
+        let mut reopened = Engine::open(root.path()).unwrap();
+        let calls = script(&mut reopened, vec![Ok("retried leaf")]);
+        fs::write(leaf.join("policy.md"), "CHANGED_POLICY").unwrap();
+        assert!(reopened.resume_saved(&s.id).await.is_err());
+        assert!(calls.lock().unwrap().requests.is_empty());
+        fs::write(leaf.join("policy.md"), "ORIGINAL_POLICY").unwrap();
+        reopened
+            .resume_saved_reviewer(&s.id, &cp.id, &jobs[1].id)
+            .await
+            .unwrap();
+        assert_eq!(reopened.store.session(&s.id).unwrap().status, "completed");
+        assert_eq!(calls.lock().unwrap().requests.len(), 1);
+        assert_eq!(requests.lock().unwrap().requests.len(), 2);
+    }
+    #[test]
+    fn review_import_cycles_depth_fanout_and_executable_children_are_rejected() {
+        let (root, _, _) = fixture();
+        component(
+            root.path(),
+            "demo",
+            &[],
+            &[("child", "one")],
+            false,
+            "Parent",
+        );
+        let child = component(
+            root.path(),
+            "child",
+            &[],
+            &[("demo", "back")],
+            false,
+            "Cycle",
+        );
+        assert!(crate::config::load_workflow(root.path(), "demo")
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("cycle"));
+        component(root.path(), "child", &[], &[], true, "Safe");
+        let original = fs::read_to_string(child.join("review.md")).unwrap();
+        for (old, new) in [
+            ("kind: parallel_review", "kind: agent"),
+            (
+                "kind: parallel_review",
+                "kind: parallel_review\ncommand: echo forbidden",
+            ),
+            ("tools: []", "tools: [write]"),
+        ] {
+            fs::write(child.join("review.md"), original.replace(old, new)).unwrap();
+            assert!(
+                crate::config::load_workflow(root.path(), "demo").is_err(),
+                "{new}"
+            );
+        }
+        fs::write(child.join("review.md"), &original).unwrap();
+        component(
+            root.path(),
+            "demo",
+            &[],
+            &[("child", "one"), ("child", "two")],
+            true,
+            "Too many leaves",
+        );
+        assert!(crate::config::load_workflow(root.path(), "demo").is_err());
+        component(root.path(), "demo", &[], &[("a", "a")], false, "Deep");
+        component(root.path(), "a", &[], &[("b", "b")], false, "Deep");
+        component(root.path(), "b", &[], &[("c", "c")], false, "Deep");
+        component(root.path(), "c", &[], &[("child", "child")], false, "Deep");
+        assert!(crate::config::load_workflow(root.path(), "demo").is_err());
+    }
+    #[test]
+    fn review_import_validation_rejects_ambiguous_namespaces_inputs_and_private_sources() {
+        let (root, _, _) = fixture();
+        let child = component(root.path(), "child", &[], &[], true, "Read only");
+        component(
+            root.path(),
+            "demo",
+            &[],
+            &[("child", "one"), ("child", "one")],
+            false,
+            "Parent",
+        );
+        assert!(crate::config::load_workflow(root.path(), "demo").is_err());
+        component(
+            root.path(),
+            "demo",
+            &[],
+            &[("child", "one")],
+            false,
+            "Parent",
+        );
+        let original = fs::read_to_string(child.join("review.md")).unwrap();
+        let header: Value = serde_yaml::from_str(original.split("---").nth(1).unwrap()).unwrap();
+        for case in [
+            "inputs",
+            "private",
+            "task-private",
+            "transition",
+            "too-many-files",
+        ] {
+            let mut value = header.clone();
+            match case {
+                "inputs" => value["inputs"] = json!({"from":[{"source":"session"}]}),
+                "private" => value["review"]["files"] = json!([".env"]),
+                "task-private" => value["review"]["tasks"][0]["files"] = json!([".git/config"]),
+                "transition" => value["transitions"] = json!({"success":"review"}),
+                _ => {
+                    value["review"]["files"] =
+                        json!((0..17).map(|i| format!("file-{i}.txt")).collect::<Vec<_>>())
+                }
+            }
+            fs::write(
+                child.join("review.md"),
+                format!(
+                    "---\n{}---\nRead only\n",
+                    serde_yaml::to_string(&value).unwrap()
+                ),
+            )
+            .unwrap();
+            assert!(
+                crate::config::load_workflow(root.path(), "demo").is_err(),
+                "{case}"
+            );
+        }
+    }
+    #[tokio::test]
+    async fn stale_compiled_child_definition_is_refused_before_any_model_dispatch() {
+        let (root, engine, s) = fixture();
+        component(
+            root.path(),
+            "demo",
+            &[],
+            &[("child", "one")],
+            false,
+            "Parent",
+        );
+        let child = component(
+            root.path(),
+            "child",
+            &[],
+            &[],
+            true,
+            "{{ include \"policy.md\" }}",
+        );
+        fs::write(child.join("policy.md"), "Original child policy").unwrap();
+        let workflow = crate::config::load_workflow(root.path(), "demo").unwrap();
+        let step = workflow.steps.get("review").unwrap();
+        let mut engine = engine;
+        let calls = script(&mut engine, vec![]);
+        let owner = engine.store.claim_execution(&s.id, None).unwrap();
+        engine.store.advertise_steering().unwrap();
+        engine
+            .store
+            .begin_attempt(
+                &s,
+                "review",
+                &serde_yaml::to_string(step).unwrap(),
+                "fixture",
+            )
+            .unwrap();
+        engine
+            .store
+            .open_guidance_boundary(&s, "review", &workflow)
+            .unwrap();
+        fs::write(
+            child.join("policy.md"),
+            "Changed after workflow compilation",
+        )
+        .unwrap();
+        let result = engine
+            .parallel_review(&s, &workflow, step, "", "fixture", &[])
+            .await;
+        assert!(result.is_err());
+        assert!(calls.lock().unwrap().requests.is_empty());
+        engine
+            .store
+            .finish_execution(&s.id, &owner, result.as_ref().err())
+            .unwrap();
     }
 }

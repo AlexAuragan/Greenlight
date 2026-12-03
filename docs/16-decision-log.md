@@ -157,3 +157,8 @@ Publish a branch-visible group snapshot reference alongside each durable paralle
 ## 2026-12-03 — Address live reviewer cancellation without cancelling siblings
 
 Use a producer-only control request bound to the current parent owner, attempt, task and fresh run nonce. The live parent keeps execution authority and cancels only the target's local provider token, while the existing shared token remains group Stop. Settle the dispatch's usage/trace record; never drop the accounting future to pretend a remote request was free/cancelled. Completion can win, and billing remains uncertain. Intentional local child stops keep other eligible work running and leave the incomplete group available for explicit continuation. Old intentions cannot stop a later retry; queued/retained/stale/unsupported targets refuse the request. No child tool or permission authority is added.
+
+
+## 2026-12-03 — Compose nested review workflows before granting child execution
+
+Expand review-only imports at configuration load into bounded, namespaced leaf tasks under the existing parent lease, budget and completion barrier. Resolve child policy includes at their origin, keep child source inputs scoped to their descendants, and bind continuation to the originally compiled policy before dispatch. Reject cycles, oversized expansion and executable or independently routed child workflows. This reuses durable report/control semantics without introducing another owner or approval channel. General multi-step/executable subworkflows and isolated editing remain GL-021 work. See [nested review workflows](61-nested-review-workflows.md).

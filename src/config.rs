@@ -409,7 +409,20 @@ pub fn load_dotenv(path: &Path) -> Result<()> {
 }
 
 pub fn load_workflow(root: &Path, id: &str) -> Result<LoadedWorkflow> {
-    if id.contains('/') || id.contains('\\') || id == ".." || id.starts_with('.') {
+    load_workflow_inner(root, id, &[], false)
+}
+fn load_workflow_inner(
+    root: &Path,
+    id: &str,
+    ancestors: &[String],
+    review_child: bool,
+) -> Result<LoadedWorkflow> {
+    if ancestors.len() >= 4 || ancestors.iter().any(|parent| parent == id) {
+        bail!("Review workflow import cycle or nesting limit exceeded at {id}");
+    }
+    let mut ancestry = ancestors.to_vec();
+    ancestry.push(id.to_owned());
+    if id.is_empty() || id.contains('/') || id.contains('\\') || id == ".." || id.starts_with('.') {
         bail!("invalid workflow name");
     }
     let folder = crate::paths::workflows_directory(root)?.join(id);
@@ -419,6 +432,11 @@ pub fn load_workflow(root: &Path, id: &str) -> Result<LoadedWorkflow> {
     )?)?;
     if definition.id != id {
         bail!("workflow id does not match directory");
+    }
+    if review_child
+        && (definition.steps.len() != 1 || definition.steps.first() != Some(&definition.start))
+    {
+        bail!("Imported review workflow {id} must contain exactly one parallel_review step");
     }
     let mut steps = HashMap::new();
     for name in &definition.steps {
@@ -451,11 +469,47 @@ pub fn load_workflow(root: &Path, id: &str) -> Result<LoadedWorkflow> {
         if !["agent", "human", "command", "parallel_review"].contains(&step.kind.as_str()) {
             bail!("unsupported kind for step {name}");
         }
+        if review_child
+            && (step.command.is_some()
+                || step.kind != "parallel_review"
+                || !step.inputs.required.is_empty()
+                || !step.inputs.from.is_empty()
+                || !step.deviations.is_empty()
+                || step.transitions.success.is_some())
+        {
+            bail!("Imported workflow {id} must be a review-only component without transitions, deviations or independent artifact inputs");
+        }
         if step.kind == "parallel_review" {
             let review = step
                 .review
-                .as_ref()
+                .as_mut()
                 .context("parallel_review step requires review settings")?;
+            review.validate_children()?;
+            for import in review.children.clone() {
+                let child = load_workflow_inner(root, &import.workflow, &ancestry, true)?;
+                let child_step = child
+                    .steps
+                    .get(&child.definition.start)
+                    .context("Missing imported review entry")?;
+                let specification = child_step
+                    .review
+                    .as_ref()
+                    .context("Imported workflow is not a review group")?;
+                if review.tasks.len() + specification.tasks.len() > 4 {
+                    bail!("Expanded review imports exceed the four-task group limit");
+                }
+                let prompt = render_includes(&child_step.prompt, root, &child.folder)?;
+                for mut task in specification.tasks.clone() {
+                    task.id = format!("{}--{}", import.namespace, task.id);
+                    task.output = format!("{}/{}", import.namespace, task.output);
+                    task.prompt=format!("Imported review workflow: {}\nGroup instructions:\n{}\nTask instructions:\n{}",import.workflow,prompt,task.prompt);
+                    task.model = task.model.or_else(|| child_step.model.clone());
+                    task.files.extend(specification.files.clone());
+                    task.files.sort();
+                    task.files.dedup();
+                    review.tasks.push(task);
+                }
+            }
             review.validate()?;
             if !step.tools.as_deref().unwrap_or(&[]).is_empty()
                 || !matches!(step.verification, Some(Verify::None))

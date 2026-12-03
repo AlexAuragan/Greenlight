@@ -1,5 +1,10 @@
 # Validation
 
+## GL-021 nested review-only workflow imports — 2026-12-03
+
+Configuration-time imports expand into scoped, namespaced leaf tasks under the same parent ownership, shared budget and atomic completion barrier. Regressions cover correct child include origins, source isolation, nested retained-sibling continuation and changed-policy refusal. A stale compiled child is refused before any model dispatch. Cycles, depth/fan-out overflow, executable children, independent child inputs and private source paths are rejected. **626 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. Tests use scripted completions without paid provider calls. General executable/multi-step subworkflows remain open. See [configuration and limits](61-nested-review-workflows.md).
+
+
 ## GL-021 addressed live reviewer stop — 2026-12-03
 
 Implemented on the existing review branch, pending merge. Reviewers `[x]`/CLI stop-reviewer submits a request bound to a live parent owner, branch/step/attempt, saved checkpoint and advertised reviewer run. The parent applies a per-call cancellation token; group `[k]` remains independent. Usage/trace recording settles rather than being dropped. Completion can win; remote billing remains uncertain. Siblings and eligible later batches remain runnable, with partial groups held for explicit continuation. Queued/retained/stale/unsupported targets are refused; old intentions cannot affect a later owner/run.

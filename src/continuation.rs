@@ -137,6 +137,14 @@ impl Store {
 }
 impl Engine {
     pub(crate) fn continuation_fingerprint(&self, s: &Session) -> Result<String> {
+        let workflow = crate::config::load_workflow(&self.root, &s.workflow)?;
+        self.continuation_fingerprint_for(s, &workflow)
+    }
+    pub(crate) fn continuation_fingerprint_for(
+        &self,
+        s: &Session,
+        workflow: &crate::config::LoadedWorkflow,
+    ) -> Result<String> {
         let scan = crate::workspace::scan(&self.root)?;
         let controls: Vec<_> = self
             .store
@@ -165,7 +173,6 @@ impl Engine {
                 )
             })
             .collect();
-        let workflow = crate::config::load_workflow(&self.root, &s.workflow)?;
         let mut definitions: Vec<_> = workflow.steps.values().collect();
         definitions.sort_by(|a, b| a.id.cmp(&b.id));
         // Budget changes authorize dispatch capacity, not different prepared messages.
