@@ -1043,4 +1043,34 @@ async fn reviewer_panel_preserves_selection_and_does_not_retarget_a_new_attempt(
     assert!(app.details.reviewers.as_ref().unwrap().current);
     assert_eq!(app.details.reviewer_index, 0);
     assert_eq!(script.lock().unwrap().requests.len(), 5);
+    // Guidance is a distinct, snapshot-bound recipient and sends no model call.
+    assert!(app.footer_actions().contains(&shell::Action::GuideReviewer));
+    key(&mut app, &engine.store, root.path(), KeyCode::Char('g'));
+    assert_eq!(app.compose.mode, compose::Mode::Reviewer);
+    assert_eq!(app.focus, Focus::Compose);
+    assert!(screen(&mut app, 120, 36).contains("correctness"));
+    app.composer = "UI_REVIEWER_GUIDANCE".into();
+    app.activate(shell::Action::SendReviewer, root.path(), &engine.store)
+        .unwrap();
+    assert!(app.composer.is_empty());
+    assert!(app.notice.contains("guidance queued"));
+    assert_eq!(script.lock().unwrap().requests.len(), 5);
+    let cp = engine
+        .store
+        .pending_continuation(&s, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        engine
+            .store
+            .reviewer_guidance(&s, "review", cp.attempt.as_deref().unwrap(), "correctness")
+            .unwrap()[0]
+            .1,
+        "UI_REVIEWER_GUIDANCE"
+    );
+    assert!(engine
+        .store
+        .reviewer_guidance(&s, "review", cp.attempt.as_deref().unwrap(), "risks")
+        .unwrap()
+        .is_empty());
 }

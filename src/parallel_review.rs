@@ -136,6 +136,14 @@ impl Engine {
         parent_model: &str,
         job: &Job,
     ) -> Result<()> {
+        self.apply_reviewer_guidance(s, step, parent_model, &job.id, None)?;
+        let job = match self.frame.borrow().clone() {
+            Frame::ParallelReview { jobs, .. } => jobs
+                .into_iter()
+                .find(|j| j.id == job.id)
+                .context("Missing reviewer")?,
+            _ => bail!("Missing review frame"),
+        };
         let owner = self
             .store
             .steering(s)?
@@ -180,27 +188,22 @@ impl Engine {
             },
             result=&mut call=>result,
         };
-        let report = result.with_context(|| format!("Review {} failed", job.id))?;
+        let report = match result {
+            Ok(report) => report,
+            Err(error) => {
+                self.apply_reviewer_guidance(s, step, parent_model, &job.id, None)?;
+                return Err(error).with_context(|| format!("Review {} failed", job.id));
+            }
+        };
         if report.len() > self.cfg.session.max_artifact_bytes {
             bail!(
                 "Review {} exceeded the artifact byte limit; result not accepted",
                 job.id
             );
         }
-        {
-            let mut frame = self.frame.borrow_mut();
-            let Frame::ParallelReview { jobs, .. } = &mut *frame else {
-                bail!("Review group frame changed");
-            };
-            jobs.iter_mut()
-                .find(|j| j.id == job.id)
-                .context("Review identity missing")?
-                .report = Some(report);
+        if self.apply_reviewer_guidance(s, step, parent_model, &job.id, Some(&report))? {
+            return Err(crate::reviewer_guidance::GuidancePending.into());
         }
-        // Persist this result before waiting for a sibling, including during Stop.
-        self.checkpoint(s, step, PURPOSE, parent_model, &[], None)?
-            .context("Missing review frame")?;
-        self.store.event(s, Some(step), "parallel.review-returned", &json!({"job":job.id,"output":job.output,"note":"Model-authored report retained; not a verification verdict"}).to_string())?;
         Ok(())
     }
     pub(crate) async fn parallel_review(
@@ -230,6 +233,8 @@ impl Engine {
                 .await?;
                 self.validate_continuation(s, &cp)?;
             }
+            // Advertise the guidance-aware execution contract before dispatch.
+            self.checkpoint(s, &step.id, PURPOSE, model, &[], None)?;
         } else {
             // Bind the group before source capture. Progress can never bless a
             // later workspace version while retaining older frozen messages.
@@ -334,7 +339,7 @@ impl Engine {
                         .downcast_ref::<crate::provider_failure::Failure>()
                         .is_some_and(|f| f.kind == crate::provider_failure::Kind::Cancelled)
                         && !self.provider.retry_cancel.load(Ordering::SeqCst);
-                    if !local_stop {
+                    if !local_stop && !error.is::<crate::reviewer_guidance::GuidancePending>() {
                         failure.get_or_insert(error);
                     }
                 }
@@ -571,7 +576,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if cp.schema_version != 3
+        if !matches!(cp.schema_version, 3 | 4)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE
@@ -646,7 +651,19 @@ impl crate::store::Store {
                                 .is_some_and(|o| v["owner"].as_str() == Some(o.token.as_str()))
                     }),
             );
-            states.push(state.into());
+            let queued = self
+                .reviewer_guidance(
+                    selected,
+                    &cp.step,
+                    cp.attempt.as_deref().context("Missing review attempt")?,
+                    &job.id,
+                )?
+                .len();
+            states.push(if queued > 0 {
+                format!("{state} · {queued} guidance queued")
+            } else {
+                state.into()
+            });
             errors.push(if job.report.is_some() {
                 None
             } else {
@@ -799,7 +816,7 @@ mod tests {
             .pending_continuation(&blocked, false)
             .unwrap()
             .unwrap();
-        assert_eq!(cp.schema_version, 3);
+        assert_eq!(cp.schema_version, 4);
         let Frame::ParallelReview { jobs, .. } = cp.frame else {
             panic!("missing group checkpoint")
         };
@@ -1442,6 +1459,185 @@ mod tests {
         assert_eq!(calls.lock().unwrap().requests.len(), 1);
         assert_eq!(requests.lock().unwrap().requests.len(), 2);
     }
+    #[tokio::test]
+    async fn targeted_guidance_pauses_only_its_reviewer_and_checkpoint_failures_do_not_duplicate_it(
+    ) {
+        use std::{path::PathBuf, sync::OnceLock};
+        static TARGET: OnceLock<Mutex<Option<(PathBuf, String, u8)>>> = OnceLock::new();
+        fn respond(_: &[Value]) -> std::result::Result<String, String> {
+            let target = TARGET.get().unwrap().lock().unwrap().take();
+            if let Some((root, session, scenario)) = target {
+                let store = crate::store::Store::open(&root).unwrap();
+                let s = store.session(&session).unwrap();
+                let cp = store.pending_continuation(&s, false).unwrap().unwrap();
+                store
+                    .queue_reviewer_guidance(
+                        &root,
+                        &s,
+                        &cp.id,
+                        if scenario == 2 {
+                            "risks"
+                        } else {
+                            "correctness"
+                        },
+                        "TARGETED_GUIDANCE",
+                    )
+                    .unwrap();
+                if scenario == 1 {
+                    store.db.execute_batch("CREATE TRIGGER reject_guidance_application BEFORE INSERT ON events WHEN NEW.kind='parallel.review-guidance-applied' BEGIN SELECT RAISE(ABORT,'fixture guidance persistence failure'); END;").unwrap();
+                }
+                return Ok("INITIAL_TARGET_REPORT".into());
+            }
+            Ok("SIBLING_REPORT".into())
+        }
+        for scenario in 0..3 {
+            let (root, mut engine, s) = fixture();
+            *TARGET.get_or_init(|| Mutex::new(None)).lock().unwrap() =
+                Some((root.path().into(), s.id.clone(), scenario));
+            let calls = script(&mut engine, vec![]);
+            calls.lock().unwrap().responder = Some(respond);
+            engine.run(&s.id, None, None).await.unwrap();
+            if scenario == 2 {
+                assert_eq!(engine.store.session(&s.id).unwrap().status, "completed");
+                let calls = calls.lock().unwrap();
+                assert_eq!(calls.requests.len(), 2);
+                assert!(!serde_json::to_string(&calls.requests[0])
+                    .unwrap()
+                    .contains("TARGETED_GUIDANCE"));
+                assert!(serde_json::to_string(&calls.requests[1])
+                    .unwrap()
+                    .contains("TARGETED_GUIDANCE"));
+                continue;
+            }
+            assert_eq!(engine.store.session(&s.id).unwrap().status, "blocked");
+            assert_eq!(calls.lock().unwrap().requests.len(), 2);
+            assert!(engine.store.artifacts(&s, "session").unwrap().is_empty());
+            let cp = engine
+                .store
+                .pending_continuation(&s, false)
+                .unwrap()
+                .unwrap();
+            assert_eq!(cp.schema_version, 4);
+            let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+                panic!("missing group")
+            };
+            assert!(jobs[0].report.is_none());
+            assert_eq!(jobs[1].report.as_deref(), Some("SIBLING_REPORT"));
+            assert!(!serde_json::to_string(&jobs[1].messages)
+                .unwrap()
+                .contains("TARGETED_GUIDANCE"));
+            if scenario == 1 {
+                assert!(!serde_json::to_string(&jobs[0].messages)
+                    .unwrap()
+                    .contains("TARGETED_GUIDANCE"));
+                engine
+                    .store
+                    .db
+                    .execute_batch("DROP TRIGGER reject_guidance_application;")
+                    .unwrap();
+            } else {
+                assert_eq!(
+                    jobs[0].messages[jobs[0].messages.len() - 2]["content"],
+                    "INITIAL_TARGET_REPORT"
+                );
+            }
+            let mut reopened = Engine::open(root.path()).unwrap();
+            let retried = script(&mut reopened, vec![Ok("REVISED_TARGET_REPORT")]);
+            reopened
+                .resume_saved_reviewer(&s.id, &cp.id, "correctness")
+                .await
+                .unwrap();
+            let retried = retried.lock().unwrap();
+            assert_eq!(retried.requests.len(), 1);
+            assert_eq!(
+                serde_json::to_string(&retried.requests[0])
+                    .unwrap()
+                    .matches("TARGETED_GUIDANCE")
+                    .count(),
+                1
+            );
+            assert_eq!(reopened.store.session(&s.id).unwrap().status, "completed");
+            let artifacts = reopened.store.artifacts(&s, "session").unwrap();
+            assert_eq!(artifacts[0].content, "REVISED_TARGET_REPORT");
+            assert_eq!(artifacts[1].content, "SIBLING_REPORT");
+        }
+    }
+
+    #[tokio::test]
+    async fn idle_guidance_is_bound_bounded_and_applied_before_dispatch() {
+        let (root, mut engine, s) = fixture();
+        script(&mut engine, vec![Err("unavailable"), Err("unavailable")]);
+        engine.run(&s.id, None, None).await.unwrap();
+        let cp = engine
+            .store
+            .pending_continuation(&s, false)
+            .unwrap()
+            .unwrap();
+        let mut legacy = cp.clone();
+        legacy.schema_version = 3;
+        engine.store.save_continuation(&s, &legacy).unwrap();
+        for (checkpoint, job, text) in [
+            ("stale", "correctness", "note"),
+            (cp.id.as_str(), "missing", "note"),
+            (cp.id.as_str(), "correctness", ""),
+        ] {
+            assert!(engine
+                .store
+                .queue_reviewer_guidance(root.path(), &s, checkpoint, job, text)
+                .is_err());
+        }
+        for i in 0..8 {
+            engine
+                .store
+                .queue_reviewer_guidance(
+                    root.path(),
+                    &s,
+                    &cp.id,
+                    "correctness",
+                    &format!("GUIDANCE_{i}"),
+                )
+                .unwrap();
+        }
+        assert!(engine
+            .store
+            .queue_reviewer_guidance(root.path(), &s, &cp.id, "correctness", "overflow")
+            .is_err());
+        assert!(
+            engine.store.reviewer_snapshot(&s).unwrap().unwrap().states[0]
+                .contains("8 guidance queued")
+        );
+        let calls = script(&mut engine, vec![Ok("guided report")]);
+        engine
+            .resume_saved_reviewer(&s.id, &cp.id, "correctness")
+            .await
+            .unwrap();
+        assert_eq!(calls.lock().unwrap().requests.len(), 1);
+        let messages = serde_json::to_string(&calls.lock().unwrap().requests[0]).unwrap();
+        for i in 0..8 {
+            assert!(messages.contains(&format!("GUIDANCE_{i}")));
+        }
+        let cp = engine
+            .store
+            .pending_continuation(&s, false)
+            .unwrap()
+            .unwrap();
+        assert!(engine
+            .store
+            .queue_reviewer_guidance(
+                root.path(),
+                &s,
+                &cp.id,
+                "correctness",
+                "cannot replace report"
+            )
+            .is_err());
+        assert!(engine
+            .store
+            .reviewer_guidance(&s, "review", cp.attempt.as_deref().unwrap(), "correctness")
+            .unwrap()
+            .is_empty());
+    }
+
     #[test]
     fn review_import_cycles_depth_fanout_and_executable_children_are_rejected() {
         let (root, _, _) = fixture();

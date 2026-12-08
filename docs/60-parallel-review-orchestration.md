@@ -54,7 +54,7 @@ The concurrency is within one parent step, not independently executing sessions 
 
 ## Durable progress and publication
 
-Version-3 continuation frames retain all task messages/models/destinations and accepted report results. Older binaries refuse these frames. On explicit `[t] Continue saved work`, the existing owner/attempt/configuration/workspace validation runs first. Successful task reports are reused; only unfinished tasks are dispatched again. Provider Retry-After deadlines are retained conservatively across group progress and restart. A source/config/input drift refusal retains evidence and starts no request.
+Version-3 continuation frames retain all task messages/models/destinations and accepted report results; the guidance follow-up below writes version 4 and still reads version 3. Older binaries refuse these frames. On explicit `[t] Continue saved work`, the existing owner/attempt/configuration/workspace validation runs first. Successful task reports are reused; only unfinished tasks are dispatched again. Provider Retry-After deadlines are retained conservatively across group progress and restart. A source/config/input drift refusal retains evidence and starts no request.
 
 A result is accepted as retained only once its progress checkpoint is durable. A process/storage failure before that boundary can leave an outstanding request even if the provider processed it; explicit retry may incur more billing. This is not an exactly-once remote-execution guarantee. No credential values or unanswered tool decisions are saved.
 
@@ -120,3 +120,33 @@ Local cancellation stops waiting; it cannot prove the remote model stopped, a TC
 Validation uses a loopback server that holds both requests, queues a scope-checked stop, returns only the sibling report and withholds the selected response until the parent locally stops. It verifies one cancellation intention, unknown billing on the stopped call, retained sibling progress and explicit selected retry without replaying the old owner/run intention. A four-task fixture confirms local cancellation does not suppress later batches or falsely complete/publish a partial group. Group Stop and existing provider/accounting regressions remain covered.
 
 Addressed-stop validation: 621 ordinary tests pass, twelve opt-in tests ignored; strict all-target Clippy, formatting, locked offline build and stop-reviewer CLI help pass. These use scripted/loopback completions, not paid provider requests.
+
+
+## Targeted reviewer guidance — 2026-12-09
+
+Implemented on `feat/reviewer-guidance`, pending merge. In More → **[B] Reviewers**, select an unfinished reviewer and choose **[g] Guide selected reviewer**. The on-demand composer names that reviewer as the recipient. **Queue guidance** records the instruction without starting a provider call. Drafts are scoped to session/branch and bound to the selected checkpoint, reviewer and attempt; a stale target refuses sending and retains the draft. Refresh reviewers and choose Guide again to explicitly refresh a same-attempt binding. Switching to another reviewer/attempt requires clearing an existing guidance draft first.
+
+CLI equivalent:
+
+```sh
+greenlight guide-reviewer SESSION_ID REVIEWER_ID 'Focus on cancellation races and explain uncertainty.'
+greenlight reviewers SESSION_ID
+greenlight continue-reviewer SESSION_ID REVIEWER_ID
+```
+
+Guidance applies only to its named leaf, including namespaced imported reviewers:
+
+- If the reviewer has not dispatched yet, pending guidance is attached before its first request.
+- If its request is in flight, that request is unchanged. At the response boundary, its returned report and FIFO guidance become saved conversation context; the reviewer pauses unfinished. Explicitly continue it afterward. The intermediate report is not published as the final artifact.
+- Failed/cancelled calls can attach pending guidance to the saved next request without inventing a successful assistant response. Their trace/accounting remains recorded. A host crash can leave an uncertain response; continuation does not treat an unconfirmed response as a retained report.
+- Siblings retain their own messages and accepted reports. Guidance pauses do not by themselves prevent eligible later batches from running, but the parent still waits for every required final report. Whole-group Stop and genuine failures retain their existing behavior.
+
+Acceptance rechecks session, branch, checkpoint, step and attempt. Live delivery requires the matching guidance-aware parent owner; idle delivery holds normal project control. A reviewer with an already-retained report cannot be silently replaced. Guidance events remain tied to their original attempt and do not retarget a fresh run or a later sequential group.
+
+The queue and its version-4 checkpoint are recorded together. Applying guidance records its exact source-event acknowledgements and updated checkpoint in one transaction. A failure restores the in-memory frame as well, so a sibling checkpoint cannot accidentally persist an unacknowledged insertion. Pending guidance survives reopening; consumed instructions appear exactly once in the saved request. User guidance is private history/conversation evidence, not an approval or a grant of additional tools/source access.
+
+Each message has 1–8192 bytes and each group attempt accepts at most eight messages across reviewers. Admission reserves conversation space conservatively for a possible returned report; the actual prepared conversation is checked again before dispatch. Oversized guidance is refused or holds the reviewer without sending another request. Guidance preserves the original workspace/policy fingerprint and frozen source packet; existing drift and input-approval checks still run. Subsequent requests use the same session dispatch/token/cost ledger. Queuing itself makes no model request; explicit continuation can incur another billed request.
+
+Version 4 prevents older binaries from silently ignoring pending guidance. New code can read version-3 groups and upgrades them before accepting live guidance/dispatching. Archived version-3 reports remain readable. General tool-capable child steering, executable subworkflows, addressed tool approvals and isolated parallel editing/import policy remain GL-021 work.
+
+Validation uses scripted provider callbacks while execution is live, idle queues, injected acknowledgement failures and real TUI action routing. It covers target/sibling isolation, pre-dispatch delivery, retained-response continuation, schema-3 upgrade, FIFO/count limits, stale/missing/completed targets and no inference when clicking Queue guidance. No paid provider request is needed.

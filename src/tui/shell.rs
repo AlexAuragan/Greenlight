@@ -487,6 +487,7 @@ impl App {
                 compose::Mode::Manager => Action::SendQuestion,
                 compose::Mode::Conversation => Action::SendConversation,
                 compose::Mode::Command => Action::SendCommand,
+                compose::Mode::Reviewer => Action::SendReviewer,
             };
             return vec![
                 send,
@@ -783,6 +784,8 @@ impl App {
                     | SendStep
                     | SendQuestion
                     | SendCommand
+                    | SendReviewer
+                    | SendConversation
                     | Recipient
                     | RestoreInstruction
                     | Commands
@@ -882,6 +885,42 @@ impl App {
                 {
                     self.open_run_details(details::Page::ReviewerReport, store);
                 }
+            }
+            GuideReviewer => {
+                let snapshot = self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .context("No reviewer snapshot")?;
+                let job = snapshot
+                    .jobs()
+                    .get(self.details.reviewer_index)
+                    .context("No selected reviewer")?;
+                if !snapshot.current || job.report.is_some() {
+                    bail!("Select an unfinished current reviewer");
+                }
+                let target = (
+                    snapshot.checkpoint.id.clone(),
+                    job.id.clone(),
+                    snapshot.checkpoint.attempt.clone(),
+                );
+                self.set_message_mode(compose::Mode::Reviewer);
+                if !self.composer.is_empty()
+                    && self
+                        .compose
+                        .reviewer_targets
+                        .get(&self.compose.scope)
+                        .is_some_and(|old| old.1 != target.1 || old.2 != target.2)
+                {
+                    self.notice="Existing guidance draft belongs to another reviewer/attempt; clear it before changing target.".into();
+                    return Ok(false);
+                }
+                self.compose
+                    .reviewer_targets
+                    .insert(self.compose.scope.clone(), target);
+                self.details.close();
+                self.focus_composer();
+                self.shell.actions_focus = false;
             }
             StopReviewer => {
                 let selected = self.session().context("No selected session")?;
@@ -1127,11 +1166,12 @@ impl App {
                 self.clear_diagnostic();
                 self.open_restart(root, store);
             }
-            SendStep | SendQuestion | SendConversation | SendCommand => {
+            SendStep | SendQuestion | SendConversation | SendCommand | SendReviewer => {
                 let expected = match action {
                     SendStep => compose::Mode::Step,
                     SendQuestion => compose::Mode::Manager,
                     SendConversation => compose::Mode::Conversation,
+                    SendReviewer => compose::Mode::Reviewer,
                     _ => compose::Mode::Command,
                 };
                 if self.compose.mode != expected || self.focus != Focus::Compose {
@@ -1732,6 +1772,8 @@ pub(super) fn button(frame: &mut Frame, app: &App, area: Rect, action: Action, f
             | Action::SendStep
             | Action::SendQuestion
             | Action::SendCommand
+            | Action::SendReviewer
+            | Action::SendConversation
             | Action::Continue
             | Action::StartWorkflow
     );
@@ -1775,6 +1817,8 @@ pub(super) fn button(frame: &mut Frame, app: &App, area: Rect, action: Action, f
         match action {
             Action::SendStep | Action::SendQuestion => "Send",
             Action::SendCommand => "Run",
+            Action::SendReviewer => "Queue",
+            Action::SendConversation => "Send",
             Action::Recipient => "To",
             Action::StartWorkflow => "Start",
             Action::ClearGoal => "Clear",

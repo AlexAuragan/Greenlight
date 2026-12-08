@@ -554,6 +554,26 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
             "Recorded native write · d opens journal diff",
             Tone::Info,
         ),
+        "parallel.review-guidance" | "parallel.review-guidance-applied" => {
+            let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+            card(
+                if kind == "parallel.review-guidance" {
+                    "Reviewer guidance queued"
+                } else {
+                    "Reviewer guidance prepared"
+                },
+                format!(
+                    "{} · {}",
+                    value["job"].as_str().unwrap_or("unknown reviewer"),
+                    if kind == "parallel.review-guidance" {
+                        "Current request unchanged; sibling requests are separate"
+                    } else {
+                        "Attached to saved messages; not yet sent"
+                    }
+                ),
+                Tone::Attention,
+            )
+        }
         "parallel.review-cancel-requested" => card(
             "Reviewer stop requested",
             "Waiting for local acknowledgement; completion/billing may be uncertain",

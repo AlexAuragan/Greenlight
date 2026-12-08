@@ -623,6 +623,9 @@ impl App {
                     KeyCode::Char('x') => {
                         return self.activate(shell::Action::StopReviewer, root, store);
                     }
+                    KeyCode::Char('g') => {
+                        return self.activate(shell::Action::GuideReviewer, root, store)
+                    }
                     KeyCode::Char('t') => {
                         return self.activate(shell::Action::RetryReviewer, root, store);
                     }

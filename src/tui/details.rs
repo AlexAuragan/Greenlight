@@ -65,6 +65,14 @@ impl Details {
                     if snapshot.jobs().get(self.reviewer_index).is_some() {
                         actions.push(OpenReviewer);
                     }
+                    if snapshot.current
+                        && snapshot
+                            .jobs()
+                            .get(self.reviewer_index)
+                            .is_some_and(|job| job.report.is_none())
+                    {
+                        actions.push(GuideReviewer);
+                    }
                     if snapshot.stoppable.get(self.reviewer_index) == Some(&true) {
                         actions.push(StopReviewer);
                     }
@@ -613,7 +621,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                     || state.starts_with("Stopped locally")
                 {
                     theme::ATTENTION
-                } else if state == "Running" {
+                } else if state.starts_with("Running") {
                     theme::FOCUS
                 } else {
                     theme::TEXT

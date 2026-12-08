@@ -46,6 +46,8 @@ Evidence and actions
 Copy exports full selected text. Editor opens a private snapshot while idle.
 [R] Run tool again reruns the selected historical call while idle.
 Exact arguments; no extra approval; side effects may repeat. Results are linked in history.
+More > Reviewers: arrows select; g queues guidance for an unfinished reviewer.
+In-flight messages stay unchanged; explicitly continue the reviewer after it pauses.
 More > Conversation dump or /dump opens the recorded transcript.
 More > Usage or /usage opens session token/cost accounting.
 More > Provider and Request details include recorded API errors and support IDs.

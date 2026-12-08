@@ -177,3 +177,8 @@ Permit optional tool-free human gates inside sequential review imports, with no 
 ## 2026-12-03 — Merge the bounded orchestration slice while keeping GL-021 open
 
 Merge the reviewed GL-018–020 recovery/Git work and completed GL-021 read-only orchestration without claiming general multi-agent execution. Parallel reports, nested imports, sequential review chains and optional internal human gates retain one parent owner and normal accounting/approval checks. Keep executable/general subworkflows, live steering, addressed child tool approvals and isolated editing/import policy in the open backlog rather than treat this merge as GL-021 completion. See the [merge validation](06-validation.md#recovery-and-read-only-orchestration-merge--2026-12-03).
+
+
+## 2026-12-09 — Apply reviewer guidance at saved conversation boundaries
+
+Record explicit reviewer-addressed user instructions under the parent attempt, not through the coding-step inbox or an in-flight message mutation. Before first dispatch consume queued notes; after a returned request retain its report as conversation context, attach FIFO guidance and pause for explicit continuation. Siblings remain independent and follow-ups share the session budget. Queue acceptance and application are durable transactions bound to checkpoint/attempt, with in-memory rollback on checkpoint failure. Version-4 checkpoints make old binaries refuse unsupported control intents; version-3 history remains readable. No retained final report is overwritten, no extra source/tool authority is granted, and generic tool-capable child steering remains GL-021 work. See [the guidance contract](60-parallel-review-orchestration.md#targeted-reviewer-guidance--2026-12-09).

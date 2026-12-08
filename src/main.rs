@@ -40,6 +40,7 @@ mod provider_failure;
 mod resource_limits;
 mod restore;
 mod review_workflow;
+mod reviewer_guidance;
 mod sandbox;
 mod sandbox_job;
 mod sandbox_validation;
@@ -341,6 +342,12 @@ enum Commands {
     },
     /// Request cancellation of one live reviewer without stopping its sibling
     StopReviewer { session: String, job: String },
+    /// Queue targeted guidance; an in-flight reviewer pauses before a new request
+    GuideReviewer {
+        session: String,
+        job: String,
+        message: String,
+    },
     /// Continue exactly one unfinished reviewer from the current saved group
     ContinueReviewer { session: String, job: String },
     /// List native agent edits on the active branch
@@ -1016,6 +1023,25 @@ async fn main() -> Result<()> {
                 .context("No saved review group")?;
             store.request_reviewer_stop(&selected, &snapshot.checkpoint.id, &job)?;
             println!("Cancellation requested for {job}; wait for worker acknowledgement. Completion may win; remote billing may remain uncertain.");
+        }
+        Commands::GuideReviewer {
+            session,
+            job,
+            message,
+        } => {
+            let store = store::Store::open(&root)?;
+            let selected = store.session(&session)?;
+            let snapshot = store
+                .reviewer_snapshot(&selected)?
+                .context("No saved review group")?;
+            store.queue_reviewer_guidance(
+                &root,
+                &selected,
+                &snapshot.checkpoint.id,
+                &job,
+                &message,
+            )?;
+            println!("Guidance queued for {job}. An in-flight request is unchanged; the reviewer pauses afterward for explicit continuation. Siblings continue.");
         }
         Commands::ContinueReviewer { session, job } => {
             let mut engine = engine::Engine::open(&root)?;

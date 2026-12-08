@@ -1,5 +1,10 @@
 # Validation
 
+## GL-021 targeted reviewer guidance — 2026-12-09
+
+Implemented on `feat/reviewer-guidance`, pending merge. Guidance is durably bound to an unfinished reviewer and parent attempt. Scripted live callbacks verify in-flight request/sibling isolation, pre-dispatch delivery to a queued reviewer, retained-response follow-up, and checkpoint/acknowledgement failure recovery without duplicate insertion. Idle regressions cover version-3 upgrade, FIFO/eight-message bounds, stale/missing/completed targets and no inference when queuing. The real TUI action test opens the named-recipient composer and clicks Queue guidance through normal focus/activation routing. **639 ordinary Rust tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. No paid provider request is made. Version-4 checkpoints prevent saved continuations from being run by binaries that cannot honor queued guidance. General tool-capable children remain open. See [delivery, recovery and limits](60-parallel-review-orchestration.md#targeted-reviewer-guidance--2026-12-09).
+
+
 ## Recovery and read-only orchestration merge — 2026-12-03
 
 Reviewed and merged GL-018's per-file restore assessment, GL-019's interrupted coding boundaries, GL-020's observational Git checkpoints/native patch export, and the completed read-only GL-021 orchestration slices. Ownership, saved-request binding, sibling retention, per-group publication and imported human input gates retain their explicit boundaries. **637 ordinary Rust tests and six installer tests pass**, twelve opt-in Rust tests ignored; strict all-target Clippy, formatting and locked offline build pass. No paid provider request or live sandbox namespace test is needed for this merge. The ignored live/host-dependent cases are not claimed as passes. GL-021 remains open for executable/general subworkflows, child steering/tool approvals and isolated parallel editing/import policy.

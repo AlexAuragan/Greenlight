@@ -7,11 +7,13 @@ pub(super) enum Mode {
     Manager,
     Conversation,
     Command,
+    Reviewer,
 }
 pub(super) type Scope = (Option<String>, Option<String>, Mode);
 #[derive(Default)]
 pub(super) struct Composer {
     pub mode: Mode,
+    pub reviewer_targets: HashMap<Scope, (String, String, Option<String>)>,
     pub clarification: HashMap<Scope, i64>,
     pub scope: Scope,
     pub explicit: bool,
@@ -90,6 +92,25 @@ impl App {
                 self.composer.clone(),
                 self.compose.mode == Mode::Conversation,
             ),
+            Mode::Reviewer => {
+                let result = (|| -> Result<()> {
+                    let selected = self.session().context("No selected session")?;
+                    let (checkpoint, job, _) = self
+                        .compose
+                        .reviewer_targets
+                        .get(&self.compose.scope)
+                        .context("Choose Guide selected reviewer first")?;
+                    store.queue_reviewer_guidance(root, selected, checkpoint, job, &self.composer)
+                })();
+                match result {
+                    Ok(())=>{
+                        self.composer.clear();
+                        self.focus=self.main_focus();
+                        self.notice="Reviewer guidance queued. An in-flight request is unchanged; explicitly continue the reviewer after it pauses. Siblings continue.".into();
+                    },
+                    Err(error)=>self.notice=format!("Guidance not queued: {error:#}. Draft retained; refresh reviewers and select Guide again."),
+                }
+            }
             Mode::Command => {
                 if !self.composer.starts_with('/') {
                     self.notice =
@@ -203,6 +224,7 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
         Mode::Manager => "Ask manager",
         Mode::Conversation => "Conversation",
         Mode::Command => "Commands",
+        Mode::Reviewer => "Guide selected reviewer",
     };
     let description = match app.compose.mode {
         Mode::Step if !app.can_resume_message() => {
@@ -215,6 +237,7 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
         Mode::Manager => {
             "Read-only answer or route proposal; no workflow instruction is delivered."
         }
+        Mode::Reviewer => "Queued for one reviewer; in-flight work finishes, then pauses for explicit continuation.",
         Mode::Command => {
             "Explicit slash commands. Message modes treat slash-prefixed text literally."
         }
@@ -241,6 +264,12 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
         Mode::Manager => "manager (read-only)",
         Mode::Conversation => "manager → workflow routing",
         Mode::Command => "Greenlight controls",
+        Mode::Reviewer => app
+            .compose
+            .reviewer_targets
+            .get(&app.compose.scope)
+            .map(|(_, job, _)| job.as_str())
+            .unwrap_or("Choose a reviewer"),
     };
     let target = app
         .session()
