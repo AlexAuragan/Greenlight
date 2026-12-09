@@ -1,5 +1,9 @@
 # Code review
 
+## GL-021 child-owner crash acceptance — 2026-12-09
+
+A supported-host subprocess test now exercises an abrupt parent exit during a real child command after payload startup and confirmed sibling retention. It verifies the durable intent/result distinction, actual supervisor cleanup after control descriptor closure, and refusal to resume an interrupted owner without explicit recovery. A controlled pending-lease fixture then checks recovery/claim quarantine when completion evidence is missing; it is not misrepresented as a hung real process. After confirmation, recovery itself dispatches nothing and the old command remains uncertain and unreplayable. This connects the common supervisor/quarantine tests to the child execution boundary without adding new lifecycle machinery or production flags.
+
 ## GL-021 execution contract and acceptance example — 2026-12-09
 
 The contract records the delivered runtime rather than inventing separate child sessions/attempt rows: child identity binds the parent attempt plus task, each live continuation has its own run and scope, and stages/conversations remain independent. The sample workflows are opt-in, not new default templates; the tests include their actual files and prove nested collection → independent critiques → pinned decisions → literal reply/guidance → parent consumption after reopening. The checklist now distinguishes implementation from merge and leaves live CLI approval parity and writing/cleanup gaps explicit. A real command Stop test waits for a marker written by the sandbox payload before requesting cancellation, then checks cleanup, sibling retention and refusal to replay its uncertain intent. Lifting only Codex's outer command sandbox allowed the existing Bubblewrap child/privacy smokes to pass; Greenlight isolation remains enabled. No production dispatch, permissions, configuration schema or source-write behavior changes in this increment.

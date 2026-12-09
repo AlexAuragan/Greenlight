@@ -573,3 +573,175 @@ async fn integration_child_command_real_sandbox_stop_joins_process_and_refuses_u
         "frozen source"
     );
 }
+
+#[test]
+#[ignore = "requires bubblewrap and enabled Linux user namespaces; subprocess exits abruptly; no paid model requests"]
+fn integration_child_command_parent_exit_preserves_uncertain_intent_and_quarantines_recovery() {
+    const FIXTURE: &str = "GREENLIGHT_GL021_PARENT_EXIT_PROJECT";
+    const SESSION: &str = "GREENLIGHT_GL021_PARENT_EXIT_SESSION";
+    if let Some(project) = std::env::var_os(FIXTURE) {
+        let root = std::path::PathBuf::from(project);
+        let id = std::env::var(SESSION).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut engine = Engine::open(&root).unwrap();
+        engine.tools.policies.shell = "allow".into();
+        let marker = engine
+            .store
+            .directory
+            .join("sandbox-cache/gl021-crash-ready");
+        let project = root.clone();
+        let session = id.clone();
+        std::thread::spawn(move || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            let store = crate::store::Store::open(&project).unwrap();
+            loop {
+                let ready = fs::read_to_string(&marker).unwrap_or_default() == "started";
+                let retained = store
+                    .session(&session)
+                    .ok()
+                    .and_then(|s| store.reviewer_snapshot(&s).ok().flatten())
+                    .is_some_and(|snapshot| snapshot.jobs()[1].report.is_some());
+                if ready && retained {
+                    // No Rust destructors: OS descriptor closure must notify the supervisor.
+                    std::process::exit(0);
+                }
+                if std::time::Instant::now() > deadline {
+                    std::process::exit(2);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        });
+        let calls = script(&mut engine, vec![]);
+        calls.lock().unwrap().responder = Some(command_response);
+        let _ = runtime.block_on(engine.run(&id, None, None));
+        std::process::exit(3); // The monitor must terminate an actually running payload.
+    }
+    let (root, engine, s) = fixture();
+    let child = command_child(root.path(), false);
+    let path = child.join("collect.md");
+    fs::write(
+        &path,
+        fs::read_to_string(&path).unwrap().replace(
+            "command: cat source.txt",
+            "command: printf started > /cache/gl021-crash-ready; sleep 30",
+        ),
+    )
+    .unwrap();
+    drop(engine);
+    let module = module_path!().split_once("::").unwrap().1;
+    let test=format!("{module}::integration_child_command_parent_exit_preserves_uncertain_intent_and_quarantines_recovery");
+    let exited = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &test, "--ignored", "--nocapture"])
+        .env(FIXTURE, root.path())
+        .env(SESSION, &s.id)
+        .output()
+        .unwrap();
+    assert!(
+        exited.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&exited.stdout),
+        String::from_utf8_lossy(&exited.stderr)
+    );
+    let store = crate::store::Store::open(root.path()).unwrap();
+    let crashed = store.session(&s.id).unwrap();
+    assert_eq!(
+        store.execution_state(&s.id).unwrap(),
+        crate::session_execution::ExecutionState::Interrupted
+    );
+    let snapshot = store.reviewer_snapshot(&crashed).unwrap().unwrap();
+    assert!(snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .command
+        .as_ref()
+        .unwrap()
+        .result
+        .is_none());
+    assert!(snapshot.jobs()[1].report.is_some());
+    assert!(store.claim_execution(&s.id, None).is_err());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while crate::sandbox_job::ensure_clean(&store.directory_fd).is_err() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Abrupt parent exit left the sandbox running"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    // Missing cleanup evidence is a blocker even after the real process was reaped.
+    use std::os::unix::fs::FileExt;
+    let jobs = store
+        .directory_fd
+        .create_dirs(std::path::Path::new("sandbox-jobs"))
+        .unwrap();
+    let uncertain = jobs
+        .lock_file(std::path::Path::new("unconfirmed-fixture.lease"))
+        .unwrap();
+    uncertain.write_all_at(b"pending ", 0).unwrap();
+    assert!(store
+        .recover_session(&s.id)
+        .unwrap_err()
+        .is::<crate::sandbox_job::CleanupIncomplete>());
+    assert!(store.project_record().unwrap().is_some());
+    assert!(store.claim_execution(&s.id, None).is_err());
+    uncertain.write_all_at(b"complete", 0).unwrap();
+    drop(uncertain);
+    store.recover_session(&s.id).unwrap();
+    let recovered = store.session(&s.id).unwrap();
+    assert_eq!(recovered.status, "blocked");
+    assert!(store.project_record().unwrap().is_none());
+    assert_eq!(
+        store
+            .usage_report(&recovered, Scope::Session)
+            .unwrap()
+            .totals
+            .requests,
+        1
+    );
+    assert_eq!(
+        store
+            .history(&recovered)
+            .unwrap()
+            .iter()
+            .filter(|e| e.2 == "parallel.child-command-requested")
+            .count(),
+        1
+    );
+    drop(store);
+    let mut resumed = Engine::open(root.path()).unwrap();
+    resumed.tools.policies.shell = "allow".into();
+    let calls = script(&mut resumed, vec![]);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(resumed.resume_saved(&s.id))
+        .unwrap();
+    assert!(calls.lock().unwrap().requests.is_empty());
+    let paused = resumed.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    let snapshot = resumed.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    assert!(snapshot.errors[0]
+        .as_deref()
+        .unwrap()
+        .contains("outcome is uncertain"));
+    assert!(snapshot.jobs()[1].report.is_some());
+    assert!(resumed
+        .store
+        .artifacts(&paused, "session")
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        resumed
+            .store
+            .history(&paused)
+            .unwrap()
+            .iter()
+            .filter(|e| e.2 == "parallel.child-command-requested")
+            .count(),
+        1
+    );
+}
