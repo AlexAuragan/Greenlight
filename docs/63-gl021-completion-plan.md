@@ -1,0 +1,117 @@
+# GL-021 completion checklist
+
+Status checked 2026-12-09. This consolidates the work already implemented and the remaining scope; it does not change runtime behavior or approve a scope reduction.
+
+The original backlog at `6b0db87` said: **“Parallel/subworkflow orchestration with explicit session ownership and approval routing.”** It had no concrete acceptance criteria. Subsequent implementation notes expanded the remaining work to include general tool-using children, child steering, recovery and isolated parallel editing. GL-021 is therefore an epic spanning several features. The approval foundations are now implemented; the largest missing piece is the actual tool-running child runtime.
+
+## Completed work
+
+| Delivered | State | Reference |
+| --- | --- | --- |
+| Bounded parallel report reviewers, frozen inputs, shared budgets and atomic report publication | Merged into master | [Review groups](60-parallel-review-orchestration.md) |
+| Reviewer inspection, selected continuation, sibling-result reuse and addressed cancellation | Merged into master | [Reviewer controls](60-parallel-review-orchestration.md#reviewer-panel-and-selective-continuation--2026-12-03) |
+| Namespaced reusable review imports and sequential review chains with human gates | Merged into master | [Imports](61-nested-review-workflows.md), [chains](62-sequential-review-workflows.md) |
+| Durable targeted reviewer guidance, applied at safe boundaries | Implemented; pending merge | `627e58e` |
+| Request-bound replies and separate persistent-grant confirmation identities | Implemented; pending merge | `14f6631` |
+| Bounded private reply mailboxes, independent cancellation and FIFO popup expiry | Implemented; pending merge | `4d39469` |
+| Revocable parent/child approval contexts, real workflow binding and requester labels | Implemented; pending merge | `e3388bb` |
+
+The four pending implementation commits are on `feat/reviewer-guidance`. Last implementation validation: **649 ordinary Rust tests passed**, twelve opt-in tests ignored; strict Clippy, formatting and locked offline build passed. That validates the implemented slices; it does not demonstrate executable child workflows.
+
+- [ ] Review and merge those four follow-ups as a coherent increment. This documentation pass does not perform that merge.
+
+## Remaining work under the current expanded scope
+
+These are fixed work packages. A newly discovered prerequisite belongs under one of these packages; a new completion requirement must be added explicitly rather than silently extending GL-021.
+
+### GL21-A — Freeze the executable-child contract
+
+- [ ] Specify static child-workflow declarations, allowed step kinds, input/output mapping and configuration validation. Keep read-only review imports distinct from true runtime child execution.
+- [ ] Fix parent/child identities, concurrency/depth bounds, shared budget behavior and required-child completion/failure rules. Preserve one parent project lease, existing session budgets and explicit workflow retry policies; add no arbitrary model-response count cutoff.
+- [ ] Declare child source/artifact access and tool profiles. A child cannot broaden parent policy, inherit unrestricted mutable capabilities or grant itself authority through model text.
+- [ ] Document workspace and editing policy. Recommended default: parallel readers share approved read-only evidence; writing children use isolated workspaces; the parent owns live-project imports.
+
+**Acceptance:** one short configuration example and lifecycle/state diagram describe start, wait, failure, cancellation, continuation, completion and output publication. Existing approval/context primitives are reused.
+
+### GL21-B — Implement actual child execution
+
+- [ ] Add a runtime child boundary with independent child run/attempt/step state and coding/tool conversations. Do not clone the parent's mutable Engine/frame or merely relax the review-import validator.
+- [ ] Run a declared child agent through a real permitted tool call, produce an artifact and return its declared outputs to the parent. Namespace identities and preserve exact output provenance.
+- [ ] Support the agreed agent/command/human/review step combinations, nested child references and bounded parallel scheduling. Reject unsupported graphs before inference.
+- [ ] Keep all physical model dispatches in the parent's shared usage/budget ledger. Make parent dependencies and required-child barriers explicit; incomplete children cannot produce parent success.
+
+**Acceptance:** a scripted model drives an executable child, which reads project evidence through its actual tool adapter and returns an artifact consumed by the parent. A two-child case proves real overlap and independent state.
+
+### GL21-C — Connect child tools to scoped ownership and approvals
+
+- [ ] Create child tool adapters with explicitly constrained filesystem, shell/network and verification authority. Bind every executable child to the active parent owner and its own live run context.
+- [ ] Require scoped approval endpoints for child requests, with child/step/run provenance; preserve exact-command, persistent-confirmation and human input-version checks.
+- [ ] Connect parent Stop, child Stop and owner/context expiry to request, tool and approval cancellation. Wait for owned processes and cleanup; retain recovery/quarantine state when cleanup is uncertain.
+- [ ] Prevent stale replies after retry/restart/branch or owner changes, and prevent grants or prompts from leaking between children. No host fallback or approval bypass.
+
+**Acceptance:** two children can wait for different permissions; deciding one never authorizes or denies the other. Cancelling one expires only its request. Ending the parent invalidates both and releases ownership only after cleanup is confirmed.
+
+### GL21-D — Make child interaction usable in the TUI and CLI
+
+- [ ] Show each child's current step and running/waiting/blocked/failed/completed state, plus selected model/tool output and exact diagnostics.
+- [ ] Provide explicit parent/child message recipients and safe-boundary guidance for tool-running children. Keep in-flight requests immutable and retain undelivered guidance visibly.
+- [ ] Wire child inspection, stop and explicit continuation/retry into actual child execution. Preserve scoped drafts, sibling progress and branch/run bindings.
+- [ ] Present child-specific permission and user-question waits clearly, with truthful contextual actions. Expose equivalent inspection/control through the CLI.
+
+**Acceptance:** from the TUI a user can identify which child is asking, answer it, inspect another child's failure, stop a selected child and continue its unfinished work without guessing technical IDs. Basic selected-child output is sufficient; a new streaming dashboard is unnecessary.
+
+### GL21-E — Make child execution durable and recoverable
+
+- [ ] Persist parent coordination and each child's confirmed conversation/tool-result boundaries, retained outputs, pending work and completion state.
+- [ ] Reopen and explicitly continue unfinished children without rerunning completed siblings or replaying confirmed tool side effects. Keep unanswered permissions unreplayable.
+- [ ] Validate configuration, approved inputs, ownership and relevant live/child-workspace drift before continuation. Preserve the distinction between permitted child edits and unrelated external changes.
+- [ ] Handle provider failures/backoff, budget blockers, user-input pauses, host crashes and uncertain tool effects per child. Keep accounting uncertainty and cleanup failures explicit; require deliberate handling of ambiguous side effects.
+
+**Acceptance:** stop/reopen/retry scenarios preserve a completed sibling, reuse a confirmed tool result, refuse a changed input and never report an incomplete required child as successful. Provider requests already processed remotely may still have uncertain billing; no exactly-once remote-execution promise.
+
+### GL21-F — Isolated parallel editing and guarded imports
+
+This is in the **current expanded backlog**, although the original one-line GL-021 did not explicitly require parallel writers. Moving it to a separate feature is a recommendation below, not an adopted scope change.
+
+- [ ] Give writing children separate approved source snapshots/workspaces with bounded capture, private-state/credential exclusions and clear provenance. Reuse existing [isolated verification](54-isolated-verification.md) machinery where appropriate; do not assume it is already a general child executor.
+- [ ] Retain each child's edits and relevant verification evidence for review without mutating the live project. State supported add/edit/delete/file-type behavior and reject unsupported changes explicitly.
+- [ ] Import user-selected changes through the parent's guarded native journal, rechecking live preimages and recording the originating child/run. Preserve unrelated user edits.
+- [ ] Detect conflicting proposals and external drift. Explain the conflict and support user selection/manual resolution; automatic three-way merging is not required. Report partial import/cancellation failures accurately and clean up only confirmed-inactive workspaces.
+
+**Acceptance:** two writing children edit independent copies. A user can review/import an uncontested file; competing edits or a later user edit are refused safely. Imports remain guarded per-file operations, with no new atomic whole-workspace rollback claim. Child/model completion and measured verification remain separate facts.
+
+### GL21-G — End-to-end acceptance, review and merge
+
+- [ ] Add scripted/loopback end-to-end coverage combining child tools, simultaneous approvals, human questions, guidance, stop, failures, budgets, continuation and output publication.
+- [ ] Exercise malicious/stale scope, private/outside-project access, sibling isolation and uncertain cleanup. Cover editing/import cases if F stays in GL-021.
+- [ ] Run a small real sandbox child smoke on a supported host. User-run validation is needed only if this cloud cannot exercise the required host isolation; no paid model traffic is required for synthetic acceptance.
+- [ ] Review the final implementation, update configuration/TUI/CLI examples and recovery guidance, complete the project checks, and merge. Mark GL-021 complete only against the agreed packages and acceptance criteria.
+
+**Acceptance:** a documented sample workflow is usable from configuration through child execution, user decisions, interruption/reopening and final parent results; all required checks pass and remaining exclusions are stated plainly.
+
+## Implementation order and the next visible milestone
+
+1. Review/merge the already-built follow-ups; settle A.
+2. Implement B + C together far enough to deliver **one declared child that makes a real permitted tool call and returns an artifact to its parent**.
+3. Extend that runtime to two children, then complete D + E against real child execution.
+4. Complete F if it remains in GL-021.
+5. Complete G and close the agreed scope.
+
+Approval IDs, mailboxes and revocable contexts are available now. Further approval infrastructure should be justified by a concrete failing executable-child scenario in B/C.
+
+## Recommended scope cut, requiring an explicit planning decision
+
+To give GL-021 a nearer finish line, I recommend **A–E + G for tool-using subworkflows with read-only parallel children**, with the parent remaining the sole live-project writer. Children can return reports/patch proposals for the parent to apply. Move F's parallel writing/isolation/import work into a separately tracked feature. Until that is agreed, F remains part of the current expanded checklist above.
+
+This split preserves useful tool-running orchestration and approval/ownership guarantees while giving parallel code editing its own acceptance criteria. It does not mark the existing report-only implementation as the complete feature.
+
+## Optional extensions, not new completion gates
+
+These do not have to be implemented to close the bounded orchestration scope:
+
+- Model-invented or unlimited dynamic delegation/recursive spawning.
+- Automatic Git commits/merges, a full three-way conflict editor or automatic conflict resolution.
+- Arbitrary shared live-project writers or whole-workspace atomic rollback.
+- A dedicated multicolumn live-streaming dashboard for every child; basic selected-child output/status suffices.
+- Remote/mobile decisions, notifications, themes and keybindings (GL-024), broad profiling/accessibility work (GL-025), or extra sandbox resource accounting (GL-023).
+- A new persisted approval-provenance feature beyond execution evidence needed for child correctness (GL-026 remains separately tracked).

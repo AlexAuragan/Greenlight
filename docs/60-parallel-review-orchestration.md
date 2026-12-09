@@ -70,6 +70,8 @@ Activity cards and the session usage/dump readers retain group progress and phys
 
 ## Validation and remaining GL-021 work
 
+The [consolidated GL-021 completion checklist](63-gl021-completion-plan.md) is the canonical implementation plan and closure checklist. The remaining boundaries below describe this runtime contract.
+
 Deterministic tests cover:
 
 - A loopback HTTP server receives two requests before either response is sent, and a competing project observer sees the parent's lock held.
