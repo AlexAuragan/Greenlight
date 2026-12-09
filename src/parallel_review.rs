@@ -138,10 +138,12 @@ enum ReviewUpdate<'a> {
     None,
     Report(&'a str),
     Advance { job: &'a Job, run: &'a str },
+    Gate { manifest: i64, run: &'a str },
 }
 enum ReviewOutcome {
     Retained,
     PausedForGuidance,
+    HumanDeclined,
 }
 
 impl Engine {
@@ -156,6 +158,7 @@ impl Engine {
         let (response, advance) = match update {
             ReviewUpdate::None => (None, None),
             ReviewUpdate::Report(text) => (Some(text), None),
+            ReviewUpdate::Gate { .. } => (None, None),
             ReviewUpdate::Advance { job, run } => (
                 Some(
                     job.agent
@@ -174,7 +177,7 @@ impl Engine {
         )?;
         let attempt = self.store.active_attempt(s, step)?.0;
         let notes = self.store.reviewer_guidance(s, step, &attempt, job)?;
-        if notes.is_empty() && response.is_none() {
+        if notes.is_empty() && response.is_none() && !matches!(update, ReviewUpdate::Gate { .. }) {
             return Ok(ReviewBoundary::Ready);
         }
         let mut frame = self.frame.borrow().clone();
@@ -185,6 +188,36 @@ impl Engine {
             .iter_mut()
             .find(|j| j.id == job && j.report.is_none())
             .context("Reviewer changed before guidance boundary")?;
+        let mut gate_advance = None;
+        let mut gate_run = None;
+        if notes.is_empty() {
+            if let ReviewUpdate::Gate { manifest, run } = update {
+                let pin = self.store.checked_child_gate(s, manifest)?;
+                if pin.job != job {
+                    bail!("Human decision addresses another child");
+                }
+                let approval = self.store.event(
+                    s,
+                    Some(step),
+                    "parallel.child-gate-approved",
+                    &json!({"job":job,"run":run,"manifest":manifest,"child_step":pin.child_step})
+                        .to_string(),
+                )?;
+                let mut next = target.clone();
+                let fallback = self
+                    .cfg
+                    .model_roles
+                    .verification
+                    .as_deref()
+                    .unwrap_or(model);
+                if !crate::child_agent::advance(&mut next, fallback, Some(approval))? {
+                    bail!("A human child gate must be followed by an agent step");
+                }
+                gate_advance = Some(next);
+                gate_run = Some(run);
+            }
+        }
+        let advance = advance.or_else(|| gate_advance.as_ref().zip(gate_run));
         let completed_action = target
             .agent
             .as_ref()
@@ -224,9 +257,10 @@ impl Engine {
             }
         }
         crate::child_agent::check_limit(target, self.cfg.session.max_conversation_bytes)?;
+        let transition_owner = self.store.steering(s)?.map(|owner| owner.token);
         let transition = advance.filter(|_| advanced).map(|(next, run)| {
             let state = next.agent.as_ref().unwrap();
-            json!({"job":job,"run":run,"completed":state.completed.last(),"next_step":state.source.as_ref().map(|source| &source.step)})
+            json!({"job":job,"run":run,"owner":transition_owner,"completed":state.completed.last(),"next_step":state.source.as_ref().map(|source| &source.step)})
         });
         let output = target.output.clone();
         let original = self.frame.replace(frame);
@@ -318,7 +352,11 @@ impl Engine {
         } else {
             (task_context.clone(), None)
         };
-        let mut reader = if job.agent.is_some() {
+        let mut reader = if job
+            .agent
+            .as_ref()
+            .is_some_and(|state| state.gate().is_none())
+        {
             Some(crate::tools::ChildReader::new(
                 &self.tools,
                 &s.id,
@@ -329,11 +367,105 @@ impl Engine {
             None
         };
         let mut repairs = crate::agent_protocol::Repairs::default();
+        let mut active_step = job
+            .agent
+            .as_ref()
+            .and_then(|state| state.source.as_ref())
+            .map(|source| source.step.clone());
         loop {
+            let next_step = job
+                .agent
+                .as_ref()
+                .and_then(|state| state.source.as_ref())
+                .map(|source| source.step.clone());
+            if next_step != active_step {
+                context.expire();
+                stage_guard.take();
+                let source = job.agent.as_ref().unwrap().source.as_ref().unwrap();
+                let (next_context, guard) = task_context.fork(Some(&source.step))?;
+                context = next_context;
+                stage_guard = Some(guard);
+                reader = if job.agent.as_ref().unwrap().gate().is_none() {
+                    Some(crate::tools::ChildReader::new(
+                        &self.tools,
+                        &s.id,
+                        context.clone(),
+                        local.clone(),
+                    )?)
+                } else {
+                    None
+                };
+                repairs = Default::default();
+                active_step = next_step;
+            }
             if self.provider.retry_cancel.load(Ordering::SeqCst) || !context.is_live() {
                 bail!(crate::provider_failure::Failure::local(
                     crate::provider_failure::Kind::Cancelled
                 ));
+            }
+            if job
+                .agent
+                .as_ref()
+                .is_some_and(|state| state.gate().is_some())
+            {
+                self.validate_pending_retry(s, PURPOSE)?;
+                let (manifest, review) = self.store.prepare_child_gate(s, step, &job, &run)?;
+                let mut endpoint = self.tools.prompts.scoped(context.clone(), local.clone());
+                let mut wait = tokio::task::spawn_blocking(move || {
+                    endpoint.ask_review("Approve this child's selected input snapshots?", review)
+                });
+                let decision = tokio::select! {
+                    biased;
+                    signal=self.review_stopped(s, &owner.token, &run, started_event)=> {
+                        local.store(true, Ordering::SeqCst);
+                        let result = wait.await?;
+                        signal?;
+                        result
+                    },
+                    result=&mut wait=>result?,
+                };
+                if local.load(Ordering::SeqCst)
+                    || self.provider.retry_cancel.load(Ordering::SeqCst)
+                    || !context.is_live()
+                {
+                    bail!(crate::provider_failure::Failure::local(
+                        crate::provider_failure::Kind::Cancelled
+                    ));
+                }
+                self.validate_pending_retry(s, PURPOSE)?;
+                if !decision? {
+                    self.store.event(
+                        s,
+                        Some(step),
+                        "parallel.child-gate-declined",
+                        &json!({"job":job.id,"run":run,"manifest":manifest}).to_string(),
+                    )?;
+                    return Ok(ReviewOutcome::HumanDeclined);
+                }
+                match self.checkpoint_review_boundary(
+                    s,
+                    step,
+                    parent_model,
+                    &job.id,
+                    ReviewUpdate::Gate {
+                        manifest,
+                        run: &run,
+                    },
+                )? {
+                    ReviewBoundary::Ready => return Ok(ReviewOutcome::PausedForGuidance),
+                    ReviewBoundary::Retained => {
+                        bail!("Unexpected report return at human child gate")
+                    }
+                    ReviewBoundary::Advanced => {}
+                }
+                job = match self.frame.borrow().clone() {
+                    Frame::ParallelReview { jobs, .. } => jobs
+                        .into_iter()
+                        .find(|saved| saved.id == job.id)
+                        .context("Missing continued child")?,
+                    _ => bail!("Missing child supervisor"),
+                };
+                continue;
             }
             let saved = job.agent.as_ref().and_then(|state| state.pending.clone());
             let report = if let Some(raw) = saved {
@@ -474,7 +606,7 @@ impl Engine {
                         .verification
                         .as_deref()
                         .unwrap_or(parent_model);
-                    if crate::child_agent::advance(&mut job, fallback)? {
+                    if crate::child_agent::advance(&mut job, fallback, None)? {
                         match self.checkpoint_review_boundary(
                             s,
                             step,
@@ -491,20 +623,6 @@ impl Engine {
                                 bail!("Unexpected report retention at child advance")
                             }
                         }
-                        // A new step gets a new approval scope and private grants.
-                        context.expire();
-                        stage_guard.take();
-                        let source = job.agent.as_ref().unwrap().source.as_ref().unwrap();
-                        let (next_context, guard) = task_context.fork(Some(&source.step))?;
-                        context = next_context;
-                        stage_guard = Some(guard);
-                        reader = Some(crate::tools::ChildReader::new(
-                            &self.tools,
-                            &s.id,
-                            context.clone(),
-                            local.clone(),
-                        )?);
-                        repairs = Default::default();
                         self.validate_pending_retry(s, PURPOSE)?;
                         continue;
                     }
@@ -576,6 +694,20 @@ impl Engine {
             .review
             .as_ref()
             .context("Missing review specification")?;
+        if !self.tools.prompts.is_tui()
+            && review
+                .tasks
+                .iter()
+                .filter_map(|task| task.agent.as_ref()?.resolved.as_ref())
+                .any(|source| {
+                    source
+                        .steps
+                        .iter()
+                        .any(|stage| stage.kind == crate::child_agent::StageKind::Human)
+                })
+        {
+            bail!("Child human gates require an attached TUI for cancellable, addressed decisions");
+        }
         let restored = self.continuation.borrow_mut().take();
         if let Some(cp) = restored {
             if cp.purpose != PURPOSE {
@@ -648,14 +780,26 @@ impl Engine {
                     }),
                     id: task.id.clone(),
                     output: task.output.clone(),
-                    model: task.model.clone().unwrap_or_else(|| {
-                        self.cfg
-                            .model_roles
-                            .verification
-                            .as_deref()
-                            .unwrap_or(model)
-                            .into()
-                    }),
+                    model: if task
+                        .agent
+                        .as_ref()
+                        .and_then(|agent| agent.resolved.as_ref())
+                        .is_some_and(|source| {
+                            source.steps.first().is_some_and(|stage| {
+                                stage.kind == crate::child_agent::StageKind::Human
+                            })
+                        }) {
+                        "(human)".into()
+                    } else {
+                        task.model.clone().unwrap_or_else(|| {
+                            self.cfg
+                                .model_roles
+                                .verification
+                                .as_deref()
+                                .unwrap_or(model)
+                                .into()
+                        })
+                    },
                     messages,
                     report: None,
                 };
@@ -701,6 +845,7 @@ impl Engine {
             for (job, result) in batch.iter().zip(results) {
                 let (reason,cancelled)=match result {
                     Ok(ReviewOutcome::Retained)=>continue,
+                    Ok(ReviewOutcome::HumanDeclined)=>("Child human gate declined; retained progress awaits explicit continuation and a fresh review".to_owned(),false),
                     Ok(ReviewOutcome::PausedForGuidance)=>("Reviewer paused with new guidance; explicitly continue the prepared request".to_owned(),false),
                     Err(error)=>{
                         let reason=format!("{error:#}");
@@ -969,7 +1114,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if !matches!(cp.schema_version, 3..=7)
+        if !matches!(cp.schema_version, 3..=8)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE
@@ -998,6 +1143,8 @@ impl crate::store::Store {
                         && matches!(
                             e.2.as_str(),
                             "parallel.review-started"
+                                | "parallel.child-gate-requested"
+                                | "parallel.child-step-completed"
                                 | "parallel.review-returned"
                                 | "parallel.review-paused"
                                 | "parallel.review-cancel-requested"
@@ -1025,6 +1172,12 @@ impl crate::store::Store {
                     Some("parallel.review-cancel-requested") => {
                         "Unfinished · remote billing may be uncertain"
                     }
+                    Some("parallel.child-gate-requested") if live && current => {
+                        "Waiting for human decision"
+                    }
+                    Some("parallel.child-gate-requested") => "Human decision unfinished",
+                    Some("parallel.child-step-completed") if live && current => "Running",
+                    Some("parallel.child-step-completed") => "Unfinished",
                     Some("parallel.review-started") if live && current => "Running",
                     Some("parallel.review-started") => {
                         "Unfinished · remote billing may be uncertain"
@@ -1037,8 +1190,12 @@ impl crate::store::Store {
                     && live
                     && current
                     && event.as_ref().is_some_and(|(kind, v)| {
-                        *kind == "parallel.review-started"
-                            && v["run"].as_str().is_some()
+                        matches!(
+                            *kind,
+                            "parallel.review-started"
+                                | "parallel.child-gate-requested"
+                                | "parallel.child-step-completed"
+                        ) && v["run"].as_str().is_some()
                             && owner
                                 .as_ref()
                                 .is_some_and(|o| v["owner"].as_str() == Some(o.token.as_str()))

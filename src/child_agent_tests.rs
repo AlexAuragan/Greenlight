@@ -1327,3 +1327,545 @@ async fn sequential_child_three_steps_receive_only_their_selected_local_inputs()
     );
     assert_eq!(calls.lock().unwrap().requests.len(), 8);
 }
+
+fn gated_child(root: &Path) -> std::path::PathBuf {
+    let folder = sequential_child(root);
+    let definition = folder.join("workflow.yaml");
+    fs::write(
+        &definition,
+        fs::read_to_string(&definition)
+            .unwrap()
+            .replace("[gather, analyze]", "[gather, review, analyze]"),
+    )
+    .unwrap();
+    let first = folder.join("gather.md");
+    fs::write(
+        &first,
+        fs::read_to_string(&first)
+            .unwrap()
+            .replace("success: analyze", "success: review"),
+    )
+    .unwrap();
+    let last = folder.join("analyze.md");
+    fs::write(
+        &last,
+        fs::read_to_string(&last)
+            .unwrap()
+            .replace("source: previous", "source: gather"),
+    )
+    .unwrap();
+    fs::write(folder.join("review.md"), "---\nid: review\nkind: human\ntools: []\ninputs:\n  required: [report.md]\n  from:\n    - source: gather\ntransitions:\n  success: analyze\n---\nReview the gathered evidence before analysis.\n").unwrap();
+    folder
+}
+fn attach_frontend(
+    engine: &mut Engine,
+) -> (
+    std::sync::mpsc::Receiver<crate::approval_prompt::ApprovalPrompt>,
+    std::sync::mpsc::Sender<crate::approval_prompt::ApprovalReply>,
+) {
+    let (requests, prompts) = std::sync::mpsc::channel();
+    let (answers, replies) = std::sync::mpsc::channel();
+    engine.tools.use_tui(requests, replies);
+    (prompts, answers)
+}
+#[tokio::test]
+async fn child_human_gate_decline_then_fresh_approval_reuses_reports_and_records_exact_decision() {
+    use crate::approval_prompt::{ApprovalMode, HumanReviewKind};
+    use std::time::Duration;
+    let (root, mut engine, s) = fixture();
+    gated_child(root.path());
+    let (prompts, answers) = attach_frontend(&mut engine);
+    let path = root.path().to_owned();
+    let id = s.id.clone();
+    let frontend = std::thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(prompt.mode, ApprovalMode::Human);
+        assert_eq!(
+            prompt.origin.as_ref().unwrap().child.as_deref(),
+            Some("correctness/review")
+        );
+        let review = prompt.review.as_ref().unwrap();
+        assert_eq!(review.kind, HumanReviewKind::ChildCheckpoint);
+        assert_eq!(review.documents.len(), 1);
+        assert_eq!(
+            review.documents[0].content,
+            "GATHERED_MARKER from frozen source"
+        );
+        let store = crate::store::Store::open(&path).unwrap();
+        let s = store.session(&id).unwrap();
+        store.check_child_review(&s, review).unwrap();
+        let snapshot = store.reviewer_snapshot(&s).unwrap().unwrap();
+        assert_eq!(snapshot.states[0], "Waiting for human decision");
+        assert!(snapshot.stoppable[0]);
+        answers.send(prompt.reply("n")).unwrap();
+        prompt
+    });
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let old = frontend.join().unwrap();
+    assert!(!old.live.is_pending());
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    let cp = engine
+        .store
+        .pending_continuation(&paused, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cp.schema_version, 8);
+    let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+        panic!("missing children")
+    };
+    assert_eq!(jobs[0].agent.as_ref().unwrap().completed.len(), 1);
+    assert!(jobs[1].report.is_some());
+    assert_eq!(calls.lock().unwrap().requests.len(), 4);
+    assert!(engine
+        .store
+        .artifacts(&paused, "session")
+        .unwrap()
+        .is_empty());
+    let mut resumed = Engine::open(root.path()).unwrap();
+    let (prompts, answers) = attach_frontend(&mut resumed);
+    let path = root.path().to_owned();
+    let id = s.id.clone();
+    let frontend = std::thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_ne!(prompt.request_id, old.request_id);
+        assert_ne!(
+            prompt.origin.as_ref().unwrap().scope_id,
+            old.origin.as_ref().unwrap().scope_id
+        );
+        let store = crate::store::Store::open(&path).unwrap();
+        let s = store.session(&id).unwrap();
+        assert!(store
+            .check_child_review(&s, old.review.as_ref().unwrap())
+            .is_err());
+        store
+            .check_child_review(&s, prompt.review.as_ref().unwrap())
+            .unwrap();
+        answers.send(old.reply("y")).unwrap();
+        answers.send(prompt.reply("y")).unwrap();
+        prompt.review.unwrap().manifest.unwrap()
+    });
+    let calls = script(&mut resumed, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    resumed.resume_saved(&s.id).await.unwrap();
+    let manifest = frontend.join().unwrap();
+    let done = resumed.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+    let snapshot = resumed.store.reviewer_snapshot(&done).unwrap().unwrap();
+    let completed = &snapshot.jobs()[0].agent.as_ref().unwrap().completed;
+    assert_eq!(completed.len(), 2);
+    assert_eq!(completed[1].step, "review");
+    assert!(completed[1].model.is_empty());
+    let approval = completed[1].human_approval.unwrap();
+    let history = resumed.store.history(&done).unwrap();
+    let event = history
+        .iter()
+        .find(|e| e.0 == approval && e.2 == "parallel.child-gate-approved")
+        .unwrap();
+    let data: Value = serde_json::from_str(&event.3).unwrap();
+    assert_eq!(data["manifest"], manifest);
+    assert_eq!(
+        history
+            .iter()
+            .filter(|e| e.2 == "parallel.child-gate-approved")
+            .count(),
+        1
+    );
+    let packet: Value = serde_json::from_str(
+        calls.lock().unwrap().requests[0][1]["content"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(packet["artifacts"][0]["human_approvals"], json!([approval]));
+}
+#[tokio::test]
+async fn child_human_gate_parent_stop_expires_wait_and_reopens_without_agent_replay() {
+    use std::time::{Duration, Instant};
+    let (root, mut engine, s) = fixture();
+    gated_child(root.path());
+    let (prompts, _answers) = attach_frontend(&mut engine);
+    let stop = engine.provider.retry_cancel.clone();
+    let frontend = std::thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        stop.store(true, Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(5);
+        while prompt.live.is_pending() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    frontend.join().unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    assert!(engine.store.steering(&paused).unwrap().is_none());
+    assert!(!engine
+        .store
+        .history(&paused)
+        .unwrap()
+        .iter()
+        .any(|e| e.2 == "parallel.child-gate-approved"));
+    let mut resumed = Engine::open(root.path()).unwrap();
+    let (prompts, answers) = attach_frontend(&mut resumed);
+    let frontend = std::thread::spawn(move || {
+        answers
+            .send(
+                prompts
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .reply("y"),
+            )
+            .unwrap()
+    });
+    let calls = script(&mut resumed, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    resumed.resume_saved(&s.id).await.unwrap();
+    frontend.join().unwrap();
+    assert_eq!(resumed.store.session(&s.id).unwrap().status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+}
+#[tokio::test]
+async fn child_human_gate_rejects_counterfeit_display_and_refuses_source_drift_after_answer() {
+    use std::time::Duration;
+    let (root, mut engine, s) = fixture();
+    gated_child(root.path());
+    let (prompts, answers) = attach_frontend(&mut engine);
+    let path = root.path().to_owned();
+    let id = s.id.clone();
+    let frontend = std::thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        let store = crate::store::Store::open(&path).unwrap();
+        let s = store.session(&id).unwrap();
+        let mut counterfeit = prompt.review.clone().unwrap();
+        counterfeit.documents[0].content = "COUNTERFEIT".into();
+        assert!(store.check_child_review(&s, &counterfeit).is_err());
+        fs::write(path.join("source.txt"), "external drift during review").unwrap();
+        answers.send(prompt.reply("y")).unwrap();
+    });
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    frontend.join().unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    assert_eq!(calls.lock().unwrap().requests.len(), 4);
+    assert!(!engine
+        .store
+        .history(&paused)
+        .unwrap()
+        .iter()
+        .any(|e| e.2 == "parallel.child-gate-approved"));
+    assert!(engine
+        .store
+        .artifacts(&paused, "session")
+        .unwrap()
+        .is_empty());
+}
+#[tokio::test]
+async fn child_human_gate_approval_and_transition_roll_back_together_on_persistence_failure() {
+    use std::time::Duration;
+    let (root, mut engine, s) = fixture();
+    gated_child(root.path());
+    engine.store.db.execute_batch("CREATE TRIGGER reject_human_transition BEFORE INSERT ON events WHEN NEW.kind='parallel.child-step-completed' AND json_extract(NEW.data,'$.completed.human_approval') IS NOT NULL BEGIN SELECT RAISE(ABORT,'fixture gate transition failure'); END;").unwrap();
+    let (prompts, answers) = attach_frontend(&mut engine);
+    let frontend = std::thread::spawn(move || {
+        answers
+            .send(
+                prompts
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .reply("y"),
+            )
+            .unwrap()
+    });
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    frontend.join().unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    assert!(!engine
+        .store
+        .history(&paused)
+        .unwrap()
+        .iter()
+        .any(|e| e.2 == "parallel.child-gate-approved"));
+    let cp = engine
+        .store
+        .pending_continuation(&paused, false)
+        .unwrap()
+        .unwrap();
+    let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+        panic!("missing children")
+    };
+    assert_eq!(jobs[0].agent.as_ref().unwrap().completed.len(), 1);
+    assert!(jobs[0].agent.as_ref().unwrap().gate().is_some());
+    engine
+        .store
+        .db
+        .execute_batch("DROP TRIGGER reject_human_transition;")
+        .unwrap();
+    let mut resumed = Engine::open(root.path()).unwrap();
+    let (prompts, answers) = attach_frontend(&mut resumed);
+    let frontend = std::thread::spawn(move || {
+        answers
+            .send(
+                prompts
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap()
+                    .reply("y"),
+            )
+            .unwrap()
+    });
+    let calls = script(&mut resumed, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    resumed.resume_saved(&s.id).await.unwrap();
+    frontend.join().unwrap();
+    assert_eq!(resumed.store.session(&s.id).unwrap().status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+}
+#[tokio::test]
+async fn child_human_gate_guidance_during_wait_requires_fresh_review_before_advancing() {
+    use std::time::Duration;
+    let (root, mut engine, s) = fixture();
+    gated_child(root.path());
+    let (prompts, answers) = attach_frontend(&mut engine);
+    let path = root.path().to_owned();
+    let id = s.id.clone();
+    let frontend = std::thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        let store = crate::store::Store::open(&path).unwrap();
+        let s = store.session(&id).unwrap();
+        let cp = store.pending_continuation(&s, false).unwrap().unwrap();
+        store
+            .queue_reviewer_guidance(
+                &path,
+                &s,
+                &cp.id,
+                "correctness",
+                "GATE_GUIDANCE: inspect evidence carefully",
+            )
+            .unwrap();
+        answers.send(prompt.reply("y")).unwrap();
+    });
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    frontend.join().unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    assert!(!engine
+        .store
+        .history(&paused)
+        .unwrap()
+        .iter()
+        .any(|e| e.2 == "parallel.child-gate-approved"));
+    let mut resumed = Engine::open(root.path()).unwrap();
+    let (prompts, answers) = attach_frontend(&mut resumed);
+    let frontend = std::thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(prompt
+            .review
+            .as_ref()
+            .unwrap()
+            .question
+            .contains("GATE_GUIDANCE"));
+        answers.send(prompt.reply("y")).unwrap();
+    });
+    let calls = script(&mut resumed, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    resumed.resume_saved(&s.id).await.unwrap();
+    frontend.join().unwrap();
+    assert_eq!(resumed.store.session(&s.id).unwrap().status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+}
+
+#[tokio::test]
+async fn child_human_gates_can_wait_together_and_decisions_do_not_cross_children() {
+    use std::time::Duration;
+    let (root, mut engine, s) = fixture();
+    gated_child(root.path());
+    let path = root.path().join("workflows/demo/review.md");
+    let original = fs::read_to_string(&path).unwrap();
+    let (header, body) = crate::config::frontmatter(&original).unwrap();
+    let mut header: Value = serde_yaml::from_str(header).unwrap();
+    header["review"]["tasks"][1]["agent"] = json!({"workflow":"inspect"});
+    fs::write(
+        &path,
+        format!(
+            "---\n{}---\n{body}",
+            serde_yaml::to_string(&header).unwrap()
+        ),
+    )
+    .unwrap();
+    let (prompts, answers) = attach_frontend(&mut engine);
+    let path = root.path().to_owned();
+    let id = s.id.clone();
+    let frontend = std::thread::spawn(move || {
+        let first = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        let second = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        let store = crate::store::Store::open(&path).unwrap();
+        let s = store.session(&id).unwrap();
+        store
+            .check_child_review(&s, first.review.as_ref().unwrap())
+            .unwrap();
+        store
+            .check_child_review(&s, second.review.as_ref().unwrap())
+            .unwrap();
+        assert_ne!(
+            first.review.as_ref().unwrap().manifest,
+            second.review.as_ref().unwrap().manifest
+        );
+        assert_ne!(
+            first.review.as_ref().unwrap().documents[0].step,
+            second.review.as_ref().unwrap().documents[0].step
+        );
+        answers.send(second.reply("y")).unwrap();
+        answers.send(first.reply("n")).unwrap();
+        second
+            .origin
+            .unwrap()
+            .child
+            .unwrap()
+            .split('/')
+            .next()
+            .unwrap()
+            .to_owned()
+    });
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let approved = frontend.join().unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    for job in snapshot.jobs() {
+        assert_eq!(job.report.is_some(), job.id == approved);
+        assert_eq!(
+            job.agent.as_ref().unwrap().completed.len(),
+            if job.id == approved { 2 } else { 1 }
+        );
+    }
+    assert_eq!(calls.lock().unwrap().requests.len(), 8);
+    assert!(engine
+        .store
+        .artifacts(&paused, "session")
+        .unwrap()
+        .is_empty());
+}
+#[tokio::test]
+async fn child_human_gate_profiles_reject_unsafe_configuration_and_cli_refuses_before_inference() {
+    let (root, mut engine, s) = fixture();
+    let folder = gated_child(root.path());
+    let gate = folder.join("review.md");
+    let valid = fs::read_to_string(&gate).unwrap();
+    for (from, to) in [
+        ("tools: []", "tools: [read]"),
+        (
+            "kind: human",
+            "kind: human\noutputs:\n  required: [gate.md]",
+        ),
+        ("kind: human", "kind: human\ncommand: echo forbidden"),
+        ("kind: human", "kind: human\nverification:\n  type: human"),
+    ] {
+        fs::write(&gate, valid.replace(from, to)).unwrap();
+        assert!(
+            crate::config::load_workflow(root.path(), "demo").is_err(),
+            "accepted {to}"
+        );
+    }
+    fs::write(&gate, &valid).unwrap();
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    assert!(calls.lock().unwrap().requests.is_empty());
+    assert_eq!(engine.store.session(&s.id).unwrap().status, "blocked");
+    let definition = folder.join("workflow.yaml");
+    let original = fs::read_to_string(&definition).unwrap();
+    fs::write(
+        &definition,
+        original.replace("[gather, review, analyze]", "[gather, review]"),
+    )
+    .unwrap();
+    fs::write(
+        &gate,
+        valid.replace("transitions:\n  success: analyze\n", ""),
+    )
+    .unwrap();
+    assert!(crate::config::load_workflow(root.path(), "demo")
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("must finish with an agent report"));
+}
+#[tokio::test]
+async fn child_human_gate_can_be_first_without_inventing_a_model_response_or_document() {
+    use std::time::Duration;
+    fn read_after_gate(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] == SYSTEM {
+            return respond(messages);
+        }
+        let actions: Vec<_> = messages
+            .iter()
+            .filter(|m| m["role"] == "assistant")
+            .filter_map(|m| crate::tools::parse_action(m["content"].as_str().unwrap()).ok())
+            .collect();
+        if !actions.iter().any(|a| a.action == "tool") {
+            return Ok("action: tool\ntool: read\npath: source.txt".into());
+        }
+        if !actions.iter().any(|a| a.action == "artifact") {
+            return Ok(
+                "action: artifact\nname: evaluation.md\ncontent: Read after explicit human gate"
+                    .into(),
+            );
+        }
+        Ok("action: finish".into())
+    }
+    let (root, mut engine, s) = fixture();
+    let folder = gated_child(root.path());
+    let definition = folder.join("workflow.yaml");
+    let source = fs::read_to_string(&definition).unwrap();
+    fs::write(
+        &definition,
+        source
+            .replace("start: gather", "start: review")
+            .replace("[gather, review, analyze]", "[review, analyze]"),
+    )
+    .unwrap();
+    for name in ["review", "analyze"] {
+        let path = folder.join(format!("{name}.md"));
+        fs::write(
+            &path,
+            fs::read_to_string(&path).unwrap().replace(
+                "inputs:\n  required: [report.md]\n  from:\n    - source: gather\n",
+                "",
+            ),
+        )
+        .unwrap();
+    }
+    let (prompts, answers) = attach_frontend(&mut engine);
+    let frontend = std::thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(prompt.review.as_ref().unwrap().documents.is_empty());
+        answers.send(prompt.reply("y")).unwrap();
+    });
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(read_after_gate);
+    engine.run(&s.id, None, None).await.unwrap();
+    frontend.join().unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let snapshot = engine.store.reviewer_snapshot(&done).unwrap().unwrap();
+    let completed = &snapshot.jobs()[0].agent.as_ref().unwrap().completed[0];
+    assert_eq!(completed.step, "review");
+    assert!(completed.human_approval.is_some());
+    assert!(completed.model.is_empty());
+    assert!(!completed.messages.iter().any(|m| m["role"] == "assistant"));
+    assert_eq!(calls.lock().unwrap().requests.len(), 4);
+}

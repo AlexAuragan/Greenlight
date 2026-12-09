@@ -33,6 +33,9 @@ impl App {
         if store.active_attempt(&s, &r.step)?.0 != r.attempt {
             bail!("The attempt changed. Review the current attempt before approving.");
         }
+        if r.kind == HumanReviewKind::ChildCheckpoint {
+            return store.check_child_review(&s, r);
+        }
         if r.kind == HumanReviewKind::Checkpoint {
             let id = r.manifest.context("Pinned-input manifest not recorded")?;
             let raw = store
@@ -127,7 +130,12 @@ impl App {
         } else {
             text.push_str("No document body recorded for this review.");
         }
-        text.push_str(if r.kind==HumanReviewKind::Checkpoint {"\n\nCheckpoint approval applies to the complete pinned input selection, not just this document. The engine rechecks the complete selection before recording approval."} else {"\n\nThese are available result artifacts, not a pinned-input approval contract. The backend records verification.human for this decision."});
+        text.push_str("\n\n");
+        text.push_str(match r.kind {
+            HumanReviewKind::Checkpoint => "Checkpoint approval applies to the complete pinned input selection, not just this document. The engine rechecks the complete selection before recording approval.",
+            HumanReviewKind::StepResult => "These are available result artifacts, not a pinned-input approval contract. The backend records verification.human for this decision.",
+            HumanReviewKind::ChildCheckpoint => explanation(r.kind),
+        });
         Some(text)
     }
 }
@@ -135,6 +143,14 @@ fn title(kind: HumanReviewKind) -> &'static str {
     match kind {
         HumanReviewKind::Checkpoint => "Human checkpoint",
         HumanReviewKind::StepResult => "Review step result",
+        HumanReviewKind::ChildCheckpoint => "Child human checkpoint",
+    }
+}
+fn explanation(kind: HumanReviewKind) -> &'static str {
+    match kind {
+        HumanReviewKind::Checkpoint => "Approve & continue reviews ALL pinned inputs. The engine rechecks their selection before recording approval.",
+        HumanReviewKind::StepResult => "Approve records a human step-result verdict; it does not create a pinned-input approval or guarantee later success.",
+        HumanReviewKind::ChildCheckpoint => "Approval applies to ALL selected child input snapshots. The engine rechecks them before saving the child transition. This grants no tool permission.",
     }
 }
 pub(super) fn draw(
@@ -201,7 +217,9 @@ pub(super) fn draw(
     if !compact {
         lines.push(Line::default());
         lines.push(Line::styled(
-            if review.kind == HumanReviewKind::Checkpoint {
+            if review.kind == HumanReviewKind::ChildCheckpoint {
+                "Pinned child input snapshots"
+            } else if review.kind == HumanReviewKind::Checkpoint {
                 "Pinned input documents"
             } else {
                 "Available result evidence (not pinned approval inputs)"
@@ -247,7 +265,11 @@ pub(super) fn draw(
         Paragraph::new(lines).wrap(Wrap { trim: false }),
         panels[1],
     );
-    let status=app.checkpoint.error.clone().unwrap_or_else(||if review.kind==HumanReviewKind::Checkpoint {"Approve & continue reviews ALL pinned inputs. The engine rechecks their selection before recording approval.".into()}else{"Approve records a human step-result verdict; it does not create a pinned-input approval or guarantee later success.".into()});
+    let status = app
+        .checkpoint
+        .error
+        .clone()
+        .unwrap_or_else(|| explanation(review.kind).into());
     frame.render_widget(
         Paragraph::new(safe_display(&status))
             .style(Style::default().fg(if app.checkpoint.error.is_some() {
@@ -550,5 +572,22 @@ pub(super) mod tests {
         mouse(&mut app, MouseEventKind::Up(MouseButton::Left));
         assert_eq!(received.try_recv().unwrap().answer, "y");
         assert!(app.approval.is_none());
+    }
+    #[test]
+    fn child_checkpoint_is_labelled_as_snapshot_review_and_missing_pin_cannot_approve() {
+        let (_root, store, _, mut app, received, _owner) = fixture();
+        app.approval.as_mut().unwrap().review.as_mut().unwrap().kind =
+            HumanReviewKind::ChildCheckpoint;
+        app.refresh_checkpoint(&store);
+        assert!(app.checkpoint.error.is_some());
+        let text = app.review_document_text().unwrap();
+        assert!(text.contains("Child human checkpoint"));
+        assert!(text.contains("selected child input snapshots"));
+        assert!(text.contains("Original exact plan"));
+        assert!(!text.contains("verification.human"));
+        app.deliver_checked_approval('y', &store).unwrap();
+        assert!(received.try_recv().is_err());
+        app.deliver_checked_approval('n', &store).unwrap();
+        assert_eq!(received.recv().unwrap().answer, "n");
     }
 }

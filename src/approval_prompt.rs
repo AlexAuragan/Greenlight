@@ -40,6 +40,7 @@ impl ApprovalMode {
 pub enum HumanReviewKind {
     Checkpoint,
     StepResult,
+    ChildCheckpoint,
 }
 #[derive(Clone, Debug)]
 pub struct HumanReview {
@@ -186,6 +187,19 @@ impl PromptDriver {
 }
 
 impl PromptDriver {
+    /// The caller retains the scope guard; this endpoint owns no execution lease.
+    pub(crate) fn scoped(
+        &self,
+        context: crate::approval_context::Context,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        let mut endpoint = self.clone();
+        endpoint.bind_context(Some(context));
+        if let Self::Tui { stop: flag, .. } = &mut endpoint {
+            *flag = stop;
+        }
+        endpoint
+    }
     pub(crate) fn bind_context(&mut self, context: Option<crate::approval_context::Context>) {
         if let PromptDriver::Tui { scope, .. } = self {
             *scope = context;

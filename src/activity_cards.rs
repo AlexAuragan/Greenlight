@@ -577,6 +577,28 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
                 Tone::Info,
             )
         }
+        "parallel.child-gate-requested"
+        | "parallel.child-gate-approved"
+        | "parallel.child-gate-declined" => {
+            let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+            card(
+                match kind {
+                    "parallel.child-gate-requested" => "Child review requested",
+                    "parallel.child-gate-approved" => "Child review approved",
+                    _ => "Child review declined",
+                },
+                format!(
+                    "{} · {}",
+                    value["job"].as_str().unwrap_or("child"),
+                    value["child_step"].as_str().unwrap_or("human checkpoint")
+                ),
+                if kind == "parallel.child-gate-approved" {
+                    Tone::Info
+                } else {
+                    Tone::Attention
+                },
+            )
+        }
         "parallel.child-step-completed" => {
             let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
             card(

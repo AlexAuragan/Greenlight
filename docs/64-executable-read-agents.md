@@ -70,7 +70,7 @@ outputs:
 Read relevant project files. Return report.md with findings and uncertainty.
 ```
 
-Reusable definitions support **one to sixteen agent steps in an acyclic success chain**, with `tools: [read]`, `verification: type: none` and one unique safe artifact output per step. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, commands, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Nested executable references and branching remain unsupported; reference resolution also obeys the loader's cycle/depth bounds.
+Reusable definitions support **one to sixteen agent/human steps in an acyclic success chain**, with `tools: [read]`, `verification: type: none` and one unique safe artifact output per agent step. Human gates are tool-free and output-free, and the final step must be an agent. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, commands, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Nested executable references and branching remain unsupported; reference resolution also obeys the loader's cycle/depth bounds.
 
 The child receives the supervisor's selected artifacts and project instructions. Its definition's prompt includes resolve relative to the child folder, and the parent's task prompt is appended. Model precedence is task override, child step/workflow defaults, then the existing parent verification-role fallback. Resolution does not expand the child into parent steps or copy the parent's Engine: execution still uses the independent child state and constrained read adapter.
 
@@ -130,7 +130,79 @@ Completing a non-final step saves its report/conversation and the next step's pr
 
 A chain uses checkpoint schema **7**. Earlier schemas retain their original semantics. Current workflow/step and completed-step count appear in the child inspector, and transition cards identify the completed and next steps. Child run identity stays stable across steps, while each step gets a new approval scope and private process grants. A first-step Allow for this process answer does not authorize later-step reads. Stop/reopen on a later permission wait retains earlier steps and asks afresh for the unfinished read.
 
-The configured conversation-byte budget bounds the whole retained child chain: frozen plan, completed conversations/reports, active conversation and guidance. The existing per-response/report limits and shared physical-request/session budgets still apply. No productive-turn count cap is added. Command/human/review steps, nested executable children, branching and writing children remain open work.
+The configured conversation-byte budget bounds the whole retained child chain: frozen plan, completed conversations/reports, active conversation and guidance. The existing per-response/report limits and shared physical-request/session budgets still apply. No productive-turn count cap is added. Command/review steps, model-triggered freeform questions, nested executable children, branching and writing children remain open work.
+
+### Human gates inside a child
+
+Insert an explicit human step between reading and analysis. The child retains one execution identity and the parent retains project ownership throughout the wait:
+
+```yaml
+# workflows/inspect-project/workflow.yaml
+id: inspect-project
+title: Gather, review, evaluate
+start: gather
+steps: [gather, review, evaluate]
+defaults:
+  tools: [read]
+  verification:
+    type: none
+```
+
+```yaml
+# workflows/inspect-project/gather.md front matter
+---
+id: gather
+kind: agent
+outputs:
+  required: [findings.md]
+transitions:
+  success: review
+---
+Read relevant source. Return findings.md with cited evidence.
+```
+
+```yaml
+# workflows/inspect-project/review.md front matter
+---
+id: review
+kind: human
+tools: []
+inputs:
+  required: [findings.md]
+  from:
+    - source: gather
+transitions:
+  success: evaluate
+---
+Review the gathered evidence before continuing.
+```
+
+```yaml
+# workflows/inspect-project/evaluate.md front matter
+---
+id: evaluate
+kind: agent
+inputs:
+  required: [findings.md]
+  from:
+    - source: gather
+outputs:
+  required: [evaluation.md]
+---
+Assess the approved gathered evidence. Do not claim tests ran.
+```
+
+Human steps require explicit empty tools when overriding read defaults, `verification: type: none` and no outputs/commands. Gates may appear first (including a question-only confirmation with no documents), or between agents. A gate cannot be the final step because the child must return an agent report. A later input selector names the producing agent, not the output-free human gate; `source: previous` immediately after a gate is rejected. Gates count toward the sixteen-step bound.
+
+The TUI shows a **Child human checkpoint** with the full question and exact selected input bodies. This selection includes inherited approved parent artifacts and declared earlier child reports. Documents point to a real child-review snapshot event, not fabricated artifact versions. The existing document reader, Copy/editor, Help, approve/decline and read-only-while-inspecting behavior applies. The child panel shows Waiting for human decision and supports Stop. Human steps dispatch no model request and grant no tool permissions.
+
+Each request pins the child job, gate step, parent attempt/owner/run, original fingerprint, exact question/report bodies and a hash of this child's prepared state. A sibling's progress does not invalidate it. Displayed-body changes, a replaced/settled request, changed child state, branch/attempt/owner changes or subsequent source/configuration drift cannot authorize progression. The backend rechecks after the answer. A positive decision records `parallel.child-gate-approved` and the following prepared step together in the supervisor transaction; persistence failure rolls both back. Downstream selected reports retain references to the exact human approval event. Approval is acceptance of those snapshots, not measured verification.
+
+Decline pauses this child with previous work retained; explicit continuation asks again. Stop expires the wait and joins its worker before releasing ownership. Unanswered permissions/decisions are never restored; reopening creates fresh scope/request IDs. Successfully committed gates are retained and not asked again. Guidance queued during a wait invalidates progression under the old review: it is attached at the safe boundary, the child pauses, and a fresh review includes the new guidance before proceeding. Guidance and tools cannot invent an approval.
+
+Gated definitions use schema **8**; read-agent-only chains stay at schema 7 and earlier profiles retain their versions. The stage kind is an explicit Agent/Human enum, defaulting to Agent for old snapshots. Gate transport uses the same scoped endpoint/reply router as tools. A dedicated child pin validator serves both the TUI and the backend without treating local child reports as already-published parent artifacts.
+
+Human gates currently require an **attached TUI**. CLI start/resume refuses a gated group before inference, avoiding uncancellable/multiplexed terminal stdin waits. CLI inspection remains read-only. General freeform user questions/replies and command/review child steps remain open GL-021 work; this slice implements static yes/no human gates.
 
 ## Child protocol and authority
 
@@ -182,7 +254,7 @@ stateDiagram-v2
     Published --> ParentNextStep
 ```
 
-Each named child owns its messages, pending completed response and draft inside the supervisor checkpoint. Only that child's state is replaced when a turn commits, preserving concurrent sibling progress. Its live run nonce and parent attempt appear in history. Inline agents use schema **5**, reusable single-step definitions schema **6**, and sequential children schema **7**. Older schemas remain readable for their original cases. A guidance update never downgrades the saved execution version.
+Each named child owns its messages, pending completed response and draft inside the supervisor checkpoint. Only that child's state is replaced when a turn commits, preserving concurrent sibling progress. Its live run nonce and parent attempt appear in history. Inline agents use schema **5**, reusable single-step definitions schema **6**, sequential read-agent children schema **7**, and gated children schema **8**. Older schemas remain readable for their original cases. A guidance update never downgrades the saved execution version.
 
 Completed reads are retained with the next messages and are not repeated on ordinary continuation. If interrupted after saving the model's read action but before saving its result, explicit continuation can repeat that read; permission is requested afresh and no old authorization is restored. Reads have no project mutation to replay. Original workspace/configuration fingerprints remain fixed; drift refuses continuation rather than silently accepting a new baseline. A returned finish response with queued guidance clears its pending action, so continuation actually asks the model to revise instead of accepting the same finish again.
 
@@ -194,4 +266,4 @@ Activity cards identify child reads/progress. The existing Reviewers panel handl
 
 Synthetic provider tests exercise real native reads and parent artifact consumption; simultaneous addressed permissions with reverse answers; independent and parent cancellation; fresh authorization for a saved pending read; retained read/sibling reuse after reopening; shared-budget refusal/continuation; finish-time guidance; private/outside-path refusal and rejected write/shell/wrong-output actions. Existing native-read symlink tests and reviewer ownership/publication tests continue to apply. No paid inference or sandbox execution is needed by this profile.
 
-This completes the next visible milestone in the [canonical checklist](63-gl021-completion-plan.md), not packages A–G as a whole. Nested/branching executable child graphs, command/human/check profiles, richer child interaction/recovery coverage and isolated editing/imports remain open. No scope cut has been assumed.
+This completes the next visible milestone in the [canonical checklist](63-gl021-completion-plan.md), not packages A–G as a whole. Nested/branching executable child graphs, command/review/check profiles and freeform user questions, richer child interaction/recovery coverage and isolated editing/imports remain open. No scope cut has been assumed.

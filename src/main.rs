@@ -12,6 +12,7 @@ mod artifact_review;
 mod changes;
 mod check_dependencies;
 mod child_agent;
+mod child_gate;
 mod config;
 mod continuation;
 mod conversation_dump;

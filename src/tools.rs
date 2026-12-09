@@ -738,7 +738,7 @@ impl ChildReader {
         policies.web = "deny".into();
         let mut approvals = ApprovalStore::open(&parent.root)?;
         approvals.bind_session(session)?;
-        let mut tools = Tools {
+        let tools = Tools {
             directory: parent.directory.open_dir(Path::new(""))?,
             root: parent.root.clone(),
             stop: stop.clone(),
@@ -747,18 +747,10 @@ impl ChildReader {
             approvals,
             decisions: Vec::new(),
             client: parent.client.clone(),
-            prompts: parent.prompts.clone(),
+            prompts: parent.prompts.scoped(context.clone(), stop),
             prompt_context: None,
             user_requested: false,
         };
-        tools.prompts.bind_context(Some(context.clone()));
-        if let PromptDriver::Tui {
-            stop: endpoint_stop,
-            ..
-        } = &mut tools.prompts
-        {
-            *endpoint_stop = stop;
-        }
         Ok(Self { tools, context })
     }
     pub(crate) fn take_decisions(&mut self) -> Vec<String> {

@@ -72,6 +72,8 @@ impl App {
         self.notice = match choice {
             'y' if retry => "Retry requested for the same model messages; waiting for any provider cooldown.".into(),
             'n' if retry => "Stopped the provider retry; recorded work remains available.".into(),
+            'y' if human && review_kind == Some(crate::approval_prompt::HumanReviewKind::ChildCheckpoint) => "Sent child checkpoint approval; awaiting report recheck and saved transition.".into(),
+            'n' if human && review_kind == Some(crate::approval_prompt::HumanReviewKind::ChildCheckpoint) => "Child gate declined; retained progress awaits explicit continuation.".into(),
             'y' if human && review_kind == Some(crate::approval_prompt::HumanReviewKind::Checkpoint) => "Sent checkpoint approval; awaiting the engine’s input recheck and recorded outcome.".into(),
             'y' if human => "Sent human step-result decision; awaiting its recorded outcome.".into(),
             'n' if human => "Sent decline; the workflow follows its configured handling.".into(),

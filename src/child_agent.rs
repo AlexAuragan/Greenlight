@@ -41,9 +41,23 @@ pub struct Source {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Stage>,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StageKind {
+    #[default]
+    Agent,
+    Human,
+}
+impl StageKind {
+    fn is_agent(&self) -> bool {
+        *self == Self::Agent
+    }
+}
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stage {
+    #[serde(default, skip_serializing_if = "StageKind::is_agent")]
+    pub kind: StageKind,
     pub id: String,
     pub prompt: String,
     pub output: String,
@@ -53,6 +67,8 @@ pub struct Stage {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Completed {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub human_approval: Option<i64>,
     pub step: String,
     pub output: String,
     pub content: String,
@@ -95,19 +111,25 @@ pub(crate) fn resolve(
                 .id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-            || step.kind != "agent"
-            || step.tools.as_deref() != Some(&["read".to_owned()])
+            || !matches!(step.kind.as_str(), "agent" | "human")
+            || (step.kind == "agent"
+                && (step.tools.as_deref() != Some(&["read".to_owned()])
+                    || step.outputs.required.len() != 1))
+            || (step.kind == "human"
+                && (!step.tools.as_deref().unwrap_or(&[]).is_empty()
+                    || !step.outputs.required.is_empty()))
             || !matches!(step.verification, Some(crate::config::Verify::None))
             || step.command.is_some()
             || step.workflow.is_some()
             || step.review.is_some()
-            || step.outputs.required.len() != 1
             || !step.deviations.is_empty()
         {
-            bail!("Executable child workflow {id} requires an acyclic chain of named agent steps with tools: [read], verification: type: none, one declared output per step, and no commands or deviations");
+            bail!("Executable child workflow {id} requires an acyclic chain of named agent steps with tools: [read], verification: type: none, one declared output per agent step, output-free/tool-free human gates, and no commands or deviations");
         }
-        let local = &step.outputs.required[0];
-        if !crate::parallel_review::safe_path(local) || !outputs.insert(local.clone()) {
+        let local = step.outputs.required.first().cloned().unwrap_or_default();
+        if step.kind == "agent"
+            && (!crate::parallel_review::safe_path(&local) || !outputs.insert(local.clone()))
+        {
             bail!("Executable child outputs must be unique safe artifact names");
         }
         let mut inputs = std::collections::BTreeSet::new();
@@ -118,6 +140,9 @@ pub(crate) fn resolve(
             let selected = if selector.source == "previous" { stages.last() }
                 else { stages.iter().find(|earlier| earlier.id == selector.source) }
                 .context("Child inputs must select an earlier child step; no session, external or forward inputs")?;
+            if selected.output.is_empty() {
+                bail!("Human gates do not export reports; select an earlier agent step");
+            }
             inputs.insert(selected.output.clone());
         }
         if step
@@ -134,6 +159,11 @@ pub(crate) fn resolve(
             bail!("Each child step prompt supports at most 8192 bytes");
         }
         stages.push(Stage {
+            kind: if step.kind == "human" {
+                StageKind::Human
+            } else {
+                StageKind::Agent
+            },
             id: step.id.clone(),
             prompt,
             output: local.clone(),
@@ -144,6 +174,12 @@ pub(crate) fn resolve(
     }
     if stages.len() != child.steps.len() {
         bail!("Executable child workflow contains unreachable steps");
+    }
+    if stages
+        .last()
+        .is_some_and(|stage| stage.kind == StageKind::Human)
+    {
+        bail!("Executable child chains must finish with an agent report, not a human gate");
     }
     let first = stages.first().context("Empty child chain")?;
     task.prompt = first.prompt.clone();
@@ -167,6 +203,15 @@ pub struct State {
     pub guidance: Vec<String>,
     pub pending: Option<String>,
     pub draft: Option<String>,
+}
+impl State {
+    pub(crate) fn gate(&self) -> Option<&Stage> {
+        self.source
+            .as_ref()?
+            .steps
+            .get(self.completed.len())
+            .filter(|stage| stage.kind == StageKind::Human)
+    }
 }
 pub(crate) const SYSTEM: &str = include_str!("../docs/prompts/read-child-v1.md");
 
@@ -195,7 +240,7 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
 }
 /// Prepare a new independent conversation, retaining confirmed earlier steps.
 /// The caller commits this job and its transition event in one checkpoint transaction.
-pub(crate) fn advance(job: &mut Job, fallback_model: &str) -> Result<bool> {
+pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>) -> Result<bool> {
     let state = job.agent.as_mut().context("Missing child state")?;
     let Some(source) = &mut state.source else {
         return Ok(false);
@@ -203,18 +248,34 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str) -> Result<bool> {
     let Some(next) = source.steps.get(state.completed.len() + 1) else {
         return Ok(false);
     };
-    let content = state
-        .draft
-        .as_ref()
-        .context("Missing completed child report")?
-        .clone();
+    let human = source
+        .steps
+        .get(state.completed.len())
+        .is_some_and(|stage| stage.kind == StageKind::Human);
+    if human != approval.is_some() {
+        bail!("A human child step requires a recorded human decision");
+    }
     let mut messages = job.messages.clone();
-    messages.push(serde_json::json!({"role":"assistant","content":state.pending.as_deref().context("Missing finish response")?}));
+    let content = if human {
+        "Human gate approved".to_owned()
+    } else {
+        messages.push(serde_json::json!({"role":"assistant","content":state.pending.as_deref().context("Missing finish response")?}));
+        state
+            .draft
+            .as_ref()
+            .context("Missing completed child report")?
+            .clone()
+    };
     state.completed.push(Completed {
+        human_approval: approval,
         step: source.step.clone(),
         output: source.output.clone(),
         content,
-        model: job.model.clone(),
+        model: if human {
+            String::new()
+        } else {
+            job.model.clone()
+        },
         messages,
     });
     let mut packet: Value = serde_json::from_str(
@@ -229,7 +290,22 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str) -> Result<bool> {
     artifacts.retain(|artifact| artifact.get("child_step").is_none());
     for report in &state.completed {
         if next.inputs.contains(&report.output) {
-            artifacts.push(serde_json::json!({"name":report.output,"child_step":report.step,"content":report.content}));
+            let mut artifact = serde_json::json!({"name":report.output,"child_step":report.step,"content":report.content});
+            let approvals: Vec<_> = state
+                .completed
+                .iter()
+                .filter(|gate| {
+                    source
+                        .steps
+                        .iter()
+                        .any(|stage| stage.id == gate.step && stage.inputs.contains(&report.output))
+                })
+                .filter_map(|gate| gate.human_approval)
+                .collect();
+            if !approvals.is_empty() {
+                artifact["human_approvals"] = serde_json::json!(approvals);
+            }
+            artifacts.push(artifact);
         }
     }
     source.step = next.id.clone();
@@ -246,10 +322,13 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str) -> Result<bool> {
         job.messages
             .push(serde_json::json!({"role":"user","content":note}));
     }
-    job.model = next
-        .model
-        .clone()
-        .unwrap_or_else(|| fallback_model.to_owned());
+    job.model = if next.kind == StageKind::Human {
+        "(human)".into()
+    } else {
+        next.model
+            .clone()
+            .unwrap_or_else(|| fallback_model.to_owned())
+    };
     state.draft = None;
     state.pending = None;
     Ok(true)
