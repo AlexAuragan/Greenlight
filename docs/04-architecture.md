@@ -137,6 +137,7 @@ The GL-021 cleanup on `feat/reviewer-guidance` separates human-decision transpor
 | `parallel_review` | Bounded child/reviewer scheduling, shared parent ownership, request preparation and atomic report/guidance boundaries. |
 | `child_workflow` | Bounded executable-definition compiler, including sequential nested references, qualified identities and explicit local export/input mapping; separate from review-only configuration imports. |
 | `child_agent` | Declared native-read/tool-free agent profiles, explicit action validation and per-child pending-response/draft checkpoints; no Engine or execution authority of its own. |
+| `child_review` | Independent frozen reviewer requests, per-member saved results and a bundled local-output barrier; all inference shares the parent dispatcher and its two review slots. |
 | `child_command` | Fixed configured sandbox stages, scoped exact authorization, saved intent/result boundaries and refusal to replay uncertain effects; no model-command authority. |
 | `child_gate` | Immutable child review snapshots and shared TUI/backend version checks; local reports retain their identity without being published as parent artifacts. |
 | `child_question` | Durable question-bound reply inbox and owner-only conversation acknowledgement; user text grants no tool authority. |

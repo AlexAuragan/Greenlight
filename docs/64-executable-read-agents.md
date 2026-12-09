@@ -1,6 +1,6 @@
 # Executable child workflows — GL-021 bounded runtime
 
-Implemented on `feat/reviewer-guidance`, pending merge. Declared read/tool-free agents, static commands, human gates and sequential nested references are supported; review groups inside a child and parallel editing remain open. Existing review-only imports remain review-only.
+Implemented on `feat/reviewer-guidance`, pending merge. Declared read/tool-free agents, static commands, human gates, child review groups and sequential nested references are supported; isolated parallel editing remains open. Existing review-only imports remain review-only.
 
 ## Declare a child
 
@@ -70,13 +70,66 @@ outputs:
 Read relevant project files. Return report.md with findings and uncertainty.
 ```
 
-Reusable definitions support **one to sixteen agent/human/command steps in an acyclic success chain**, with `tools: [read]` or `tools: []`, `verification: type: none` and one unique safe artifact output per agent step. Human gates are tool-free and output-free, and the final step must be an agent. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Command stages use the separate static sandbox profile below; agent stages never gain shell tools. Nested sequential references use the explicit child_workflow contract below. Branching remains unsupported; reference resolution obeys the loader's cycle/depth bounds.
+Reusable definitions support **one to sixteen agent/human/command/review steps in an acyclic success chain**, with `tools: [read]` or `tools: []`, `verification: type: none` and one unique safe artifact output per agent step. Human gates are tool-free and output-free, and the final step must be an agent. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Command stages use the separate static sandbox profile below; agent stages never gain shell tools. Nested sequential references use the explicit child_workflow contract below. Branching remains unsupported; reference resolution obeys the loader's cycle/depth bounds.
 
 The child receives the supervisor's selected artifacts and project instructions. Its definition's prompt includes resolve relative to the child folder, and the parent's task prompt is appended. Model precedence is task override, child step/workflow defaults, then the existing parent verification-role fallback. Resolution does not expand the child into parent steps or copy the parent's Engine: execution still uses the independent child state and constrained read adapter.
 
 For a single-step definition, the local export `report.md` maps only to this task's parent export `investigation.md`. The child can use either its local declared name or the supplied mapped name; arbitrary names remain rejected. Two instances may reuse the same local filename without overwriting each other. Definition workflow/step/local output are frozen in each child's saved state and visible in the report inspector/history. The conversation packet includes both source provenance and mapped output. A schema **6** checkpoint preserves that provenance and refuses older execution semantics; inline read-agent frames remain schema 5, and schemas 1–5 remain readable for their original cases. Guidance cannot downgrade the schema.
 
 The original fingerprint still includes resolved child instructions/model and workspace evidence. Changing a child definition or included policy refuses saved continuation rather than silently combining the old conversation with a new definition. Reopening retains completed reads and sibling reports; no fresh inference is needed to reconstruct the definition's original provenance.
+
+### Independent review groups inside a child
+
+A reusable child may run a supplied-evidence-only review group between evidence collection and its final agent. This child-only `kind: review` exports **one bundled local report**; ordinary parent `parallel_review` steps keep their existing separate-report contract.
+
+```yaml
+# In the reusable child's workflow.yaml:
+# start: gather
+# steps: [gather, critique, synthesize]
+# defaults:
+#   tools: []
+#   verification: {type: none}
+
+# critique.md, after gather exported evidence.md:
+---
+id: critique
+kind: review
+tools: []
+inputs:
+  required: [evidence.md]
+  from:
+    - source: previous
+outputs:
+  required: [reviews.md]
+review:
+  tasks:
+    - id: correctness
+      prompt: Check the supplied evidence and identify uncertainty.
+      output: correctness.md
+      model: correctness-model
+    - id: risks
+      prompt: Identify risks without claiming access to unseen source.
+      output: risks.md
+      model: risks-model
+transitions:
+  success: synthesize
+---
+Return independent advice from the supplied evidence only.
+```
+
+The following `synthesize` agent uses `inputs.from: [{source: critique}]`, requires `reviews.md`, and produces its own declared final report. Human gates may review the bundle, and a later agent may ask the user for missing evidence. The chain must still end with an agent. The `review` stage requires no tools, `verification: type: none`, exactly one safe local output and 2–4 uniquely named review tasks with safe report labels. Files, imports and executable agents inside this group are rejected before inference; collect evidence through earlier declared stages or approved parent inputs. The child-only kind is refused in an ordinary workflow or review-only import.
+
+Each reviewer gets its own immutable Markdown request, selected artifacts, goal, project instructions, group policy and task prompt. It does not see another reviewer's response. Reviewers have no action interpreter, tools, approval endpoints or delegation authority: even tool-shaped text remains report text. Enclosing task/wrapper model overrides win, then the review task's model, the containing step's model and the existing parent-role fallback. Every physical inference attempt uses the parent's normal pricing/usage ledger, shared budgets and provider retry/backoff path.
+
+All root reviewer jobs and their child groups share **two locally active review-purpose inference slots**. A group processes at most two pending members at a time; it cannot multiply concurrency by nesting. Capacity is released after each provider response, before audit/backoff, and is not held during native tool approvals or human gates. A queued request checks Stop again before registering a dispatch. Stop cancels queued work and joins active requests through the same child run context; cancellation may still leave remote execution/billing uncertain. No separate child Engine or ownership lease is created.
+
+Each returned member report is admitted independently with its saved conversation, model, stage identity and error. The group advances only after every required member is retained. The host bundles reports in declared order with report labels/models and an explicit advice-not-verification caption. Only this bundle is available to later child stages; member report labels do not publish standalone parent artifacts. Nested references qualify the group stage and bundle normally while preserving each member's exact request provenance.
+
+Explicit continuation reuses confirmed members and completed siblings, resending only unfinished frozen requests. A transition/save failure after a complete bundle does not rerun its reviewers. If a response was dispatched but could not be saved, a later retry can incur another model charge; the central request/usage trace remains available. A bundle exceeding `session.max_artifact_bytes` is refused without partial publication; individual confirmed reports remain inspectable. Adjusting that capacity changes the saved configuration contract and requires a fresh attempt. Shared request/cost budgets may still be raised for explicit continuation under the existing budget rules.
+
+Guidance included before preparation accompanies the frozen requests. Once prepared, they remain unchanged: later whole-child guidance is saved and passed to the next agent, without mutating in-flight requests or regenerating retained reviews. It does not provide an individual-reviewer message channel. A guidance pause records a host-built bundle as host evidence rather than fabricating an assistant reply. Inspect member progress/models/errors in Reviewers, or use `[v] Child conversation` for every saved request/report. The opened reader remains a frozen capture until explicit Refresh.
+
+A plan containing this stage requires checkpoint **schema 13**, including when the group is nested or a later agent is waiting for a user reply. Plans without review groups keep their prior schema and serialization. This profile adds no project-writing or host-command capability; the separate supported-host command sandbox smoke remains pending.
 
 ### Nested reusable executable definitions
 
@@ -130,7 +183,7 @@ Read README.md and register report.md with cited evidence.
 
 The runtime child step is `delegate--gather`. Its local `report.md` maps to the wrapper's `investigation.md`, then to the enclosing task's parent export. Models may use their actual leaf definition's local output name or the supplied mapped output; they cannot register another invocation's report. When a reused definition has intermediate reports, those become private names such as `delegate/evidence.md`. Two invocations of the same definition retain independent conversations, qualified step IDs and reports. Only the enclosing task's final mapped report publishes to the parent, together with all required siblings.
 
-A wrapper requires a 1–16 byte ASCII alphanumeric/hyphen/underscore ID, no tools, command, review settings or deviations, `verification: type: none`, and exactly one safe local output. Its success transition leads to the next outer step. Nested definitions retain the same allowed agent, human, command and child_workflow profiles, and must ultimately end with an agent report. No model can choose a referenced workflow or invent delegation.
+A wrapper requires a 1–16 byte ASCII alphanumeric/hyphen/underscore ID, no tools, command, review settings or deviations, `verification: type: none`, and exactly one safe local output. Its success transition leads to the next outer step. Nested definitions retain the same allowed agent, human, command, review and child_workflow profiles, and must ultimately end with an agent report. No model can choose a referenced workflow or invent delegation.
 
 Wrapper `inputs.from` selects only earlier outer steps; `previous` refers to the previous logical outer step. The selected reports are common input to every stage in that invocation. Nested steps may additionally select their own earlier local reports, with host mapping to qualified names. A following outer step selects the wrapper by its logical ID and receives only its declared final export, not the nested intermediate reports. Unselected outer/local reports are excluded. Selected report metadata retains original definition workflow, step and local output; command and human-decision provenance is preserved through mapping.
 

@@ -45,7 +45,7 @@ impl Store {
             let mut cp = self
                 .pending_continuation(&current, false)?
                 .context("No pending reviewer group")?;
-            if !matches!(cp.schema_version, 3..=12)
+            if !matches!(cp.schema_version, 3..=13)
                 || current.active_branch != selected.active_branch
                 || cp.branch != current.active_branch
                 || cp.session != current.id

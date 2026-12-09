@@ -28,6 +28,9 @@ pub struct Script {
     pub requests: Vec<Vec<Value>>,
     pub usages: std::collections::VecDeque<Option<Value>>,
     pub completions: std::collections::VecDeque<Completion>,
+    pub delay: Option<std::time::Duration>,
+    pub active: usize,
+    pub peak: usize,
 }
 /// Safe, ephemeral UI metadata; never includes the full key or URL credentials.
 #[derive(Clone, Debug)]
@@ -244,8 +247,26 @@ impl Provider {
     async fn complete_inner(&self, model: &str, messages: &[Value]) -> Result<Completion> {
         #[cfg(test)]
         if let Some(script) = &self.script {
+            struct Active(std::sync::Arc<std::sync::Mutex<Script>>);
+            impl Drop for Active {
+                fn drop(&mut self) {
+                    if let Ok(mut state) = self.0.lock() {
+                        state.active -= 1;
+                    }
+                }
+            }
+            let delay = {
+                let mut state = script.lock().unwrap();
+                state.active += 1;
+                state.peak = state.peak.max(state.active);
+                state.requests.push(messages.to_vec());
+                state.delay
+            };
+            let _active = Active(script.clone());
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
             let mut script = script.lock().unwrap();
-            script.requests.push(messages.to_vec());
             if let Some(completion) = script.completions.pop_front() {
                 return Ok(completion);
             }

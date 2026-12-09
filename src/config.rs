@@ -483,12 +483,15 @@ pub(crate) fn load_workflow_inner(
             "parallel_review",
             "review_workflow",
             "child_workflow",
+            "review",
         ]
         .contains(&step.kind.as_str())
         {
             bail!("unsupported kind for step {name}");
         }
-        if step.kind == "child_workflow" && usage != WorkflowUse::ExecutableChild {
+        if matches!(step.kind.as_str(), "child_workflow" | "review")
+            && usage != WorkflowUse::ExecutableChild
+        {
             bail!(
                 "child_workflow references are supported only inside executable child definitions"
             );
@@ -569,8 +572,25 @@ pub(crate) fn load_workflow_inner(
                     step.outputs.required.push(task.output.clone());
                 }
             }
+        } else if step.kind == "review" {
+            let review = step
+                .review
+                .as_ref()
+                .context("Child review stage requires review settings")?;
+            if !review.files.is_empty()
+                || !review.children.is_empty()
+                || review
+                    .tasks
+                    .iter()
+                    .any(|task| task.agent.is_some() || !task.files.is_empty())
+            {
+                bail!("Child review groups support only tool-free tasks using supplied evidence; no files, imports or executable agents");
+            }
+            review.validate()?;
         } else if step.review.is_some() {
-            bail!("review settings require kind: parallel_review");
+            bail!(
+                "review settings require kind: parallel_review or an executable child review stage"
+            );
         }
         if step.kind == "command" && step.command.is_none() {
             bail!("command step {name} missing command");

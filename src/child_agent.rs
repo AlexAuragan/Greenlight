@@ -48,6 +48,7 @@ pub enum StageKind {
     Agent,
     ToolFreeAgent,
     Command,
+    Review,
     Human,
 }
 impl StageKind {
@@ -76,6 +77,8 @@ pub struct Stage {
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub definition: Option<Definition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::parallel_review::Review>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -84,6 +87,8 @@ pub struct Completed {
     pub human_approval: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<crate::child_command::Run>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::child_review::Group>,
     pub step: String,
     pub output: String,
     pub content: String,
@@ -110,6 +115,8 @@ pub struct State {
     pub question: Option<Question>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<crate::child_command::Run>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<crate::child_review::Group>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +139,7 @@ impl State {
         match self.kind() {
             StageKind::ToolFreeAgent => TOOL_FREE_SYSTEM,
             StageKind::Command => crate::child_command::CONTEXT,
+            StageKind::Review => crate::child_review::CONTEXT,
             _ => SYSTEM,
         }
     }
@@ -212,6 +220,16 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
             .context("Missing confirmed child command result")?
             .output
             .clone()
+    } else if source
+        .steps
+        .get(state.completed.len())
+        .is_some_and(|stage| stage.kind == StageKind::Review)
+    {
+        state
+            .review
+            .as_ref()
+            .and_then(|group| group.bundle.clone())
+            .context("Missing completed child review bundle")?
     } else {
         messages.push(serde_json::json!({"role":"assistant","content":state.pending.as_deref().context("Missing finish response")?}));
         state
@@ -223,10 +241,11 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
     state.completed.push(Completed {
         human_approval: approval,
         command: state.command.clone(),
+        review: state.review.clone(),
         step: source.step.clone(),
         output: source.output.clone(),
         content,
-        model: if human || state.command.is_some() {
+        model: if human || state.command.is_some() || state.review.is_some() {
             String::new()
         } else {
             job.model.clone()
@@ -286,6 +305,7 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
     let system = match next.kind {
         StageKind::ToolFreeAgent => TOOL_FREE_SYSTEM,
         StageKind::Command => crate::child_command::CONTEXT,
+        StageKind::Review => crate::child_review::CONTEXT,
         _ => SYSTEM,
     };
     job.messages = vec![
@@ -296,23 +316,19 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
         job.messages
             .push(serde_json::json!({"role":"user","content":note}));
     }
-    job.model = if matches!(next.kind, StageKind::Human | StageKind::Command) {
-        format!(
-            "({})",
-            if next.kind == StageKind::Human {
-                "human"
-            } else {
-                "command"
-            }
-        )
-    } else {
-        next.model
+    job.model = match next.kind {
+        StageKind::Human => "(human)".into(),
+        StageKind::Command => "(command)".into(),
+        StageKind::Review => "(review group)".into(),
+        _ => next
+            .model
             .clone()
-            .unwrap_or_else(|| fallback_model.to_owned())
+            .unwrap_or_else(|| fallback_model.to_owned()),
     };
     state.draft = None;
     state.pending = None;
     state.command = None;
+    state.review = None;
     Ok(true)
 }
 /// Bound retained conversations and report history across the whole child chain.

@@ -2370,3 +2370,6 @@ mod commands;
 
 #[path = "nested_child_tests.rs"]
 mod nested;
+
+#[path = "child_review_tests.rs"]
+mod reviews;

@@ -48,7 +48,7 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
                 .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
             || !matches!(
                 step.kind.as_str(),
-                "agent" | "human" | "command" | "child_workflow"
+                "agent" | "human" | "command" | "child_workflow" | "review"
             )
             || (step.kind == "agent"
                 && (step
@@ -71,13 +71,17 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
                     || step.workflow.is_none()
                     || !step.tools.as_deref().unwrap_or(&[]).is_empty()
                     || step.outputs.required.len() != 1))
+            || (step.kind == "review"
+                && (!step.tools.as_deref().unwrap_or(&[]).is_empty()
+                    || step.outputs.required.len() != 1
+                    || step.review.is_none()))
             || !matches!(step.verification, Some(config::Verify::None))
             || (step.kind != "command" && step.command.is_some())
             || (!wrapper && step.workflow.is_some())
-            || step.review.is_some()
+            || (step.kind != "review" && step.review.is_some())
             || !step.deviations.is_empty()
         {
-            bail!("Executable child workflow {id} requires an acyclic chain: agents with tools: [read] or tools: [], tool-free/output-free human gates, commands with tools: [shell], or tool-free child_workflow references with a 1..16 byte namespace. Agents, commands and references require one safe output; all require verification: type: none and no deviations");
+            bail!("Executable child workflow {id} requires an acyclic chain: agents with tools: [read] or tools: [], tool-free/output-free human gates, commands with tools: [shell], or tool-free child_workflow references with a 1..16 byte namespace. Supplied-evidence-only review groups, agents, commands and references require one safe output; all require verification: type: none and no deviations");
         }
         let local = step.outputs.required.first().cloned().unwrap_or_default();
         if step.kind != "human"
@@ -141,6 +145,7 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
                     inputs: Vec::new(),
                     command: None,
                     definition: None,
+                    review: None,
                 }]
             } else {
                 source.steps
@@ -238,6 +243,7 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
                 kind: match step.kind.as_str() {
                     "human" => StageKind::Human,
                     "command" => StageKind::Command,
+                    "review" => StageKind::Review,
                     _ if step.tools.as_deref() == Some(&[]) => StageKind::ToolFreeAgent,
                     _ => StageKind::Agent,
                 },
@@ -248,6 +254,16 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
                 inputs: inputs.into_iter().collect(),
                 command: step.command.clone(),
                 definition: None,
+                review: step.review.clone().map(|mut review| {
+                    for reviewer in &mut review.tasks {
+                        reviewer.model = task
+                            .model
+                            .clone()
+                            .or_else(|| reviewer.model.clone())
+                            .or_else(|| step.model.clone());
+                    }
+                    review
+                }),
             });
         }
         if stages.len() > 16 {
@@ -260,12 +276,14 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
     if visited.len() != child.steps.len() {
         bail!("Executable child workflow contains unreachable steps");
     }
-    if stages
-        .last()
-        .is_some_and(|stage| matches!(stage.kind, StageKind::Human | StageKind::Command))
-    {
+    if stages.last().is_some_and(|stage| {
+        matches!(
+            stage.kind,
+            StageKind::Human | StageKind::Command | StageKind::Review
+        )
+    }) {
         bail!(
-            "Executable child chains must finish with an agent report, not a human gate or command"
+            "Executable child chains must finish with an agent report, not a human gate, command or review group"
         );
     }
     let first = stages.first().context("Empty child chain")?;

@@ -47,6 +47,7 @@ pub struct Engine {
     pub tools: Tools,
     /// The foreground TUI can suspend a failed request and explicitly retry its exact messages.
     pub interactive_provider_retry: bool,
+    review_slots: tokio::sync::Semaphore,
     #[cfg(test)]
     pub(crate) child_commands:
         std::cell::RefCell<std::collections::VecDeque<Result<std::process::Output, String>>>,
@@ -70,6 +71,7 @@ impl Engine {
             provider,
             tools,
             interactive_provider_retry: false,
+            review_slots: tokio::sync::Semaphore::new(2),
             #[cfg(test)]
             child_commands: Default::default(),
         })
@@ -797,6 +799,27 @@ impl Engine {
             if attempt > 1 {
                 self.validate_pending_retry(s, purpose)?;
             }
+            let inference_slot = if purpose == crate::parallel_review::PURPOSE {
+                let slot = tokio::select! {
+                    biased;
+                    _=crate::provider_failure::cancelled(&transport.retry_cancel)=>return Err(Failure::local(Kind::Cancelled).into()),
+                    slot=self.review_slots.acquire()=>slot.context("Review dispatcher closed")?,
+                };
+                // Stop may arrive while this request waits behind other reviewers.
+                if self
+                    .provider
+                    .retry_cancel
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    || transport
+                        .retry_cancel
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    return Err(Failure::local(Kind::Cancelled).into());
+                }
+                Some(slot)
+            } else {
+                None
+            };
             let provider = reqwest::Url::parse(&self.cfg.provider.base_url)
                 .map(|url| url.origin().ascii_serialization())
                 .unwrap_or_else(|_| "unknown provider".into());
@@ -881,6 +904,7 @@ impl Engine {
                 provider.live = None;
             }
             let result = provider.complete(model, messages).await;
+            drop(inference_slot); // Release capacity before audit/backoff; no permit crosses a retry wait.
             let elapsed = started.elapsed().as_millis();
             let failure = match &result {
                 Ok(response) => {

@@ -32,6 +32,35 @@ fn messages(out: &mut Text, messages: &[Value]) -> Result<()> {
     }
     Ok(())
 }
+fn reviews(out: &mut Text, group: &crate::child_review::Group) -> Result<()> {
+    out.push_str(&format!(
+        "\nFrozen review group · {} of {} reports retained · no reviewer tools\n",
+        group
+            .members
+            .iter()
+            .filter(|member| member.report.is_some())
+            .count(),
+        group.members.len()
+    ));
+    for member in &group.members {
+        out.push_str(&format!(
+            "\n### Reviewer {} · stage {} · output {} · model {}\n",
+            member.id, member.stage, member.output, member.model
+        ));
+        messages(out, &member.messages)?;
+        if let Some(error) = &member.error {
+            out.push_str("Recorded reviewer error:\n");
+            out.push_str(error);
+            out.push_str("\n");
+        }
+        out.push_str(if member.report.is_some() {
+            "Report retained in the recorded assistant message above.\n"
+        } else {
+            "No confirmed report; prepared messages remain unchanged.\n"
+        });
+    }
+    Ok(())
+}
 impl Store {
     pub fn child_conversation(
         &self,
@@ -90,6 +119,11 @@ impl Store {
                     out.push_str(&format!(
                         "Human gate · decision event #{decision} · no model request\n"
                     ));
+                } else if let Some(group) = &completed.review {
+                    out.push_str(
+                        "Host review-group barrier · this context is not itself a model request.\n",
+                    );
+                    reviews(&mut out, group)?;
                 } else if let Some(run) = &completed.command {
                     out.push_str(&format!("Declared sandbox command · request {} · no model request\nCommand: {}\nExit code: {:?}\n",run.request,run.command,run.result.as_ref().map(|result|result.exit_code)));
                 } else {
@@ -147,6 +181,9 @@ impl Store {
         }
         messages(&mut out, &job.messages)?;
         if let Some(state) = &job.agent {
+            if let Some(group) = &state.review {
+                reviews(&mut out, group)?;
+            }
             if let Some(raw) = &state.pending {
                 out.push_str(
                     "\n## Saved response pending host processing · not proof of execution\n",

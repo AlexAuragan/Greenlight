@@ -1,15 +1,11 @@
 //! Static sandbox commands with durable intent/result boundaries; no model-supplied command authority.
 use crate::{
-    approval_context::Context as ApprovalContext, child_agent::StageKind, engine::Engine,
-    parallel_review::Job, store::Session, tools::Tools,
+    child_agent::StageKind, engine::Engine, parallel_review::Job, store::Session, tools::Tools,
 };
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::atomic::Ordering;
 
 pub(crate) const CONTEXT: &str = "Host-owned declared sandbox command stage. This saved context is not a model request; no model may change the configured command.";
 
@@ -26,13 +22,7 @@ pub(crate) struct CommandResult {
     pub exit_code: i32,
     pub output: String,
 }
-pub(crate) struct Scope<'a> {
-    pub context: ApprovalContext,
-    pub stop: Arc<AtomicBool>,
-    pub owner: &'a str,
-    pub run: &'a str,
-    pub started: i64,
-}
+pub(crate) use crate::parallel_review::ChildRun as Scope;
 impl Engine {
     /// A returned success is reused. A confirmed nonzero exit retries only when
     /// explicitly continued. Intent without a result must never silently replay.
