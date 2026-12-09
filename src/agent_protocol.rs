@@ -93,14 +93,27 @@ mod tests {
     }
     #[test]
     fn every_prompt_example_is_a_separate_accepted_mapping() {
-        let examples = [SYSTEM, crate::child_agent::SYSTEM]
-            .into_iter()
-            .flat_map(|prompt| prompt.split("```yaml\n").skip(1))
+        let examples = SYSTEM
+            .split("```yaml\n")
+            .skip(1)
             .map(|text| text.split("```").next().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(examples.len(), 11);
+        assert_eq!(examples.len(), 8);
         for example in examples {
             crate::tools::parse_action(example).unwrap();
+        }
+        let child = crate::child_agent::SYSTEM
+            .split("```yaml\n")
+            .skip(1)
+            .map(|text| text.split("```").next().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(child.len(), 4);
+        let state = crate::child_agent::State {
+            draft: Some("Example report".into()),
+            ..Default::default()
+        };
+        for example in child {
+            crate::child_agent::parse(example, "declared-output.md", &state).unwrap();
         }
         for tool in ["read", "write", "shell", "web"] {
             let example = tool_example(tool).unwrap();

@@ -144,6 +144,7 @@ enum ReviewOutcome {
     Retained,
     PausedForGuidance,
     HumanDeclined,
+    WaitingForReply,
 }
 
 impl Engine {
@@ -320,6 +321,9 @@ impl Engine {
         parent_model: &str,
         job: &Job,
     ) -> Result<ReviewOutcome> {
+        if !self.consume_child_answer(s, step, parent_model, &job.id)? {
+            return Ok(ReviewOutcome::WaitingForReply);
+        }
         self.checkpoint_review_boundary(s, step, parent_model, &job.id, ReviewUpdate::None)?;
         let mut job = match self.frame.borrow().clone() {
             Frame::ParallelReview { jobs, .. } => jobs
@@ -555,6 +559,26 @@ impl Engine {
                 crate::child_agent::parse(&report, &job.output, job.agent.as_ref().unwrap());
             let valid = action.is_ok();
             let result = match action {
+                Ok(crate::child_agent::Action::AskUser(text)) => {
+                    let question = crate::child_agent::Question {
+                        id: uuid::Uuid::new_v4().to_string(),
+                        text,
+                    };
+                    job.messages
+                        .push(json!({"role":"assistant","content":report}));
+                    let state = job.agent.as_mut().unwrap();
+                    state.pending = None;
+                    state.question = Some(question.clone());
+                    self.save_child_turn(
+                        s,
+                        step,
+                        parent_model,
+                        &job,
+                        "parallel.child-question",
+                        json!({"job":job.id,"run":run,"question":question,"attempt":owner.attempt}),
+                    )?;
+                    return Ok(ReviewOutcome::WaitingForReply);
+                }
                 Ok(crate::child_agent::Action::Read(action)) => {
                     self.store.event(s, Some(step), "parallel.child-tool-requested", &json!({"job":job.id,"run":run,"scope":context.origin().scope_id.to_string(),"child_step":job.agent.as_ref().and_then(|state| state.source.as_ref()).map(|source| &source.step),"action":action}).to_string())?;
                     let mut adapter = reader.take().context("Missing child reader")?;
@@ -845,6 +869,7 @@ impl Engine {
             for (job, result) in batch.iter().zip(results) {
                 let (reason,cancelled)=match result {
                     Ok(ReviewOutcome::Retained)=>continue,
+                    Ok(ReviewOutcome::WaitingForReply)=>("Child is waiting for your reply. Open Reviewers, select the child, then Reply.".to_owned(),false),
                     Ok(ReviewOutcome::HumanDeclined)=>("Child human gate declined; retained progress awaits explicit continuation and a fresh review".to_owned(),false),
                     Ok(ReviewOutcome::PausedForGuidance)=>("Reviewer paused with new guidance; explicitly continue the prepared request".to_owned(),false),
                     Err(error)=>{
@@ -970,6 +995,21 @@ impl Snapshot {
                         state.completed.len() + usize::from(job.report.is_some()),
                         state.source.as_ref().unwrap().steps.len()
                     ));
+                }
+                if let Some(question) = job.agent.as_ref().and_then(|state| state.question.as_ref())
+                {
+                    let action = if !self.current {
+                        "Historical question · read-only"
+                    } else if self.states[selected].starts_with("Reply saved") {
+                        "[t] Continue selected child when the active worker stops; a reply is saved."
+                    } else {
+                        "[r] Reply to this child · literal text, not tool permission."
+                    };
+                    out.push_str(&format!(
+                        "{} · {}\n\n{}\n\nQuestion ID: {}\n{action}\n",
+                        job.id, self.states[selected], question.text, question.id
+                    ));
+                    return out;
                 }
                 out.push_str(&format!(
                     "{} · {}\nModel: {}\nOutput: {}\n\n{}",
@@ -1114,7 +1154,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if !matches!(cp.schema_version, 3..=8)
+        if !matches!(cp.schema_version, 3..=9)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE
@@ -1158,6 +1198,26 @@ impl crate::store::Store {
                 });
             let state = if job.report.is_some() {
                 "Report retained"
+            } else if job
+                .agent
+                .as_ref()
+                .is_some_and(|state| state.question.is_some())
+            {
+                let question = job.agent.as_ref().unwrap().question.as_ref().unwrap();
+                if current
+                    && self
+                        .child_answer(
+                            selected,
+                            cp.attempt.as_deref().context("Missing child attempt")?,
+                            &job.id,
+                            &question.id,
+                        )?
+                        .is_some()
+                {
+                    "Reply saved · continue child"
+                } else {
+                    "Waiting for your reply"
+                }
             } else {
                 match event.as_ref().map(|(kind, _)| *kind) {
                     Some("parallel.review-paused")
@@ -1187,6 +1247,10 @@ impl crate::store::Store {
             };
             stoppable.push(
                 job.report.is_none()
+                    && !job
+                        .agent
+                        .as_ref()
+                        .is_some_and(|state| state.question.is_some())
                     && live
                     && current
                     && event.as_ref().is_some_and(|(kind, v)| {

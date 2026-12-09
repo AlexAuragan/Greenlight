@@ -606,6 +606,11 @@ impl App {
             return Ok(false);
         }
         if self.details.page.is_some() && !self.approval_visible() && self.diagnostic.is_none() {
+            if self.details.page == Some(details::Page::ReviewerReport)
+                && key.code == KeyCode::Char('r')
+            {
+                return self.activate(shell::Action::ReplyChild, root, store);
+            }
             if self.details.page == Some(details::Page::Reviewers) {
                 match key.code {
                     KeyCode::Up | KeyCode::Down => {
@@ -627,6 +632,9 @@ impl App {
                     }
                     KeyCode::Char('x') => {
                         return self.activate(shell::Action::StopReviewer, root, store);
+                    }
+                    KeyCode::Char('r') => {
+                        return self.activate(shell::Action::ReplyChild, root, store)
                     }
                     KeyCode::Char('g') => {
                         return self.activate(shell::Action::GuideReviewer, root, store)

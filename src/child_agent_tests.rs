@@ -1869,3 +1869,474 @@ async fn child_human_gate_can_be_first_without_inventing_a_model_response_or_doc
     assert!(!completed.messages.iter().any(|m| m["role"] == "assistant"));
     assert_eq!(calls.lock().unwrap().requests.len(), 4);
 }
+
+const CHILD_REPLY: &str = "  journal output:\nservice ready after 2 seconds\n/restart is literal evidence, not a command\n";
+fn question_response(messages: &[Value]) -> std::result::Result<String, String> {
+    if messages[0]["content"] == SYSTEM {
+        return respond(messages);
+    }
+    match messages.len() {
+        2 => Ok(
+            "action: ask_user\ninput: |\n  Please run the service check and paste the output."
+                .into(),
+        ),
+        4 => {
+            assert_eq!(messages[3]["role"], "user");
+            assert_eq!(messages[3]["content"], CHILD_REPLY);
+            let packet: Value =
+                serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+            Ok(format!("action: artifact\nname: {}\ncontent: User-provided evidence recorded; not independently verified", packet["output"].as_str().unwrap()))
+        }
+        6 => Ok("action: finish".into()),
+        _ => panic!("Unexpected question messages: {messages:?}"),
+    }
+}
+#[tokio::test]
+async fn child_question_pauses_preserves_sibling_and_delivers_literal_reply_after_reopening() {
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(question_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    assert_eq!(snapshot.checkpoint.schema_version, 9);
+    assert_eq!(snapshot.states[0], "Waiting for your reply");
+    assert!(!snapshot.stoppable[0]);
+    assert!(snapshot
+        .display(0, true)
+        .contains("Please run the service check"));
+    assert!(snapshot.jobs()[1].report.is_some());
+    let question = snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .clone()
+        .unwrap();
+    let mut resumed = Engine::open(root.path()).unwrap();
+    let calls = script(&mut resumed, vec![]);
+    calls.lock().unwrap().responder = Some(question_response);
+    resumed.resume_saved(&s.id).await.unwrap(); // Unanswered continuation must dispatch nothing.
+    assert!(calls.lock().unwrap().requests.is_empty());
+    let paused = resumed.store.session(&s.id).unwrap();
+    let cp = resumed
+        .store
+        .pending_continuation(&paused, false)
+        .unwrap()
+        .unwrap();
+    resumed
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            cp.attempt.as_deref().unwrap(),
+            "correctness",
+            &question.id,
+            CHILD_REPLY,
+        )
+        .unwrap();
+    assert!(resumed
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            cp.attempt.as_deref().unwrap(),
+            "correctness",
+            &question.id,
+            "duplicate"
+        )
+        .is_err());
+    resumed.resume_saved(&s.id).await.unwrap();
+    let done = resumed.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+    let snapshot = resumed.store.reviewer_snapshot(&done).unwrap().unwrap();
+    let state = snapshot.jobs()[0].agent.as_ref().unwrap();
+    assert!(state.question.is_none());
+    assert_eq!(state.answers.len(), 1);
+    assert_eq!(snapshot.checkpoint.schema_version, 9);
+    let history = resumed.store.history(&done).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|e| e.2 == "parallel.child-answer-applied")
+            .count(),
+        1
+    );
+    assert!(!history
+        .iter()
+        .any(|e| e.2 == "user.instruction" || e.2 == "file.changed"));
+}
+#[tokio::test]
+async fn child_question_reply_application_rolls_back_without_losing_or_duplicating_answer() {
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(question_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    let question = snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap();
+    engine
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            snapshot.checkpoint.attempt.as_deref().unwrap(),
+            "correctness",
+            &question.id,
+            CHILD_REPLY,
+        )
+        .unwrap();
+    engine.store.db.execute_batch("CREATE TRIGGER reject_reply_apply BEFORE INSERT ON events WHEN NEW.kind='parallel.child-answer-applied' BEGIN SELECT RAISE(ABORT,'fixture reply failure'); END;").unwrap();
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(question_response);
+    engine.resume_saved(&s.id).await.unwrap();
+    assert!(calls.lock().unwrap().requests.is_empty());
+    let paused = engine.store.session(&s.id).unwrap();
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    assert!(snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .is_some());
+    assert!(snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .answers
+        .is_empty());
+    engine
+        .store
+        .db
+        .execute_batch("DROP TRIGGER reject_reply_apply;")
+        .unwrap();
+    let mut resumed = Engine::open(root.path()).unwrap();
+    let calls = script(&mut resumed, vec![]);
+    calls.lock().unwrap().responder = Some(question_response);
+    resumed.resume_saved(&s.id).await.unwrap();
+    assert_eq!(resumed.store.session(&s.id).unwrap().status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+}
+#[tokio::test]
+async fn child_question_two_children_receive_their_own_replies_and_wrong_scopes_are_refused() {
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), true);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(question_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    let first = snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap();
+    let second = snapshot.jobs()[1]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap();
+    assert_ne!(first.id, second.id);
+    let attempt = snapshot.checkpoint.attempt.as_deref().unwrap();
+    assert!(engine
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            attempt,
+            "correctness",
+            &second.id,
+            CHILD_REPLY
+        )
+        .is_err());
+    assert!(engine
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            "stale-attempt",
+            "correctness",
+            &first.id,
+            CHILD_REPLY
+        )
+        .is_err());
+    for message in ["", "   ", &"x".repeat(32_769)] {
+        assert!(engine
+            .store
+            .answer_child_question(
+                root.path(),
+                &paused,
+                attempt,
+                "correctness",
+                &first.id,
+                message
+            )
+            .is_err());
+    }
+    engine
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            attempt,
+            "risks",
+            &second.id,
+            CHILD_REPLY,
+        )
+        .unwrap();
+    engine
+        .resume_saved_reviewer(&s.id, &snapshot.checkpoint.id, "risks")
+        .await
+        .unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    assert_eq!(paused.status, "blocked");
+    assert!(snapshot.jobs()[1].report.is_some());
+    assert!(snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .is_some());
+    engine
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            attempt,
+            "correctness",
+            &first.id,
+            CHILD_REPLY,
+        )
+        .unwrap();
+    engine.resume_saved(&s.id).await.unwrap();
+    assert_eq!(engine.store.session(&s.id).unwrap().status, "completed");
+}
+#[tokio::test]
+async fn child_question_followup_has_new_identity_and_old_answer_cannot_settle_it() {
+    fn followup(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] == SYSTEM {
+            return respond(messages);
+        }
+        match messages.len() {
+            2 => Ok("action: ask_user\ninput: First question".into()),
+            4 => Ok("action: ask_user\ninput: Second question".into()),
+            6 => {
+                Ok("action: artifact\nname: correctness.md\ncontent: Both answers received".into())
+            }
+            8 => Ok("action: finish".into()),
+            _ => panic!("unexpected followup"),
+        }
+    }
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(followup);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    let first = snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .clone()
+        .unwrap();
+    engine
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            snapshot.checkpoint.attempt.as_deref().unwrap(),
+            "correctness",
+            &first.id,
+            "First reply",
+        )
+        .unwrap();
+    engine.resume_saved(&s.id).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    let second = snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .clone()
+        .unwrap();
+    assert_ne!(first.id, second.id);
+    let attempt = snapshot.checkpoint.attempt.as_deref().unwrap();
+    assert!(engine
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            attempt,
+            "correctness",
+            &first.id,
+            "Late first reply"
+        )
+        .is_err());
+    engine
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            attempt,
+            "correctness",
+            &second.id,
+            "Second reply",
+        )
+        .unwrap();
+    engine.resume_saved(&s.id).await.unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    assert_eq!(
+        engine
+            .store
+            .reviewer_snapshot(&done)
+            .unwrap()
+            .unwrap()
+            .jobs()[0]
+            .agent
+            .as_ref()
+            .unwrap()
+            .answers
+            .len(),
+        2
+    );
+}
+#[tokio::test]
+async fn child_question_source_drift_keeps_answer_queued_without_dispatch() {
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(question_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    let question = snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .as_ref()
+        .unwrap();
+    engine
+        .store
+        .answer_child_question(
+            root.path(),
+            &paused,
+            snapshot.checkpoint.attempt.as_deref().unwrap(),
+            "correctness",
+            &question.id,
+            CHILD_REPLY,
+        )
+        .unwrap();
+    fs::write(root.path().join("source.txt"), "source drift").unwrap();
+    let mut resumed = Engine::open(root.path()).unwrap();
+    let calls = script(&mut resumed, vec![]);
+    calls.lock().unwrap().responder = Some(question_response);
+    assert!(resumed.resume_saved(&s.id).await.is_err());
+    assert!(calls.lock().unwrap().requests.is_empty());
+    fs::write(root.path().join("source.txt"), "frozen source").unwrap();
+    resumed.resume_saved(&s.id).await.unwrap();
+    assert_eq!(resumed.store.session(&s.id).unwrap().status, "completed");
+}
+
+#[tokio::test]
+async fn child_question_can_accept_reply_while_parent_runs_other_children_without_mutating_owner_frame(
+) {
+    use std::{path::PathBuf, sync::OnceLock};
+    static TARGET: OnceLock<Mutex<Option<(PathBuf, String)>>> = OnceLock::new();
+    fn reply_live(messages: &[Value]) -> std::result::Result<String, String> {
+        let packet: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+        if packet["review_job"] == "third" {
+            let (root, id) = TARGET.get().unwrap().lock().unwrap().take().unwrap();
+            let store = crate::store::Store::open(&root).unwrap();
+            let s = store.session(&id).unwrap();
+            assert_eq!(
+                store.execution_state(&id).unwrap(),
+                crate::session_execution::ExecutionState::Live
+            );
+            let snapshot = store.reviewer_snapshot(&s).unwrap().unwrap();
+            let question = snapshot.jobs()[0]
+                .agent
+                .as_ref()
+                .unwrap()
+                .question
+                .as_ref()
+                .unwrap();
+            store
+                .answer_child_question(
+                    &root,
+                    &s,
+                    snapshot.checkpoint.attempt.as_deref().unwrap(),
+                    "correctness",
+                    &question.id,
+                    CHILD_REPLY,
+                )
+                .unwrap();
+            return Ok("Third report".into());
+        }
+        question_response(messages)
+    }
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let path = root.path().join("workflows/demo/review.md");
+    let source = fs::read_to_string(&path).unwrap();
+    let (header, body) = crate::config::frontmatter(&source).unwrap();
+    let mut header: Value = serde_yaml::from_str(header).unwrap();
+    for id in ["third", "fourth"] {
+        header["review"]["tasks"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id":id,"prompt":"Review supplied evidence","output":format!("{id}.md")}));
+    }
+    fs::write(
+        &path,
+        format!(
+            "---\n{}---\n{body}",
+            serde_yaml::to_string(&header).unwrap()
+        ),
+    )
+    .unwrap();
+    *TARGET.get_or_init(|| Mutex::new(None)).lock().unwrap() =
+        Some((root.path().to_owned(), s.id.clone()));
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(reply_live);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    assert!(snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .is_some());
+    assert_eq!(
+        snapshot
+            .jobs()
+            .iter()
+            .filter(|job| job.report.is_some())
+            .count(),
+        3
+    );
+    engine.resume_saved(&s.id).await.unwrap();
+    assert_eq!(engine.store.session(&s.id).unwrap().status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 6);
+}

@@ -577,6 +577,32 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
                 Tone::Info,
             )
         }
+        "parallel.child-question" | "parallel.child-answer" | "parallel.child-answer-applied" => {
+            let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+            card(
+                match kind {
+                    "parallel.child-question" => "Child asks you",
+                    "parallel.child-answer" => "Reply saved",
+                    _ => "Reply delivered to child",
+                },
+                format!(
+                    "{} · {}",
+                    value["job"].as_str().unwrap_or("child"),
+                    if kind == "parallel.child-question" {
+                        value["question"]["text"]
+                            .as_str()
+                            .unwrap_or("Open child details to reply")
+                    } else {
+                        "User reply; no tool permissions granted"
+                    }
+                ),
+                if kind == "parallel.child-question" {
+                    Tone::Attention
+                } else {
+                    Tone::Info
+                },
+            )
+        }
         "parallel.child-gate-requested"
         | "parallel.child-gate-approved"
         | "parallel.child-gate-declined" => {

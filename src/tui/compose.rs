@@ -9,11 +9,18 @@ pub(super) enum Mode {
     Command,
     Reviewer,
 }
+#[derive(Clone)]
+pub(super) struct ReviewerTarget {
+    pub checkpoint: String,
+    pub job: String,
+    pub attempt: Option<String>,
+    pub question: Option<crate::child_agent::Question>,
+}
 pub(super) type Scope = (Option<String>, Option<String>, Mode);
 #[derive(Default)]
 pub(super) struct Composer {
     pub mode: Mode,
-    pub reviewer_targets: HashMap<Scope, (String, String, Option<String>)>,
+    pub reviewer_targets: HashMap<Scope, ReviewerTarget>,
     pub clarification: HashMap<Scope, i64>,
     pub scope: Scope,
     pub explicit: bool,
@@ -22,6 +29,14 @@ pub(super) struct Composer {
     pub last_instruction: Option<(Scope, String)>,
 }
 impl App {
+    pub(super) fn replying_to_child(&self) -> bool {
+        self.compose.mode == Mode::Reviewer
+            && self
+                .compose
+                .reviewer_targets
+                .get(&self.compose.scope)
+                .is_some_and(|target| target.question.is_some())
+    }
     pub(super) fn can_resume_message(&self) -> bool {
         self.runner.is_none()
             && self
@@ -93,22 +108,55 @@ impl App {
                 self.compose.mode == Mode::Conversation,
             ),
             Mode::Reviewer => {
-                let result = (|| -> Result<()> {
-                    let selected = self.session().context("No selected session")?;
-                    let (checkpoint, job, _) = self
+                let result = (|| -> Result<_> {
+                    let selected = self.session().context("No selected session")?.clone();
+                    let target = self
                         .compose
                         .reviewer_targets
                         .get(&self.compose.scope)
-                        .context("Choose Guide selected reviewer first")?;
-                    store.queue_reviewer_guidance(root, selected, checkpoint, job, &self.composer)
+                        .context("Choose Guide or Reply for a child first")?
+                        .clone();
+                    if let Some(question) = &target.question {
+                        store.answer_child_question(
+                            root,
+                            &selected,
+                            target.attempt.as_deref().context("Missing child attempt")?,
+                            &target.job,
+                            &question.id,
+                            &self.composer,
+                        )?;
+                    } else {
+                        store.queue_reviewer_guidance(
+                            root,
+                            &selected,
+                            &target.checkpoint,
+                            &target.job,
+                            &self.composer,
+                        )?;
+                    }
+                    Ok((selected, target))
                 })();
                 match result {
-                    Ok(())=>{
+                    Ok((selected,target))=>{
                         self.composer.clear();
                         self.focus=self.main_focus();
-                        self.notice="Reviewer guidance queued. An in-flight request is unchanged; explicitly continue the reviewer after it pauses. Siblings continue.".into();
+                        if target.question.is_some() {
+                            self.notice="Reply saved verbatim. Continue the selected child after any active worker stops.".into();
+                            if self.runner.is_none() && store.ensure_project_available().is_ok() {
+                                if let Ok(Some(cp)) = store.pending_continuation(&selected, false) {
+                                    let same_question = cp.attempt == target.attempt && cp.branch == selected.active_branch
+                                        && matches!(&cp.frame, crate::continuation::Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.id == target.job && job.agent.as_ref().and_then(|state| state.question.as_ref()).is_some_and(|question| target.question.as_ref().is_some_and(|old| old.id == question.id))));
+                                    if same_question {
+                                        self.runner = Some(tui_actions::resume_reviewer(root.to_path_buf(), selected.id, cp.id, target.job));
+                                        self.clear_diagnostic();
+                                        self.result_open = false;
+                                        self.notice="Reply saved; validating and continuing the selected child. Tool permissions remain separate.".into();
+                                    } else { self.notice="Reply saved. The child or execution changed; inspect its current state before continuing.".into(); }
+                                }
+                            }
+                        } else { self.notice="Reviewer guidance queued. An in-flight request is unchanged; explicitly continue the reviewer after it pauses. Siblings continue.".into(); }
                     },
-                    Err(error)=>self.notice=format!("Guidance not queued: {error:#}. Draft retained; refresh reviewers and select Guide again."),
+                    Err(error)=>self.notice=format!("Message not saved: {error:#}. Draft retained; refresh children and select Guide or Reply again."),
                 }
             }
             Mode::Command => {
@@ -224,9 +272,10 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
         Mode::Manager => "Ask manager",
         Mode::Conversation => "Conversation",
         Mode::Command => "Commands",
+        Mode::Reviewer if app.replying_to_child() => "Reply to selected child",
         Mode::Reviewer => "Guide selected reviewer",
     };
-    let description = match app.compose.mode {
+    let mut description = match app.compose.mode {
         Mode::Step if !app.can_resume_message() => {
             "Step delivery is unavailable; recover/restart or choose the manager."
         }
@@ -237,6 +286,7 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
         Mode::Manager => {
             "Read-only answer or route proposal; no workflow instruction is delivered."
         }
+        Mode::Reviewer if app.replying_to_child() => "Literal reply to the selected saved question. An idle child resumes; tool permissions stay separate.",
         Mode::Reviewer => "Queued for one reviewer; in-flight work finishes, then pauses for explicit continuation.",
         Mode::Command => {
             "Explicit slash commands. Message modes treat slash-prefixed text literally."
@@ -247,6 +297,17 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
         .style(Style::default().bg(theme::PANEL));
     let inner = block.inner(area);
     frame.render_widget(block, area);
+    let question_preview = app
+        .compose
+        .reviewer_targets
+        .get(&app.compose.scope)
+        .and_then(|target| target.question.as_ref())
+        .map(|question| format!("Question: {}", inline_display(&question.text)));
+    if app.replying_to_child() {
+        if let Some(question) = question_preview.as_deref() {
+            description = question;
+        }
+    }
     let rows = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -268,7 +329,7 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
             .compose
             .reviewer_targets
             .get(&app.compose.scope)
-            .map(|(_, job, _)| job.as_str())
+            .map(|target| target.job.as_str())
             .unwrap_or("Choose a reviewer"),
     };
     let target = app
@@ -875,5 +936,104 @@ mod tests {
             .unwrap()
             .contains("Model-authored summary"));
         store.finish_execution(&session.id, &owner, None).unwrap();
+    }
+    #[test]
+    fn child_reply_composer_uses_exact_question_preserves_stale_draft_and_never_routes_commands() {
+        let (root, store, s, mut app, _received, owner) = crate::tui::checkpoint::tests::fixture();
+        let attempt = store.active_attempt(&s, &s.current_step).unwrap().0;
+        let job = crate::parallel_review::Job {
+            id: "reader".into(),
+            output: "report.md".into(),
+            model: "fixture".into(),
+            messages: vec![
+                serde_json::json!({"role":"system","content":crate::child_agent::SYSTEM}),
+                serde_json::json!({"role":"user","content":"original child context"}),
+            ],
+            report: None,
+            agent: Some(crate::child_agent::State {
+                question: Some(crate::child_agent::Question {
+                    id: "question-one".into(),
+                    text: "Paste logs".into(),
+                }),
+                ..Default::default()
+            }),
+        };
+        let mut cp = crate::continuation::Checkpoint {
+            schema_version: 9,
+            id: "saved-question".into(),
+            session: s.id.clone(),
+            branch: s.active_branch.clone(),
+            step: s.current_step.clone(),
+            attempt: Some(attempt),
+            purpose: crate::parallel_review::PURPOSE.into(),
+            model: "fixture".into(),
+            messages: vec![],
+            interaction: None,
+            frame: crate::continuation::Frame::ParallelReview {
+                baseline: "synthetic".into(),
+                jobs: vec![job],
+            },
+            checks: vec![],
+            fingerprint: "synthetic".into(),
+            cooldown_until: None,
+        };
+        store.save_continuation(&s, &cp).unwrap();
+        store.finish_execution(&s.id, &owner, None).unwrap();
+        drop(owner);
+        app.approval = None;
+        app.refresh(&store).unwrap();
+        app.open_run_details(details::Page::Reviewers, &store);
+        assert!(app.details.actions().contains(&shell::Action::ReplyChild));
+        app.activate(shell::Action::OpenReviewer, root.path(), &store)
+            .unwrap();
+        assert!(app.details.actions().contains(&shell::Action::ReplyChild));
+        app.activate(shell::Action::ReplyChild, root.path(), &store)
+            .unwrap();
+        assert!(app.replying_to_child());
+        assert!(app
+            .footer_actions()
+            .contains(&shell::Action::SendChildReply));
+        app.composer = "  /restart is literal\nnext line\n".into();
+        app.send_message(root.path(), &store); // Fake GUI runner prevents auto-dispatch.
+        assert!(app.composer.is_empty());
+        let s = store.session(&s.id).unwrap();
+        let event = store
+            .history(&s)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.2 == "parallel.child-answer")
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_str(&event.3).unwrap();
+        assert_eq!(body["message"], "  /restart is literal\nnext line\n");
+        if let crate::continuation::Frame::ParallelReview { jobs, .. } = &mut cp.frame {
+            jobs[0]
+                .agent
+                .as_mut()
+                .unwrap()
+                .question
+                .as_mut()
+                .unwrap()
+                .id = "question-two".into();
+        }
+        cp.id = "new-question".into();
+        store.save_continuation(&s, &cp).unwrap();
+        app.composer = "Keep this draft".into();
+        app.send_message(root.path(), &store);
+        assert_eq!(app.composer, "Keep this draft");
+        assert!(app.notice.contains("question changed"));
+        assert_eq!(
+            store
+                .history(&s)
+                .unwrap()
+                .iter()
+                .filter(|e| e.2 == "parallel.child-answer")
+                .count(),
+            1
+        );
+        assert!(!store
+            .history(&s)
+            .unwrap()
+            .iter()
+            .any(|e| e.2 == "user.instruction"));
     }
 }

@@ -130,7 +130,7 @@ Completing a non-final step saves its report/conversation and the next step's pr
 
 A chain uses checkpoint schema **7**. Earlier schemas retain their original semantics. Current workflow/step and completed-step count appear in the child inspector, and transition cards identify the completed and next steps. Child run identity stays stable across steps, while each step gets a new approval scope and private process grants. A first-step Allow for this process answer does not authorize later-step reads. Stop/reopen on a later permission wait retains earlier steps and asks afresh for the unfinished read.
 
-The configured conversation-byte budget bounds the whole retained child chain: frozen plan, completed conversations/reports, active conversation and guidance. The existing per-response/report limits and shared physical-request/session budgets still apply. No productive-turn count cap is added. Command/review steps, model-triggered freeform questions, nested executable children, branching and writing children remain open work.
+The configured conversation-byte budget bounds the whole retained child chain: frozen plan, completed conversations/reports, active conversation and guidance. The existing per-response/report limits and shared physical-request/session budgets still apply. No productive-turn count cap is added. Command/review steps, nested executable children, branching and writing children remain open work.
 
 ### Human gates inside a child
 
@@ -202,11 +202,43 @@ Decline pauses this child with previous work retained; explicit continuation ask
 
 Gated definitions use schema **8**; read-agent-only chains stay at schema 7 and earlier profiles retain their versions. The stage kind is an explicit Agent/Human enum, defaulting to Agent for old snapshots. Gate transport uses the same scoped endpoint/reply router as tools. A dedicated child pin validator serves both the TUI and the backend without treating local child reports as already-published parent artifacts.
 
-Human gates currently require an **attached TUI**. CLI start/resume refuses a gated group before inference, avoiding uncancellable/multiplexed terminal stdin waits. CLI inspection remains read-only. General freeform user questions/replies and command/review child steps remain open GL-021 work; this slice implements static yes/no human gates.
+Human gates currently require an **attached TUI**. CLI start/resume refuses a gated group before inference, avoiding uncancellable/multiplexed terminal stdin waits. CLI inspection remains read-only. Freeform child questions/replies are supported below through a separate saved-question protocol; command/review child steps remain open GL-021 work.
+
+### Model-triggered questions and literal replies
+
+Every read-agent child can ask for clarification or user-run evidence, without an extra tool grant:
+
+```yaml
+action: ask_user
+input: |
+  Please run the service check yourself and paste its output.
+```
+
+This is a child interaction action, not shell execution or an approval request. The host generates a unique question ID, saves the actual assistant action and question, and pauses this child before another provider request. Siblings can finish. No live process or terminal stdin reader is held waiting for a reply. An unanswered question remains inspectable after Stop, exit or reopening; continuing it without an answer makes no model request.
+
+In **More → Reviewers**, select the waiting child and use **[r] Reply to selected child**, or open its full question and use the same visible Reply action. The composer shows the child recipient and question. Replies have a separate exact question identity from general **[g] guidance**; stale drafts cannot silently answer a new question, child, branch or attempt. Leading/trailing whitespace, newlines and slash-prefixed text are delivered verbatim as one user message, not interpreted as Greenlight commands.
+
+Sending saves the reply first. If this TUI has no active workflow worker and project execution is available, it starts the selected child's saved continuation. While another worker is active, the reply remains queued: after it stops, select the child and use **[t] Continue selected reviewer**. The child panel distinguishes Waiting for your reply from Reply saved · continue child. Other unfinished children are not dispatched by a selected continuation. No reply grants file, shell, network or verification permissions.
+
+The CLI can inspect and answer the same saved question:
+
+```sh
+greenlight reviewers SESSION --job CHILD
+greenlight reply-child SESSION CHILD QUESTION_ID --message-file service-output.txt
+greenlight continue-reviewer SESSION CHILD
+```
+
+`reply-child` only saves the reply; it does not dispatch. Use the exact ID shown in the full question. The file is explicit user input, read as bounded UTF-8 data (up to 32 KiB). The API/TUI applies the same nonempty, 32768-byte limit; questions support 1..8192 bytes. The message is preserved, rather than trimmed. Only one reply is accepted per question. A follow-up question gets a new host-generated ID even if its wording repeats.
+
+Replies are durable inbox events bound to session/branch/parent attempt/child/question. Saving while siblings run does not mutate the owner's in-memory frame or its dispatched messages. Under the parent execution lease, continuation appends the literal reply, clears the question, saves its real reply-event reference and records acknowledgement in one transaction. Failure restores the question and leaves the reply queued; repeated continuation neither loses nor appends the reply twice. Existing source/configuration drift and budget checks still gate inference. The question and required-child barrier cannot be bypassed by general guidance, model output or a wrong/stale reply ID.
+
+Question-bearing and answered-question frames use schema **9**; reply provenance remains across later child steps. Raw questions/replies and acknowledgement links are retained in history/dumps. These are user-provided evidence, not measured verification. The system prompt now advertises this child-only action; changing that contract participates in continuation fingerprints, so an older prepared conversation may require a fresh attempt rather than being silently rebaselined. Older snapshots remain inspectable under their original versions.
+
+The dedicated `child_question` inbox/acknowledgement logic is separate from permission prompts. Human yes/no gates still require the TUI; freeform child questions support TUI and CLI. Questions do not consume the eight-message general-guidance quota, and productive turns have no arbitrary count cap. Resource and shared inference budgets remain in force.
 
 ## Child protocol and authority
 
-The model may emit exactly one of these actions per response:
+The model emits one child action per response: native read, `ask_user` as described above, artifact, or finish:
 
 ```yaml
 action: tool
@@ -254,7 +286,7 @@ stateDiagram-v2
     Published --> ParentNextStep
 ```
 
-Each named child owns its messages, pending completed response and draft inside the supervisor checkpoint. Only that child's state is replaced when a turn commits, preserving concurrent sibling progress. Its live run nonce and parent attempt appear in history. Inline agents use schema **5**, reusable single-step definitions schema **6**, sequential read-agent children schema **7**, and gated children schema **8**. Older schemas remain readable for their original cases. A guidance update never downgrades the saved execution version.
+Each named child owns its messages, pending completed response and draft inside the supervisor checkpoint. Only that child's state is replaced when a turn commits, preserving concurrent sibling progress. Its live run nonce and parent attempt appear in history. Inline agents use schema **5**, reusable single-step definitions schema **6**, sequential read-agent children schema **7**, gated children schema **8**, and questions/answers schema **9**. Older schemas remain readable for their original cases. A guidance update never downgrades the saved execution version.
 
 Completed reads are retained with the next messages and are not repeated on ordinary continuation. If interrupted after saving the model's read action but before saving its result, explicit continuation can repeat that read; permission is requested afresh and no old authorization is restored. Reads have no project mutation to replay. Original workspace/configuration fingerprints remain fixed; drift refuses continuation rather than silently accepting a new baseline. A returned finish response with queued guidance clears its pending action, so continuation actually asks the model to revise instead of accepting the same finish again.
 
@@ -266,4 +298,4 @@ Activity cards identify child reads/progress. The existing Reviewers panel handl
 
 Synthetic provider tests exercise real native reads and parent artifact consumption; simultaneous addressed permissions with reverse answers; independent and parent cancellation; fresh authorization for a saved pending read; retained read/sibling reuse after reopening; shared-budget refusal/continuation; finish-time guidance; private/outside-path refusal and rejected write/shell/wrong-output actions. Existing native-read symlink tests and reviewer ownership/publication tests continue to apply. No paid inference or sandbox execution is needed by this profile.
 
-This completes the next visible milestone in the [canonical checklist](63-gl021-completion-plan.md), not packages A–G as a whole. Nested/branching executable child graphs, command/review/check profiles and freeform user questions, richer child interaction/recovery coverage and isolated editing/imports remain open. No scope cut has been assumed.
+This completes the next visible milestone in the [canonical checklist](63-gl021-completion-plan.md), not packages A–G as a whole. Nested/branching executable child graphs, command/review/check profiles, richer child interaction/recovery coverage and isolated editing/imports remain open. No scope cut has been assumed.

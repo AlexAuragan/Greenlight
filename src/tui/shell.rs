@@ -487,6 +487,7 @@ impl App {
                 compose::Mode::Manager => Action::SendQuestion,
                 compose::Mode::Conversation => Action::SendConversation,
                 compose::Mode::Command => Action::SendCommand,
+                compose::Mode::Reviewer if self.replying_to_child() => Action::SendChildReply,
                 compose::Mode::Reviewer => Action::SendReviewer,
             };
             return vec![
@@ -785,6 +786,7 @@ impl App {
                     | SendQuestion
                     | SendCommand
                     | SendReviewer
+                    | SendChildReply
                     | SendConversation
                     | Recipient
                     | RestoreInstruction
@@ -886,7 +888,7 @@ impl App {
                     self.open_run_details(details::Page::ReviewerReport, store);
                 }
             }
-            GuideReviewer => {
+            GuideReviewer | ReplyChild => {
                 let snapshot = self
                     .details
                     .reviewers
@@ -899,20 +901,36 @@ impl App {
                 if !snapshot.current || job.report.is_some() {
                     bail!("Select an unfinished current reviewer");
                 }
-                let target = (
-                    snapshot.checkpoint.id.clone(),
-                    job.id.clone(),
-                    snapshot.checkpoint.attempt.clone(),
-                );
+                let question = if action == ReplyChild {
+                    Some(
+                        job.agent
+                            .as_ref()
+                            .and_then(|state| state.question.clone())
+                            .context("No saved question to answer")?,
+                    )
+                } else {
+                    None
+                };
+                let target = compose::ReviewerTarget {
+                    checkpoint: snapshot.checkpoint.id.clone(),
+                    job: job.id.clone(),
+                    attempt: snapshot.checkpoint.attempt.clone(),
+                    question,
+                };
                 self.set_message_mode(compose::Mode::Reviewer);
                 if !self.composer.is_empty()
                     && self
                         .compose
                         .reviewer_targets
                         .get(&self.compose.scope)
-                        .is_some_and(|old| old.1 != target.1 || old.2 != target.2)
+                        .is_some_and(|old| {
+                            old.job != target.job
+                                || old.attempt != target.attempt
+                                || old.question.as_ref().map(|q| &q.id)
+                                    != target.question.as_ref().map(|q| &q.id)
+                        })
                 {
-                    self.notice="Existing guidance draft belongs to another reviewer/attempt; clear it before changing target.".into();
+                    self.notice="Existing draft belongs to another child, attempt or question; clear it before changing target.".into();
                     return Ok(false);
                 }
                 self.compose
@@ -1166,12 +1184,13 @@ impl App {
                 self.clear_diagnostic();
                 self.open_restart(root, store);
             }
-            SendStep | SendQuestion | SendConversation | SendCommand | SendReviewer => {
+            SendStep | SendQuestion | SendConversation | SendCommand | SendReviewer
+            | SendChildReply => {
                 let expected = match action {
                     SendStep => compose::Mode::Step,
                     SendQuestion => compose::Mode::Manager,
                     SendConversation => compose::Mode::Conversation,
-                    SendReviewer => compose::Mode::Reviewer,
+                    SendReviewer | SendChildReply => compose::Mode::Reviewer,
                     _ => compose::Mode::Command,
                 };
                 if self.compose.mode != expected || self.focus != Focus::Compose {
@@ -1773,6 +1792,7 @@ pub(super) fn button(frame: &mut Frame, app: &App, area: Rect, action: Action, f
             | Action::SendQuestion
             | Action::SendCommand
             | Action::SendReviewer
+            | Action::SendChildReply
             | Action::SendConversation
             | Action::Continue
             | Action::StartWorkflow
@@ -1818,6 +1838,7 @@ pub(super) fn button(frame: &mut Frame, app: &App, area: Rect, action: Action, f
             Action::SendStep | Action::SendQuestion => "Send",
             Action::SendCommand => "Run",
             Action::SendReviewer => "Queue",
+            Action::SendChildReply => "Reply",
             Action::SendConversation => "Send",
             Action::Recipient => "To",
             Action::StartWorkflow => "Start",

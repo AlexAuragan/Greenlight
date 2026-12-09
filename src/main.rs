@@ -13,6 +13,7 @@ mod changes;
 mod check_dependencies;
 mod child_agent;
 mod child_gate;
+mod child_question;
 mod config;
 mod continuation;
 mod conversation_dump;
@@ -351,6 +352,14 @@ enum Commands {
         session: String,
         job: String,
         message: String,
+    },
+    /// Save a literal reply to one exact child question; does not dispatch a model
+    ReplyChild {
+        session: String,
+        child: String,
+        question: String,
+        #[arg(long)]
+        message_file: PathBuf,
     },
     /// Continue exactly one unfinished reviewer from the current saved group
     ContinueReviewer { session: String, job: String },
@@ -1046,6 +1055,32 @@ async fn main() -> Result<()> {
                 &message,
             )?;
             println!("Guidance queued for {job}. An in-flight request is unchanged; the reviewer pauses afterward for explicit continuation. Siblings continue.");
+        }
+        Commands::ReplyChild {
+            session,
+            child,
+            question,
+            message_file,
+        } => {
+            use std::io::Read;
+            let mut message = String::new();
+            std::fs::File::open(&message_file)?
+                .take(32_769)
+                .read_to_string(&mut message)?;
+            let store = store::Store::open(&root)?;
+            let selected = store.session(&session)?;
+            let cp = store
+                .pending_continuation(&selected, false)?
+                .context("No child question pending")?;
+            store.answer_child_question(
+                &root,
+                &selected,
+                cp.attempt.as_deref().context("No child attempt")?,
+                &child,
+                &question,
+                &message,
+            )?;
+            println!("Reply saved for {child}. Continue with: greenlight continue-reviewer {session} {child}");
         }
         Commands::ContinueReviewer { session, job } => {
             let mut engine = engine::Engine::open(&root)?;

@@ -1,5 +1,10 @@
 # Validation
 
+## GL-021 child questions and literal replies — 2026-12-09
+
+Implemented on `feat/reviewer-guidance`, pending merge. Seven new acceptance cases cover saved questions and literal multiline replies after reopening; no dispatch for unanswered questions; independent child replies and stale/wrong scope refusal; follow-up question identity; atomic reply application rollback; source-drift refusal; replies queued while the parent runs other children; and TUI question-reader/composer routing with stale draft retention and no slash-command interpretation. The shared prompt-example test validates the child-only question grammar without broadening root-agent actions. **687 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. The built CLI validates the documented read-agent profile and exposes the bounded reply-file command without provider traffic. Scripted providers make no paid requests. See [interaction and CLI contract](64-executable-read-agents.md#model-triggered-questions-and-literal-replies).
+
+
 ## GL-021 human gates inside executable children — 2026-12-09
 
 Implemented on `feat/reviewer-guidance`, pending merge. Nine new cases cover exact input snapshot review, decline/fresh approval with retained agent work, parent Stop/reopening, counterfeit display/source-drift refusal, approval/transition rollback, guidance during review, two simultaneous child gates, first-step question-only gates, invalid configuration/CLI refusal before inference, and fail-closed typed TUI presentation. Human steps make no model request. The schema-8 pin protocol and child-local state hash isolate decisions from sibling progress. **680 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. The documented gather/review/evaluate child validates through the built CLI as one parent step, without inference. Scripted providers exercise actual native reads without paid inference. See [gate configuration and behavior](64-executable-read-agents.md#human-gates-inside-a-child).

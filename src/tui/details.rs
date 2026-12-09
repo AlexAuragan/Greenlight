@@ -72,6 +72,18 @@ impl Details {
                             .is_some_and(|job| job.report.is_none())
                     {
                         actions.push(GuideReviewer);
+                        if snapshot
+                            .states
+                            .get(self.reviewer_index)
+                            .is_some_and(|state| state == "Waiting for your reply")
+                            && snapshot
+                                .jobs()
+                                .get(self.reviewer_index)
+                                .and_then(|job| job.agent.as_ref())
+                                .is_some_and(|state| state.question.is_some())
+                        {
+                            actions.push(ReplyChild);
+                        }
                     }
                     if snapshot.stoppable.get(self.reviewer_index) == Some(&true) {
                         actions.push(StopReviewer);
@@ -88,7 +100,19 @@ impl Details {
                 }
                 actions
             }
-            Some(Page::ReviewerReport) => vec![DetailsBack, Copy, Editor],
+            Some(Page::ReviewerReport) => {
+                let mut actions = vec![DetailsBack, Copy, Editor];
+                if self.reviewers.as_ref().is_some_and(|snapshot| {
+                    snapshot.current
+                        && snapshot
+                            .states
+                            .get(self.reviewer_index)
+                            .is_some_and(|state| state == "Waiting for your reply")
+                }) {
+                    actions.push(ReplyChild);
+                }
+                actions
+            }
             Some(Page::GroupedEdits) => vec![
                 PreviousGroup,
                 NextGroup,

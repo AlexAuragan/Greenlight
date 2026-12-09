@@ -192,9 +192,25 @@ pub(crate) fn resolve(
     });
     Ok(())
 }
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Question {
+    pub id: String,
+    pub text: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AskUser {
+    action: String,
+    input: String,
+}
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub question: Option<Question>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<Source>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -217,10 +233,20 @@ pub(crate) const SYSTEM: &str = include_str!("../docs/prompts/read-child-v1.md")
 
 pub(crate) enum Action {
     Read(crate::tools::AgentAction),
+    AskUser(String),
     Artifact(String),
     Finish,
 }
 pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
+    let envelope = crate::action_envelope::yaml(raw)?;
+    let value: serde_yaml::Value = serde_yaml::from_str(envelope)?;
+    if value.get("action").and_then(|action| action.as_str()) == Some("ask_user") {
+        let ask: AskUser = serde_yaml::from_value(value)?;
+        if ask.action != "ask_user" || ask.input.trim().is_empty() || ask.input.len() > 8192 {
+            bail!("ask_user requires a question of 1..8192 bytes");
+        }
+        return Ok(Action::AskUser(ask.input));
+    }
     let output = state
         .source
         .as_ref()
@@ -235,7 +261,7 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
         }
         "finish" if state.draft.is_some() => Ok(Action::Finish),
         "finish" => bail!("Register the declared report {output} before finishing"),
-        _ => bail!("Child permits only tool: read, artifact named {output}, and finish; this rejected action was not executed"),
+        _ => bail!("Child permits only tool: read, ask_user with input: QUESTION, artifact named {output}, and finish; this rejected action was not executed"),
     }
 }
 /// Prepare a new independent conversation, retaining confirmed earlier steps.

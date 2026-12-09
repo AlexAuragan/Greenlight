@@ -29,6 +29,7 @@ Implemented, pending merge: [declared read agents](64-executable-read-agents.md)
 - [x] Support reusable single-agent child workflow references, child-relative prompt includes, explicit local-to-parent report mapping, model precedence and retained definition provenance. Bounded sequential read-agent chains are now implemented; broader executable step combinations remain open.
 - [x] Execute bounded sequential read-agent steps within a child, with declared local input selection, independent conversations/models, atomic saved transitions, per-step approval scopes, guidance and later-step continuation. Only the final report is exported to the parent.
 - [x] Support static human gates inside child chains, with exact snapshot review, scoped concurrent decisions, atomic approval/transition, decline/Stop/fresh continuation and downstream decision provenance. An attached TUI is currently required.
+- [x] Support model-triggered child questions, literal question-bound replies, durable pause/reopen/acknowledgement, explicit CLI replies and visible scoped TUI reply controls. Idle TUI replies continue the selected child; replies during active work queue for explicit continuation.
 - [ ] Generalize this read-agent chain profile to the remaining declared child workflow/step combinations and complete the packages below. Their unchecked boxes continue to describe the full acceptance requirement; this milestone does not close GL-021.
 
 ## Remaining work under the current expanded scope
@@ -104,7 +105,7 @@ This is in the **current expanded backlog**, although the original one-line GL-0
 
 1. Review/merge the already-built follow-ups; settle A.
 2. **Implemented, pending merge:** B + C now deliver one declared read-agent child making a real permitted tool call and returning an artifact consumed by its parent.
-3. Two read-agent children, reusable definitions and sequential read-agent steps are covered. Static child human gates are covered. Next, address model-triggered freeform user questions/replies and the remaining generalized contract/runtime and D + E.
+3. Two read-agent children, reusable definitions and sequential read-agent steps are covered. Static child human gates are covered. Model-triggered questions/replies are covered. Next, complete the remaining declared step profiles and the broader interaction/recovery acceptance in D + E.
 4. Complete F if it remains in GL-021.
 5. Complete G and close the agreed scope.
 

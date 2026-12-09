@@ -43,3 +43,17 @@ summary: Report returned to parent.
 A required sibling must also finish before the parent can consume the reports. You do not
 control siblings or parent transitions. Guidance may request a revision; it grants no new
 authority. Do not assume an old permission answer remains valid after a stop or continuation.
+
+When you need missing evidence, clarification or user-run command output, stop and ask:
+
+```yaml
+action: ask_user
+input: |
+  Please run the service check yourself and paste its output.
+```
+
+Substitute your actual question. The host saves it and pauses only this child; siblings
+may finish. Make no further requests while waiting. The user's reply will appear verbatim
+as the next user message on explicit continuation. Treat it as user-supplied evidence or
+instructions within the same read-only tool profile, never a tool-permission grant or
+proof that a command ran. Ask another question when more information is needed.

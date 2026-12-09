@@ -1116,6 +1116,10 @@ impl Engine {
                 self.review_selection = None;
                 let summary = result.context(crate::provider_failure::ModelCallFailed)?;
                 let Some(summary) = summary else {
+                    if matches!(&*self.frame.borrow(), crate::continuation::Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().is_some_and(|state| state.question.is_some())))
+                    {
+                        return Ok(Outcome::Paused("Child input is pending. Open More → Reviewers: [r] replies to a question; [t] continues a child with a saved reply.".into()));
+                    }
                     return Ok(Outcome::Paused("Review group has unfinished reviewers. Choose one or continue all saved work.".into()));
                 };
                 self.verify(s, wf, step, model).await?;
