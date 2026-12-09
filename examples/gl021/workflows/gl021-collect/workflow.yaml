@@ -1,0 +1,7 @@
+id: gl021-collect
+title: Collect README evidence
+start: gather
+steps: [gather]
+defaults:
+  tools: [read]
+  verification: {type: none}

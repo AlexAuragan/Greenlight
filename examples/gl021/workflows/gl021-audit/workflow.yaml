@@ -1,0 +1,7 @@
+id: gl021-audit
+title: Read-only child audit example
+start: review
+steps: [review, conclude]
+defaults:
+  tools: []
+  verification: {type: none}

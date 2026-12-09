@@ -1,0 +1,7 @@
+id: gl021-worker
+title: Read, critique, review inputs, summarize
+start: collect
+steps: [collect, critique, confirm, summarize]
+defaults:
+  tools: []
+  verification: {type: none}

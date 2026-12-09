@@ -490,3 +490,86 @@ async fn child_command_lifecycle_monitor_observes_scope_expiry_without_stopping_
     assert!(sibling.is_live());
     assert!(!engine.provider.retry_cancel.load(Ordering::SeqCst));
 }
+
+#[tokio::test]
+#[ignore = "requires bubblewrap and enabled Linux user namespaces; no paid model requests"]
+async fn integration_child_command_real_sandbox_stop_joins_process_and_refuses_uncertain_replay() {
+    let (root, mut engine, s) = fixture();
+    let child = command_child(root.path(), false);
+    let path = child.join("collect.md");
+    fs::write(
+        &path,
+        fs::read_to_string(&path).unwrap().replace(
+            "command: cat source.txt",
+            "command: printf started > /cache/gl021-ready; sleep 30",
+        ),
+    )
+    .unwrap();
+    engine.tools.policies.shell = "allow".into();
+    let marker = engine.store.directory.join("sandbox-cache/gl021-ready");
+    let project = root.path().to_owned();
+    let id = s.id.clone();
+    let frontend = std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while fs::read_to_string(&marker).unwrap_or_default() != "started" {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Sandbox payload did not start"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let store = crate::store::Store::open(&project).unwrap();
+        let s = store.session(&id).unwrap();
+        assert!(crate::sandbox_job::ensure_clean(&store.directory_fd).is_err());
+        let cp = store.pending_continuation(&s, false).unwrap().unwrap();
+        store
+            .request_reviewer_stop(&s, &cp.id, "correctness")
+            .unwrap();
+    });
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(command_response);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        engine.run(&s.id, None, None),
+    )
+    .await
+    .expect("Selected Stop did not join the sandbox process")
+    .unwrap();
+    frontend.join().unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    assert!(!engine.provider.retry_cancel.load(Ordering::SeqCst));
+    crate::sandbox_job::ensure_clean(&engine.store.directory_fd).unwrap();
+    assert!(engine.store.steering(&paused).unwrap().is_none());
+    let snap = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    assert!(snap.jobs()[1].report.is_some());
+    assert!(snap.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .command
+        .as_ref()
+        .unwrap()
+        .result
+        .is_none());
+    assert!(!snap.can_continue(0));
+    assert_eq!(calls.lock().unwrap().requests.len(), 1);
+    engine.resume_saved(&s.id).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    assert_eq!(calls.lock().unwrap().requests.len(), 1);
+    assert_eq!(
+        engine
+            .store
+            .history(&paused)
+            .unwrap()
+            .iter()
+            .filter(|e| e.2 == "parallel.child-command-requested")
+            .count(),
+        1
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("source.txt")).unwrap(),
+        "frozen source"
+    );
+}

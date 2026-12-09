@@ -1,6 +1,6 @@
 # GL-021 completion checklist
 
-Status checked 2026-12-09. This consolidates the work already implemented and the remaining scope; it does not change runtime behavior or approve a scope reduction.
+Status checked 2026-12-09. The delivered bounded profiles now have a [versioned execution contract](65-child-execution-contract.md) and a [runnable end-to-end example](../examples/gl021/README.md). Checked boxes mean implemented on the pending branch, not merged or completion of GL-021. This consolidates the work already implemented and the remaining scope; it does not change runtime behavior or approve a scope reduction.
 
 The original backlog at `6b0db87` said: **“Parallel/subworkflow orchestration with explicit session ownership and approval routing.”** It had no concrete acceptance criteria. Subsequent implementation notes expanded the remaining work to include general tool-using children, child steering, recovery and isolated parallel editing. GL-021 is therefore an epic spanning several features. The approval foundations are now implemented; the remaining runtime work is broader child graphs/tool profiles and isolated editing, beyond the implemented read-agent runtime.
 
@@ -30,7 +30,7 @@ Implemented, pending merge: [declared read agents](64-executable-read-agents.md)
 - [x] Execute bounded sequential read-agent steps within a child, with declared local input selection, independent conversations/models, atomic saved transitions, per-step approval scopes, guidance and later-step continuation. Only the final report is exported to the parent.
 - [x] Support static human gates inside child chains, with exact snapshot review, scoped concurrent decisions, atomic approval/transition, decline/Stop/fresh continuation and downstream decision provenance. An attached TUI is currently required.
 - [x] Support model-triggered child questions, literal question-bound replies, durable pause/reopen/acknowledgement, explicit CLI replies and visible scoped TUI reply controls. Idle TUI replies continue the selected child; replies during active work queue for explicit continuation.
-- [x] Implement static sandbox command stages in child chains, with exact scoped approvals, saved host output/provenance, explicit nonzero-exit retries and refusal to replay uncertain intents. Scripted acceptance passes; the opt-in real sandbox smoke remains pending on a host permitting UID-map setup. Broader acceptance and isolated-editing packages remain open.
+- [x] Implement static sandbox command stages in child chains, with exact scoped approvals, saved host output/provenance, explicit nonzero-exit retries and refusal to replay uncertain intents. Scripted acceptance passes; the opt-in real command start/selected-Stop smokes now pass outside Codex's outer command sandbox with Greenlight isolation enabled. Broader acceptance and isolated-editing packages remain open.
 - [x] Support bounded static sequential child_workflow references, with qualified stage/report identities, explicit local export/input mapping, retained leaf provenance, schema-bound recovery and unchanged parent scheduling/ownership. This delivers bounded sequential references; child review-group stages remain open.
 - [x] Support supplied-evidence-only review groups inside child chains, with independent frozen members, one bundled local report, confirmed-member reuse, nested provenance and shared two-request scheduling. Review groups have no tools/files/imports; guidance after preparation is retained for their consumer agent.
 - [x] Support explicit tool-free agent stages in reusable child workflows, with supplied-evidence-only prompts, runtime tool rejection, per-stage capability transitions, human gates/questions and schema-bound continuation. Broader acceptance and isolated-editing packages remain open.
@@ -45,48 +45,54 @@ These are fixed work packages. A newly discovered prerequisite belongs under one
 
 ### GL21-A — Freeze the executable-child contract
 
-- [ ] Specify static child-workflow declarations, allowed step kinds, input/output mapping and configuration validation. Keep read-only review imports distinct from true runtime child execution.
-- [ ] Fix parent/child identities, concurrency/depth bounds, shared budget behavior and required-child completion/failure rules. Preserve one parent project lease, existing session budgets and explicit workflow retry policies; add no arbitrary model-response count cutoff.
-- [ ] Declare child source/artifact access and tool profiles. A child cannot broaden parent policy, inherit unrestricted mutable capabilities or grant itself authority through model text.
-- [ ] Document workspace and editing policy. Recommended default: parallel readers share approved read-only evidence; writing children use isolated workspaces; the parent owns live-project imports.
+- [x] Specify static child-workflow declarations, allowed step kinds, input/output mapping and configuration validation. Keep read-only review imports distinct from true runtime child execution.
+- [x] Fix parent/child identities, concurrency/depth bounds, shared budget behavior and required-child completion/failure rules. Preserve one parent project lease, existing session budgets and explicit workflow retry policies; add no arbitrary model-response count cutoff.
+- [x] Declare child source/artifact access and tool profiles. A child cannot broaden parent policy, inherit unrestricted mutable capabilities or grant itself authority through model text.
+- [x] Document workspace and editing policy. Current children cannot write live source; future writing children require isolated workspaces and parent-owned guarded imports. This freezes F constraints without claiming its implementation.
 
-**Acceptance:** one short configuration example and lifecycle/state diagram describe start, wait, failure, cancellation, continuation, completion and output publication. Existing approval/context primitives are reused.
+**Acceptance:** one short configuration example and lifecycle/state diagram describe start, wait, failure, cancellation, continuation, completion and output publication. Existing approval/context primitives are reused. **Delivered:** [contract v1](65-child-execution-contract.md), including capability/identity/bounds tables, lifecycle diagram and workspace policy, plus the tested opt-in example.
 
 ### GL21-B — Implement actual child execution
 
-- [ ] Add a runtime child boundary with independent child run/attempt/step state and coding/tool conversations. Do not clone the parent's mutable Engine/frame or merely relax the review-import validator.
+- [x] Add a runtime child boundary with independent child run/attempt/step state and coding/tool conversations. Do not clone the parent's mutable Engine/frame or merely relax the review-import validator.
 - [x] Run a declared child agent through a real permitted tool call, produce an artifact and return its declared outputs to the parent. Namespace identities and preserve exact output provenance. Implemented for inline agents, reusable definitions and sequential read-agent children; broader step combinations remain below.
-- [ ] Support the agreed agent/command/human/review step combinations, nested child references and bounded parallel scheduling. Reject unsupported graphs before inference.
+- [x] Support the agreed agent/command/human/review step combinations, nested child references and bounded parallel scheduling. Reject unsupported graphs before inference.
 - [x] Keep all physical model dispatches in the parent's shared usage/budget ledger. Make parent dependencies and required-child barriers explicit; incomplete children cannot produce parent success. Covered for declared read agents.
 
-**Acceptance:** a scripted model drives an executable child, which reads project evidence through its actual tool adapter and returns an artifact consumed by the parent. A two-child case proves real overlap and independent state.
+**Acceptance:** a scripted model drives an executable child, which reads project evidence through its actual tool adapter and returns an artifact consumed by the parent. A two-child case proves real overlap and independent state. **Delivered for the declared bounded profiles:** child attempt identity is the parent attempt plus task ID, with a fresh live run UUID and independent qualified stage/history; no second session/Engine or top-level child attempt row is invented. The sample and profile suites cover returned-parent consumption and overlap.
 
 ### GL21-C — Connect child tools to scoped ownership and approvals
 
-- [ ] Create child tool adapters with explicitly constrained filesystem, shell/network and verification authority. Bind every executable child to the active parent owner and its own live run context.
-- [ ] Require scoped approval endpoints for child requests, with child/step/run provenance; preserve exact-command, persistent-confirmation and human input-version checks.
+- [x] Create child tool adapters with explicitly constrained filesystem, shell/network and verification authority. Bind every executable child to the active parent owner and its own live run context.
+- [x] Require scoped approval endpoints for child requests, with child/step/run provenance; preserve exact-command, persistent-confirmation and human input-version checks.
 - [ ] Connect parent Stop, child Stop and owner/context expiry to request, tool and approval cancellation. Wait for owned processes and cleanup; retain recovery/quarantine state when cleanup is uncertain.
-- [ ] Prevent stale replies after retry/restart/branch or owner changes, and prevent grants or prompts from leaking between children. No host fallback or approval bypass.
+- [x] Prevent stale replies after retry/restart/branch or owner changes, and prevent grants or prompts from leaking between children. No host fallback or approval bypass.
 
 **Acceptance:** two children can wait for different permissions; deciding one never authorizes or denies the other. Cancelling one expires only its request. Ending the parent invalidates both and releases ownership only after cleanup is confirmed.
+
+Current adapter/request isolation is implemented for read-only/tool-free/static-command profiles. Real child command startup and selected-Stop cleanup now pass. The unchecked process-cleanup item retains broader child-specific parent-crash and unconfirmed-cleanup acceptance; stronger durable approval-coverage reporting remains GL-026.
 
 ### GL21-D — Make child interaction usable in the TUI and CLI
 
 - [x] Show each child's current step/status plus selected saved model/tool output and recorded diagnostics for the implemented read-agent/human/question profiles. [Conversation reader](64-executable-read-agents.md#inspect-one-childs-full-recorded-conversation); live token streaming remains optional.
-- [ ] Provide explicit parent/child message recipients and safe-boundary guidance for tool-running children. Keep in-flight requests immutable and retain undelivered guidance visibly.
-- [ ] Wire child inspection, stop and explicit continuation/retry into actual child execution. Preserve scoped drafts, sibling progress and branch/run bindings.
+- [x] Provide explicit parent/child message recipients and safe-boundary guidance for tool-running children. Keep in-flight requests immutable and retain undelivered guidance visibly.
+- [x] Wire child inspection, stop and explicit continuation/retry into actual child execution. Preserve scoped drafts, sibling progress and branch/run bindings.
 - [ ] Present child-specific permission and user-question waits clearly, with truthful contextual actions. Expose equivalent inspection/control through the CLI.
 
 **Acceptance:** from the TUI a user can identify which child is asking, answer it, inspect another child's failure, stop a selected child and continue its unfinished work without guessing technical IDs. Basic selected-child output is sufficient; a new streaming dashboard is unnecessary.
 
+Remaining D work: CLI inspection, Stop/Continue, guidance and literal question replies exist; live permission and human-gate decisions are TUI-only. The sample tests that CLI interactive-gate plans refuse before inference. Equivalent live CLI decisions remain open, rather than being silently dropped from this package.
+
 ### GL21-E — Make child execution durable and recoverable
 
-- [ ] Persist parent coordination and each child's confirmed conversation/tool-result boundaries, retained outputs, pending work and completion state.
-- [ ] Reopen and explicitly continue unfinished children without rerunning completed siblings or replaying confirmed tool side effects. Keep unanswered permissions unreplayable.
+- [x] Persist parent coordination and each child's confirmed conversation/tool-result boundaries, retained outputs, pending work and completion state.
+- [x] Reopen and explicitly continue unfinished children without rerunning completed siblings or replaying confirmed tool side effects. Keep unanswered permissions unreplayable.
 - [ ] Validate configuration, approved inputs, ownership and relevant live/child-workspace drift before continuation. Preserve the distinction between permitted child edits and unrelated external changes.
 - [ ] Handle provider failures/backoff, budget blockers, user-input pauses, host crashes and uncertain tool effects per child. Keep accounting uncertainty and cleanup failures explicit; require deliberate handling of ambiguous side effects.
 
 **Acceptance:** stop/reopen/retry scenarios preserve a completed sibling, reuse a confirmed tool result, refuse a changed input and never report an incomplete required child as successful. Provider requests already processed remotely may still have uncertain billing; no exactly-once remote-execution promise.
+
+Read-only configuration/input/source drift and provider/budget/question recovery are covered. The unchecked E items retain workspace/permitted-edit drift handling for F, plus host-crash/process-cleanup and uncertain-side-effect acceptance. The new sample covers combined permissions, human gates, reply/guidance delivery, reopening and final parent consumption.
 
 ### GL21-F — Isolated parallel editing and guarded imports
 
@@ -101,20 +107,20 @@ This is in the **current expanded backlog**, although the original one-line GL-0
 
 ### GL21-G — End-to-end acceptance, review and merge
 
-- [ ] Add scripted/loopback end-to-end coverage combining child tools, simultaneous approvals, human questions, guidance, stop, failures, budgets, continuation and output publication.
+- [x] Add scripted/loopback end-to-end coverage combining child tools, simultaneous approvals, human questions, guidance, stop, failures, budgets, continuation and output publication.
 - [ ] Exercise malicious/stale scope, private/outside-project access, sibling isolation and uncertain cleanup. Cover editing/import cases if F stays in GL-021.
-- [ ] Run a small real sandbox child smoke on a supported host. User-run validation is needed only if this cloud cannot exercise the required host isolation; no paid model traffic is required for synthetic acceptance.
+- [x] Run a small real sandbox child smoke on a supported host. Child command startup, selected-Stop cleanup/refusal of uncertain replay, and base sandbox privacy checks pass on the Cloud computer outside Codex's outer command sandbox. Greenlight Bubblewrap remains enabled; no paid model traffic or host fallback.
 - [ ] Review the final implementation, update configuration/TUI/CLI examples and recovery guidance, complete the project checks, and merge. Mark GL-021 complete only against the agreed packages and acceptance criteria.
 
 **Acceptance:** a documented sample workflow is usable from configuration through child execution, user decisions, interruption/reopening and final parent results; all required checks pass and remaining exclusions are stated plainly.
 
 ## Implementation order and the next visible milestone
 
-1. Review/merge the already-built follow-ups; settle A.
-2. **Implemented, pending merge:** B + C now deliver one declared read-agent child making a real permitted tool call and returning an artifact consumed by its parent.
-3. Two read-agent children, reusable definitions and sequential read-agent steps are covered. Static child human gates are covered. Model-triggered questions/replies are covered. Next, complete the remaining declared step profiles and the broader interaction/recovery acceptance in D + E.
-4. Complete F if it remains in GL-021.
-5. Complete G and close the agreed scope.
+1. **Delivered, pending merge:** bounded child runtime, scoped adapters/requests, nested definitions, all declared stage profiles, contract v1 and the runnable acceptance example. See A/B and the checked portions of C/D/E/G.
+2. Close the remaining C3/E4/G2 child-specific parent-crash and uncertain-cleanup acceptance. G3's real command/selected-Stop smoke is now complete; Codex's outer command sandbox had caused the earlier UID-map failure.
+3. Implement D4's remaining live CLI permission/human-decision parity; do not treat read-only CLI inspection as equivalent approval control.
+4. Implement F's isolated writers/proposal review/guarded imports/conflicts, including E3/G2's related workspace drift and malicious-scope acceptance. F remains in GL-021; no scope cut has been adopted.
+5. Review the complete agreed implementation, finish G and merge. The remaining merge checkbox still requires an explicit merge request; this documentation does not perform it.
 
 Approval IDs, mailboxes and revocable contexts are available now. Further approval infrastructure should be justified by a concrete failing executable-child scenario in B/C.
 

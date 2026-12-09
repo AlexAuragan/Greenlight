@@ -2373,3 +2373,6 @@ mod nested;
 
 #[path = "child_review_tests.rs"]
 mod reviews;
+
+#[path = "child_contract_tests.rs"]
+mod contract;

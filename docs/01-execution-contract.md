@@ -110,3 +110,8 @@ Malformed detector responses, request failures and unreadable detector prompts b
 No atomic multi-file tool side effects, automatic Git restoration, automatic context compaction or graph-branch visualizer. Live output previews, artifact versions/provenance and guarded native-edit review are implemented; arbitrary project rollback, editable artifact import and durable process-restart continuations remain separate work. See the README roadmap for current scope boundaries.
 
 Project ownership excludes other sessions' executing runs, historical tool reruns, restores, explicit artifact registration and branch-control operations until the worker/control scope ends. Approval/input/provider-retry waits retain that lease; a stopped saved request releases it and revalidates workspace facts only after reacquiring ownership. Read-only observers and manager questions remain available. See [project coordination](41-project-execution-coordination.md).
+
+
+## Executable children — GL-021
+
+The delivered read/tool-free agent, static command, human, review-group and nested-reference profiles follow the [executable child contract](65-child-execution-contract.md), with one parent owner, shared usage/budgets, independent saved child state and all-required-child publication. The runnable example is opt-in. Isolated writing/imports and supported-host cleanup acceptance remain open in the [completion plan](63-gl021-completion-plan.md); this addendum does not mark the epic complete.

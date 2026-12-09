@@ -1,6 +1,6 @@
 # Executable child workflows — GL-021 bounded runtime
 
-Implemented on `feat/reviewer-guidance`, pending merge. Declared read/tool-free agents, static commands, human gates, child review groups and sequential nested references are supported; isolated parallel editing remains open. Existing review-only imports remain review-only.
+Implemented on `feat/reviewer-guidance`, pending merge. The concise [execution contract](65-child-execution-contract.md) and [runnable audit example](../examples/gl021/README.md) cover the complete delivered profile. Declared read/tool-free agents, static commands, human gates, child review groups and sequential nested references are supported; isolated parallel editing remains open. Existing review-only imports remain review-only.
 
 ## Declare a child
 
@@ -129,7 +129,7 @@ Explicit continuation reuses confirmed members and completed siblings, resending
 
 Guidance included before preparation accompanies the frozen requests. Once prepared, they remain unchanged: later whole-child guidance is saved and passed to the next agent, without mutating in-flight requests or regenerating retained reviews. It does not provide an individual-reviewer message channel. A guidance pause records a host-built bundle as host evidence rather than fabricating an assistant reply. Inspect member progress/models/errors in Reviewers, or use `[v] Child conversation` for every saved request/report. The opened reader remains a frozen capture until explicit Refresh.
 
-A plan containing this stage requires checkpoint **schema 13**, including when the group is nested or a later agent is waiting for a user reply. Plans without review groups keep their prior schema and serialization. This profile adds no project-writing or host-command capability; the separate supported-host command sandbox smoke remains pending.
+A plan containing this stage requires checkpoint **schema 13**, including when the group is nested or a later agent is waiting for a user reply. Plans without review groups keep their prior schema and serialization. This profile adds no project-writing or host-command capability; the command start/selected-Stop and privacy-isolation smokes now pass outside Codex's outer command sandbox, with Greenlight isolation enabled.
 
 ### Nested reusable executable definitions
 
@@ -193,7 +193,7 @@ Compilation produces a bounded plan inside the **same executable child runtime**
 
 The total expanded chain is limited to sixteen actual stages, including command/human stages. Qualified IDs must fit 64 bytes, and expanded prompts fit 8192 UTF-8 bytes. The existing loader permits the parent plus at most three referenced definitions along a path. Cycles, excess depth/expanded length, ID/output collisions, unsafe names, wrapper tool overrides and forward/external inputs are refused before inference. `child_workflow` is accepted only while loading an executable child definition, so validate the enclosing parent workflow; standalone ordinary workflows and review-only imports cannot use it to gain executable authority.
 
-Nested plans require checkpoint **schema 12**. The resolved qualified plan, original leaf provenance, local aliases and included instructions participate in the continuation fingerprint. Reopening retains earlier invocation results and sibling reports; changed referenced definitions or includes refuse continuation. Existing plans without nested references keep their prior schema/fingerprint encoding. Command uncertainty still refuses replay; the supported-host command sandbox smoke remains pending as documented below.
+Nested plans require checkpoint **schema 12**. The resolved qualified plan, original leaf provenance, local aliases and included instructions participate in the continuation fingerprint. Reopening retains earlier invocation results and sibling reports; changed referenced definitions or includes refuse continuation. Existing plans without nested references keep their prior schema/fingerprint encoding. Command uncertainty still refuses replay; command smoke and selected-Stop validation are recorded below.
 
 ### Declared sandbox command stages
 
@@ -254,7 +254,7 @@ Any plan containing a command stage requires checkpoint **schema 11** from the o
 cargo test --locked --offline integration_child_command_real_sandbox -- --ignored --nocapture
 ```
 
-The cloud run on 2026-12-09 refused execution because Bubblewrap could not set up its UID map (`Read-only file system`); confirmed cleanup and no host fallback were reported. This host restriction does not count as a successful sandbox smoke. A supported-host pass remains required for GL-021 acceptance.
+An initial run on 2026-12-09 inside Codex's outer command sandbox failed to set up Bubblewrap's UID map (`Read-only file system`). Re-running the smoke outside that outer sandbox on the same Cloud computer passed with **Greenlight's own Bubblewrap isolation still enabled**. The selected-Stop smoke also passed: a marker written inside the sandbox proved payload startup, Stop joined owned process cleanup, the sibling report survived and the unconfirmed command intent refused replay. The existing privacy-isolation smoke passed in that context too. No host fallback was used. Child-specific crash/uncertain-cleanup acceptance and isolated editing still remain in the completion plan.
 
 ### Tool-free planning and synthesis stages
 
