@@ -1,4 +1,4 @@
-# Executable read agents — GL-021 bounded runtime
+# Executable child agents — GL-021 bounded read/tool-free runtime
 
 Implemented on `feat/reviewer-guidance`, pending merge. This is the first tool-capable child slice, not completion of general child workflows or parallel editing. Existing review-only imports remain review-only.
 
@@ -70,13 +70,40 @@ outputs:
 Read relevant project files. Return report.md with findings and uncertainty.
 ```
 
-Reusable definitions support **one to sixteen agent/human steps in an acyclic success chain**, with `tools: [read]`, `verification: type: none` and one unique safe artifact output per agent step. Human gates are tool-free and output-free, and the final step must be an agent. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, commands, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Nested executable references and branching remain unsupported; reference resolution also obeys the loader's cycle/depth bounds.
+Reusable definitions support **one to sixteen agent/human steps in an acyclic success chain**, with `tools: [read]` or `tools: []`, `verification: type: none` and one unique safe artifact output per agent step. Human gates are tool-free and output-free, and the final step must be an agent. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, commands, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Nested executable references and branching remain unsupported; reference resolution also obeys the loader's cycle/depth bounds.
 
 The child receives the supervisor's selected artifacts and project instructions. Its definition's prompt includes resolve relative to the child folder, and the parent's task prompt is appended. Model precedence is task override, child step/workflow defaults, then the existing parent verification-role fallback. Resolution does not expand the child into parent steps or copy the parent's Engine: execution still uses the independent child state and constrained read adapter.
 
 For a single-step definition, the local export `report.md` maps only to this task's parent export `investigation.md`. The child can use either its local declared name or the supplied mapped name; arbitrary names remain rejected. Two instances may reuse the same local filename without overwriting each other. Definition workflow/step/local output are frozen in each child's saved state and visible in the report inspector/history. The conversation packet includes both source provenance and mapped output. A schema **6** checkpoint preserves that provenance and refuses older execution semantics; inline read-agent frames remain schema 5, and schemas 1–5 remain readable for their original cases. Guidance cannot downgrade the schema.
 
 The original fingerprint still includes resolved child instructions/model and workspace evidence. Changing a child definition or included policy refuses saved continuation rather than silently combining the old conversation with a new definition. Reopening retains completed reads and sibling reports; no fresh inference is needed to reconstruct the definition's original provenance.
+
+### Tool-free planning and synthesis stages
+
+A reusable child `kind: agent` step can explicitly set `tools: []`, or inherit that empty list from its workflow defaults. This is a separate capability profile from native read; it still uses YAML `artifact`, `finish` and `ask_user` actions, not the legacy single-call Markdown-reviewer protocol. Each agent stage still requires one output and `verification: type: none`.
+
+For example, after the `gather` stage below, make `analyze.md` a synthesis stage:
+
+```yaml
+---
+id: analyze
+kind: agent
+tools: []
+inputs:
+  required: [report.md]
+  from:
+    - source: previous
+outputs:
+  required: [evaluation.md]
+---
+Evaluate the supplied report. Ask for missing evidence rather than claiming source access.
+```
+
+The host supplies the selected parent evidence and declared earlier child reports. The stage has **no tool adapter**, including no native file reads; even a read action is rejected before approval or execution. Its prompt advertises only report and question actions, and repair feedback retains that profile. A later declared `tools: [read]` stage gets a fresh read adapter and approval scope. User replies, earlier grants and guidance cannot broaden either profile. The reviewer inspector names the current profile.
+
+Tool-free stages may be first, intermediate or final, including a single-stage reusable definition, and compose with the existing pinned human gates. They retain independent conversations, model selection, questions, guidance and local output mapping. Inline `agent: {tools: [read]}` declarations keep their existing contract; use a reusable child definition for tool-free stages. An ordinary task with no `agent` remains a tool-free single-call reviewer.
+
+A plan containing any tool-free agent stage requires checkpoint **schema 10**, including while another stage is current or a question is waiting. The resolved stage profile and tool-free prompt are part of the continuation fingerprint. Older binaries must refuse that frame. Existing read-only/human/question plans keep their previous schema and fingerprint semantics. Changing a saved profile requires a fresh attempt, rather than silently granting reads on continuation.
 
 ### Sequential steps within a child
 

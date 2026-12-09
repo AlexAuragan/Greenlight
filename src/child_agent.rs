@@ -46,6 +46,7 @@ pub struct Source {
 pub enum StageKind {
     #[default]
     Agent,
+    ToolFreeAgent,
     Human,
 }
 impl StageKind {
@@ -113,7 +114,10 @@ pub(crate) fn resolve(
                 .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
             || !matches!(step.kind.as_str(), "agent" | "human")
             || (step.kind == "agent"
-                && (step.tools.as_deref() != Some(&["read".to_owned()])
+                && (step
+                    .tools
+                    .as_ref()
+                    .is_none_or(|tools| !tools.is_empty() && tools != &["read"])
                     || step.outputs.required.len() != 1))
             || (step.kind == "human"
                 && (!step.tools.as_deref().unwrap_or(&[]).is_empty()
@@ -124,7 +128,7 @@ pub(crate) fn resolve(
             || step.review.is_some()
             || !step.deviations.is_empty()
         {
-            bail!("Executable child workflow {id} requires an acyclic chain of named agent steps with tools: [read], verification: type: none, one declared output per agent step, output-free/tool-free human gates, and no commands or deviations");
+            bail!("Executable child workflow {id} requires an acyclic chain of named agent steps with tools: [read] or tools: [], verification: type: none, one declared output per agent step, output-free/tool-free human gates, and no commands or deviations");
         }
         let local = step.outputs.required.first().cloned().unwrap_or_default();
         if step.kind == "agent"
@@ -161,6 +165,8 @@ pub(crate) fn resolve(
         stages.push(Stage {
             kind: if step.kind == "human" {
                 StageKind::Human
+            } else if step.tools.as_deref() == Some(&[]) {
+                StageKind::ToolFreeAgent
             } else {
                 StageKind::Agent
             },
@@ -188,7 +194,11 @@ pub(crate) fn resolve(
         workflow: id.clone(),
         step: first.id.clone(),
         output: first.output.clone(),
-        steps: if stages.len() > 1 { stages } else { Vec::new() },
+        steps: if stages.len() > 1 || first.kind == StageKind::ToolFreeAgent {
+            stages
+        } else {
+            Vec::new()
+        },
     });
     Ok(())
 }
@@ -221,6 +231,19 @@ pub struct State {
     pub draft: Option<String>,
 }
 impl State {
+    pub(crate) fn kind(&self) -> StageKind {
+        self.source
+            .as_ref()
+            .and_then(|source| source.steps.get(self.completed.len()))
+            .map_or(StageKind::Agent, |stage| stage.kind)
+    }
+    pub(crate) fn system(&self) -> &'static str {
+        if self.kind() == StageKind::ToolFreeAgent {
+            TOOL_FREE_SYSTEM
+        } else {
+            SYSTEM
+        }
+    }
     pub(crate) fn gate(&self) -> Option<&Stage> {
         self.source
             .as_ref()?
@@ -230,6 +253,7 @@ impl State {
     }
 }
 pub(crate) const SYSTEM: &str = include_str!("../docs/prompts/read-child-v1.md");
+pub(crate) const TOOL_FREE_SYSTEM: &str = include_str!("../docs/prompts/tool-free-child-v1.md");
 
 pub(crate) enum Action {
     Read(crate::tools::AgentAction),
@@ -254,14 +278,14 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
         .map_or(output, |source| source.output.as_str());
     let action = crate::tools::parse_action(raw)?;
     match action.action.as_str() {
-        "tool" if action.tool.as_deref() == Some("read") => Ok(Action::Read(action)),
+        "tool" if state.kind() == StageKind::Agent && action.tool.as_deref() == Some("read") => Ok(Action::Read(action)),
         "artifact" if action.name.as_deref() == Some(output)
             || state.source.as_ref().is_some_and(|source| action.name.as_deref() == Some(&source.output)) => {
             Ok(Action::Artifact(action.content.context("Missing report content")?))
         }
         "finish" if state.draft.is_some() => Ok(Action::Finish),
         "finish" => bail!("Register the declared report {output} before finishing"),
-        _ => bail!("Child permits only tool: read, ask_user with input: QUESTION, artifact named {output}, and finish; this rejected action was not executed"),
+        _ => bail!("Child permits {}, ask_user with input: QUESTION, artifact named {output}, and finish; this rejected action was not executed", if state.kind() == StageKind::ToolFreeAgent { "no tools" } else { "only tool: read" }),
     }
 }
 /// Prepare a new independent conversation, retaining confirmed earlier steps.
@@ -340,8 +364,13 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
     packet["output"] = next.output.clone().into();
     packet["child_workflow"] =
         serde_json::json!({"workflow":source.workflow,"step":source.step,"output":source.output});
+    let system = if next.kind == StageKind::ToolFreeAgent {
+        TOOL_FREE_SYSTEM
+    } else {
+        SYSTEM
+    };
     job.messages = vec![
-        serde_json::json!({"role":"system","content":SYSTEM}),
+        serde_json::json!({"role":"system","content":system}),
         serde_json::json!({"role":"user","content":packet.to_string()}),
     ];
     for note in &state.guidance {

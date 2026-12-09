@@ -1511,6 +1511,12 @@ async fn child_human_gate_parent_stop_expires_wait_and_reopens_without_agent_rep
         .unwrap()
         .iter()
         .any(|e| e.2 == "parallel.child-gate-approved"));
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    let sibling_retained = snapshot.jobs()[1].report.is_some();
+    assert_eq!(
+        snapshot.jobs()[0].agent.as_ref().unwrap().completed.len(),
+        1
+    );
     let mut resumed = Engine::open(root.path()).unwrap();
     let (prompts, answers) = attach_frontend(&mut resumed);
     let frontend = std::thread::spawn(move || {
@@ -1528,7 +1534,16 @@ async fn child_human_gate_parent_stop_expires_wait_and_reopens_without_agent_rep
     resumed.resume_saved(&s.id).await.unwrap();
     frontend.join().unwrap();
     assert_eq!(resumed.store.session(&s.id).unwrap().status, "completed");
-    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+    let calls = calls.lock().unwrap();
+    // Parent Stop may also interrupt the sibling before its response is retained.
+    assert_eq!(calls.requests.len(), 2 + usize::from(!sibling_retained));
+    for request in &calls.requests {
+        if request[0]["content"] == crate::child_agent::SYSTEM {
+            let packet: Value =
+                serde_json::from_str(request[1]["content"].as_str().unwrap()).unwrap();
+            assert_eq!(packet["child_workflow"]["step"], "analyze");
+        }
+    }
 }
 #[tokio::test]
 async fn child_human_gate_rejects_counterfeit_display_and_refuses_source_drift_after_answer() {
@@ -2346,3 +2361,6 @@ mod conversation;
 
 #[path = "child_recovery_tests.rs"]
 mod recovery;
+
+#[path = "tool_free_child_tests.rs"]
+mod tool_free;

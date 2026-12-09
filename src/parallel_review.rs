@@ -341,7 +341,7 @@ impl Engine {
         let mut provider = self.provider.clone();
         provider.retry_cancel = local.clone();
         provider.live = None;
-        let started_event=self.store.event(s,Some(step),"parallel.review-started",&json!({"job":job.id,"output":job.output,"model":job.model,"owner":owner.token,"attempt":owner.attempt,"run":run,"source":job.agent.as_ref().and_then(|state| state.source.as_ref()),"profile":if job.agent.is_some() { "read-agent" } else { "frozen-report" }}).to_string())?;
+        let started_event=self.store.event(s,Some(step),"parallel.review-started",&json!({"job":job.id,"output":job.output,"model":job.model,"owner":owner.token,"attempt":owner.attempt,"run":run,"source":job.agent.as_ref().and_then(|state| state.source.as_ref()),"profile":match job.agent.as_ref().map(|state| state.kind()) { None => "frozen-report", Some(crate::child_agent::StageKind::Agent) => "read-agent", Some(crate::child_agent::StageKind::ToolFreeAgent) => "tool-free-agent", Some(crate::child_agent::StageKind::Human) => "human" }}).to_string())?;
         // Each live child has its own revocable scope and private process grants.
         let (parent_context, _parent_guard) = self.store.approval_context(s, step)?;
         let (task_context, _child_guard) = parent_context.fork(Some(&job.id))?;
@@ -359,7 +359,7 @@ impl Engine {
         let mut reader = if job
             .agent
             .as_ref()
-            .is_some_and(|state| state.gate().is_none())
+            .is_some_and(|state| state.kind() == crate::child_agent::StageKind::Agent)
         {
             Some(crate::tools::ChildReader::new(
                 &self.tools,
@@ -389,16 +389,17 @@ impl Engine {
                 let (next_context, guard) = task_context.fork(Some(&source.step))?;
                 context = next_context;
                 stage_guard = Some(guard);
-                reader = if job.agent.as_ref().unwrap().gate().is_none() {
-                    Some(crate::tools::ChildReader::new(
-                        &self.tools,
-                        &s.id,
-                        context.clone(),
-                        local.clone(),
-                    )?)
-                } else {
-                    None
-                };
+                reader =
+                    if job.agent.as_ref().unwrap().kind() == crate::child_agent::StageKind::Agent {
+                        Some(crate::tools::ChildReader::new(
+                            &self.tools,
+                            &s.id,
+                            context.clone(),
+                            local.clone(),
+                        )?)
+                    } else {
+                        None
+                    };
                 repairs = Default::default();
                 active_step = next_step;
             }
@@ -669,7 +670,7 @@ impl Engine {
                 }
                 Err(error) => format!(
                     "Invalid child action: {error:#}. {}",
-                    crate::child_agent::SYSTEM
+                    job.agent.as_ref().unwrap().system()
                 ),
             };
             job.messages
@@ -790,18 +791,20 @@ impl Engine {
                 } else {
                     String::new()
                 };
+                let agent = task.agent.as_ref().map(|spec| crate::child_agent::State {
+                    source: spec.resolved.clone(),
+                    ..Default::default()
+                });
+                let system = agent.as_ref().map_or(SYSTEM, |state| state.system());
                 let messages = vec![
-                    json!({"role":"system","content":if task.agent.is_some() { crate::child_agent::SYSTEM } else { SYSTEM }}),
+                    json!({"role":"system","content":system}),
                     json!({"role":"user","content":json!({"review_job":task.id,"output":task.agent.as_ref().and_then(|agent| agent.resolved.as_ref()).filter(|source| !source.steps.is_empty()).map_or(task.output.as_str(), |source| source.output.as_str()),"child_workflow":task.agent.as_ref().and_then(|agent| agent.resolved.as_ref()).map(|source| json!({"workflow":source.workflow,"step":source.step,"output":source.output})),"goal":s.goal,"step":step.id,"task":task.prompt,"group_prompt":prompt,"project_instructions":instructions,"instructions":extra,"files":files,"artifacts":artifacts}).to_string()}),
                 ];
                 if serde_json::to_vec(&messages)?.len() > self.cfg.session.max_conversation_bytes {
                     bail!("Review {} exceeds the conversation byte limit", task.id);
                 }
                 let job = Job {
-                    agent: task.agent.as_ref().map(|agent| crate::child_agent::State {
-                        source: agent.resolved.clone(),
-                        ..Default::default()
-                    }),
+                    agent,
                     id: task.id.clone(),
                     output: task.output.clone(),
                     model: if task
@@ -907,7 +910,7 @@ impl Engine {
         let summary = if agents == 0 {
             format!("{} model-authored review reports returned; no tools or tests executed by reviewers", jobs.len())
         } else {
-            format!("{} model-authored reports returned ({agents} read-agent children); native reads only, no tests executed by children", jobs.len())
+            format!("{} model-authored reports returned ({agents} executable children); tool profiles enforced, no tests executed by children", jobs.len())
         };
         let mut bodies = Vec::new();
         for job in &jobs {
@@ -987,6 +990,13 @@ impl Snapshot {
         );
         if report {
             if let Some(job) = self.jobs().get(selected) {
+                if let Some(state) = &job.agent {
+                    out.push_str(match state.kind() {
+                        crate::child_agent::StageKind::Agent => "Current profile: native project read only\n\n",
+                        crate::child_agent::StageKind::ToolFreeAgent => "Current profile: no tools · supplied evidence and user replies only\n\n",
+                        crate::child_agent::StageKind::Human => "Current profile: human gate · no model request or tools\n\n",
+                    });
+                }
                 if let Some(source) = job.agent.as_ref().and_then(|state| state.source.as_ref()) {
                     out.push_str(&format!(
                         "Definition: {} · step {} · {} → {}\n\n",
@@ -1163,7 +1173,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if !matches!(cp.schema_version, 3..=9)
+        if !matches!(cp.schema_version, 3..=10)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE

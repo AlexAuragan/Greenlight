@@ -1,5 +1,9 @@
 # Code review
 
+## GL-021 tool-free child-stage review — 2026-12-09
+
+Tool-free execution is a declared agent-stage profile within the existing child state machine. `StageKind::ToolFreeAgent` is retained in the resolved plan; the configuration kind remains `agent` with `tools: []`. The same transition, report, question and guidance boundaries are reused. The runner constructs no native-read adapter for this profile, and action parsing rejects every tool action before dispatch. Profile-specific initial/transition/repair prompts prevent advertising unavailable tools. Schema 10 and a conditional prompt fingerprint bind the new semantics while preserving existing frames. No second scheduler, Engine copy, permission bypass or shared mutable tool adapter is introduced. The parent-Stop acceptance test now derives expected sibling work from its saved checkpoint instead of assuming the sibling always finishes before cancellation; completed child stages must still never replay.
+
 ## GL-021 mixed child recovery review — 2026-12-09
 
 Combined acceptance confirms that pending child replies and guidance survive reopening independently of sibling provider failures, and are acknowledged only by the selected recipient. Source drift is refused before dispatch; confirmed reads and completed child reports are reused. Publication fault injection exposed a runtime/database mismatch: the supervisor switched to `Verify` before its transaction committed and kept that frame if checkpoint saving or commit failed. The publication boundary now restores the original child frame on either failure, following the existing child-transition/reply rollback pattern. No new state machine, schema or permission mechanism is introduced. Tests cover both continuation orders and both late publication failure points, including a reopen with zero new child calls.

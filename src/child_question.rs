@@ -42,7 +42,7 @@ impl Store {
             let cp = self
                 .pending_continuation(&s, false)?
                 .context("No child question pending")?;
-            if cp.schema_version != 9
+            if !matches!(cp.schema_version, 9 | 10)
                 || s.status == "completed"
                 || s.active_branch != selected.active_branch
                 || cp.branch != s.active_branch
