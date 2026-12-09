@@ -45,7 +45,7 @@ pub struct Runner {
     pub session_id: Option<String>,
     pub prompts: Receiver<ApprovalPrompt>,
     pub finished: Receiver<Result<(), RunnerError>>,
-    pub answers: Sender<String>,
+    pub answers: Sender<crate::tools::ApprovalReply>,
 }
 
 pub fn resume(root: PathBuf, session_id: String, instruction: String) -> Runner {

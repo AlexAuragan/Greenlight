@@ -374,7 +374,7 @@ mod tests {
         store
             .add_artifact(&session, "plan", "plan.md", "EDITED_PLAN")
             .unwrap();
-        runner.answers.send("y".into()).unwrap();
+        runner.answers.send(prompt.reply("y")).unwrap();
         runner
             .finished
             .recv_timeout(Duration::from_secs(5))
@@ -385,7 +385,7 @@ mod tests {
             crate::tui_actions::resume(root.path().into(), session.id.clone(), String::new());
         let prompt = fresh.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(prompt.content.contains("EDITED_PLAN"));
-        fresh.answers.send("y".into()).unwrap();
+        fresh.answers.send(prompt.reply("y")).unwrap();
         // Stop only after the approval has been consumed and implementation
         // context is recorded. Setting stop before sending the answer races the
         // prompt driver, which correctly may stop without approving anything.
@@ -460,12 +460,12 @@ mod tests {
         let branch = state.active_branch.clone();
         store.switch_branch(&mut state, &branch, "approve").unwrap();
         let gate = crate::tui_actions::resume(root.path().into(), state.id.clone(), String::new());
-        gate.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        let prompt = gate.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
         gate.cancel_retry
             .as_ref()
             .unwrap()
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        gate.answers.send("y".into()).unwrap();
+        gate.answers.send(prompt.reply("y")).unwrap();
         gate.finished
             .recv_timeout(Duration::from_secs(5))
             .unwrap()

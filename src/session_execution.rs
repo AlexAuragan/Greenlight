@@ -517,7 +517,7 @@ mod tests {
             session.id.clone(),
             "owner instruction".into(),
         );
-        first
+        let prompt = first
             .prompts
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
@@ -556,7 +556,7 @@ mod tests {
             .unwrap()
             .iter()
             .any(|(_, _, _, text)| text.starts_with("losing")));
-        first.answers.send("n".into()).unwrap();
+        first.answers.send(prompt.reply("n")).unwrap();
         first
             .finished
             .recv_timeout(std::time::Duration::from_secs(5))
@@ -565,11 +565,11 @@ mod tests {
         assert_eq!(store.session(&session.id).unwrap().status, "blocked");
         let fresh =
             crate::tui_actions::resume(root.path().into(), session.id.clone(), String::new());
-        fresh
+        let prompt = fresh
             .prompts
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
-        fresh.answers.send("y".into()).unwrap();
+        fresh.answers.send(prompt.reply("y")).unwrap();
         fresh
             .finished
             .recv_timeout(std::time::Duration::from_secs(5))

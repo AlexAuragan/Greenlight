@@ -307,7 +307,7 @@ pub(super) mod tests {
         Store,
         Session,
         App,
-        mpsc::Receiver<String>,
+        mpsc::Receiver<crate::tools::ApprovalReply>,
         crate::session_execution::ExecutionOwner,
     ) {
         let root = tempfile::tempdir().unwrap();
@@ -354,6 +354,7 @@ pub(super) mod tests {
             finished,
         });
         app.approval = Some(ApprovalPrompt {
+            request_id: uuid::Uuid::new_v4(),
             command: None,
             mode: ApprovalMode::Human,
             content: "Full legacy checkpoint text".into(),
@@ -407,7 +408,7 @@ pub(super) mod tests {
         key(&mut app, root.path(), &store, KeyCode::Char('a'));
         assert!(received.try_recv().is_err());
         key(&mut app, root.path(), &store, KeyCode::Char('y'));
-        assert_eq!(received.try_recv().unwrap(), "y");
+        assert_eq!(received.try_recv().unwrap().answer, "y");
         assert!(app.approval.is_none());
     }
     #[test]
@@ -431,7 +432,7 @@ pub(super) mod tests {
         key(&mut app, root.path(), &store, KeyCode::Char('y'));
         assert!(received.try_recv().is_err());
         key(&mut app, root.path(), &store, KeyCode::Char('n'));
-        assert_eq!(received.try_recv().unwrap(), "n");
+        assert_eq!(received.try_recv().unwrap().answer, "n");
         assert!(!store
             .history(&s)
             .unwrap()
@@ -500,7 +501,7 @@ pub(super) mod tests {
         key(&mut app, root.path(), &store, KeyCode::Char('y'));
         assert!(received.try_recv().is_err());
         key(&mut app, root.path(), &store, KeyCode::Esc);
-        assert_eq!(received.try_recv().unwrap(), "n");
+        assert_eq!(received.try_recv().unwrap().answer, "n");
     }
     #[test]
     fn mouse_decision_requires_a_fresh_press_after_reader_layer_changes() {
@@ -545,7 +546,7 @@ pub(super) mod tests {
         terminal.draw(|f| view::draw(f, &app)).unwrap();
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left));
         mouse(&mut app, MouseEventKind::Up(MouseButton::Left));
-        assert_eq!(received.try_recv().unwrap(), "y");
+        assert_eq!(received.try_recv().unwrap().answer, "y");
         assert!(app.approval.is_none());
     }
 }

@@ -170,6 +170,7 @@ fn pending_approval_clears_filter_that_hides_its_owner() {
     app.open_navigator(true);
     sender
         .send(ApprovalPrompt {
+            request_id: uuid::Uuid::new_v4(),
             review: None,
             command: None,
             content: "Owner permission".into(),

@@ -91,7 +91,8 @@ fn confirmation_is_visible_at_80x24_and_rejects_enter_repeat_and_global_shortcut
         answers,
         finished,
     });
-    app.approval=Some(ApprovalPrompt { review: None, command: None,content:"ALL native writes in ALL projects\nFuture matching requests may skip prompts.\n[y] save / [n] cancel".into(),mode:ApprovalMode::ConfirmPersistent});
+    app.approval=Some(ApprovalPrompt { request_id: uuid::Uuid::new_v4(), review: None, command: None,content:"ALL native writes in ALL projects\nFuture matching requests may skip prompts.\n[y] save / [n] cancel".into(),mode:ApprovalMode::ConfirmPersistent});
+    let request_id = app.approval.as_ref().unwrap().request_id;
     let rendered = screen(&app);
     assert!(rendered.contains("Confirm persistent grant"));
     assert!(rendered.contains("Save grant and allow"));
@@ -107,7 +108,9 @@ fn confirmation_is_visible_at_80x24_and_rejects_enter_repeat_and_global_shortcut
     key(&mut app, &store, root.path(), KeyCode::Char('a'));
     assert!(!app.approval_hidden);
     key(&mut app, &store, root.path(), KeyCode::Char('n'));
-    assert_eq!(received.try_recv().unwrap(), "n");
+    let reply = received.try_recv().unwrap();
+    assert_eq!(reply.request_id, request_id);
+    assert_eq!(reply.answer, "n");
 }
 
 #[test]
@@ -264,6 +267,7 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
     let (answers, old_answers) = mpsc::channel();
     let (ft, finished) = mpsc::channel();
     pt.send(ApprovalPrompt {
+        request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
         content: "Unanswered checkpoint".into(),
@@ -517,6 +521,7 @@ fn approval_prompt_returns_to_its_owning_session_after_sidebar_navigation() {
     });
     sender
         .send(ApprovalPrompt {
+            request_id: uuid::Uuid::new_v4(),
             review: None,
             command: None,
             content: "Owner permission".into(),

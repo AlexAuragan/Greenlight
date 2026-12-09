@@ -17,6 +17,7 @@ fn disconnected_worker_expires_approval_and_does_not_replay_it() {
         session_id: None,
     });
     app.approval = Some(ApprovalPrompt {
+        request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
         content: "old request".into(),
@@ -257,6 +258,7 @@ fn approval_shortcuts_submit_immediately_but_enter_does_not() {
         finished: finish_rx,
     });
     app.approval = Some(ApprovalPrompt {
+        request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
         content: "Approve a shell command".into(),
@@ -290,7 +292,7 @@ fn approval_shortcuts_submit_immediately_but_enter_does_not() {
         &store,
     )
     .unwrap();
-    assert_eq!(answer_rx.try_recv().unwrap(), "g");
+    assert_eq!(answer_rx.try_recv().unwrap().answer, "g");
     assert!(app.approval.is_none());
     drop(prompts_tx);
 }
@@ -313,6 +315,7 @@ fn human_approval_rejects_global_scope_and_escape_denies() {
         finished: finish_rx,
     });
     app.approval = Some(ApprovalPrompt {
+        request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
         content: "Human checkpoint".into(),
@@ -332,8 +335,9 @@ fn human_approval_rejects_global_scope_and_escape_denies() {
         &store,
     )
     .unwrap();
-    assert_eq!(answer_rx.try_recv().unwrap(), "n");
+    assert_eq!(answer_rx.try_recv().unwrap().answer, "n");
     app.approval = Some(ApprovalPrompt {
+        request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
         content: "Another human checkpoint".into(),
@@ -345,7 +349,7 @@ fn human_approval_rejects_global_scope_and_escape_denies() {
         &store,
     )
     .unwrap();
-    assert_eq!(answer_rx.try_recv().unwrap(), "y");
+    assert_eq!(answer_rx.try_recv().unwrap().answer, "y");
 }
 
 #[test]

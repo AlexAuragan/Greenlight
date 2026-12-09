@@ -113,6 +113,7 @@ pub struct HumanReview {
 }
 #[derive(Clone, Debug)]
 pub struct ApprovalPrompt {
+    pub request_id: uuid::Uuid,
     pub review: Option<HumanReview>,
     pub content: String,
     pub mode: ApprovalMode,
@@ -120,12 +121,27 @@ pub struct ApprovalPrompt {
     pub command: Option<String>,
 }
 
+/// A decision addresses one live prompt, including a separate grant confirmation.
+#[derive(Clone, Debug)]
+pub struct ApprovalReply {
+    pub request_id: uuid::Uuid,
+    pub answer: String,
+}
+impl ApprovalPrompt {
+    pub fn reply(&self, answer: impl Into<String>) -> ApprovalReply {
+        ApprovalReply {
+            request_id: self.request_id,
+            answer: answer.into(),
+        }
+    }
+}
+
 /// All human decisions flow through the same harness permission logic.
 pub enum PromptDriver {
     Terminal,
     Tui {
         requests: Sender<ApprovalPrompt>,
-        answers: Receiver<String>,
+        answers: Receiver<ApprovalReply>,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
 }
@@ -162,8 +178,10 @@ impl PromptDriver {
                 answers,
                 stop,
             } => {
+                let request_id = uuid::Uuid::new_v4();
                 requests
                     .send(ApprovalPrompt {
+                        request_id,
                         review,
                         content: prompt.to_string(),
                         mode,
@@ -175,7 +193,21 @@ impl PromptDriver {
                         bail!("Execution stopped by user while waiting; no approval decision was recorded.");
                     }
                     match answers.recv_timeout(std::time::Duration::from_millis(50)) {
-                        Ok(answer) => return Ok(answer),
+                        Ok(reply) => {
+                            if stop.load(std::sync::atomic::Ordering::SeqCst) {
+                                bail!("Execution stopped by user while waiting; no approval decision was recorded.");
+                            }
+                            if reply.request_id != request_id {
+                                continue;
+                            }
+                            let answer = reply.answer.trim().to_ascii_lowercase();
+                            let mut keys = answer.chars();
+                            if keys.next().is_some_and(|key| mode.accepts(key))
+                                && keys.next().is_none()
+                            {
+                                return Ok(answer);
+                            }
+                        }
                         Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                         Err(error) => {
                             return Err(error).context("TUI approval response channel closed")
@@ -218,7 +250,7 @@ impl Tools {
             user_requested: false,
         })
     }
-    pub fn use_tui(&mut self, requests: Sender<ApprovalPrompt>, answers: Receiver<String>) {
+    pub fn use_tui(&mut self, requests: Sender<ApprovalPrompt>, answers: Receiver<ApprovalReply>) {
         self.prompt_driver = PromptDriver::Tui {
             requests,
             answers,
@@ -862,13 +894,22 @@ mod tests {
             let mut tools = Tools::new(root.path().into(), Permissions::default()).unwrap();
             tools.policies.read = "ask".into();
             tools.approvals = ApprovalStore::isolated(root.path()).unwrap();
-            let (requests, _prompts) = std::sync::mpsc::channel();
+            let (requests, prompts) = std::sync::mpsc::channel();
             let (answers, responses) = std::sync::mpsc::channel();
             tools.use_tui(requests, responses);
-            answers.send(answer.to_owned()).unwrap();
-            assert!(tools.permission("read", "file.txt").is_err());
+            let worker = std::thread::spawn(move || {
+                let result = tools.permission("read", "file.txt");
+                (result, tools)
+            });
+            let prompt = prompts
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            answers.send(prompt.reply(answer)).unwrap();
+            drop(answers);
+            let (result, tools) = worker.join().unwrap();
+            assert!(result.is_err());
             assert_eq!(
-                tools.decisions.last().unwrap().contains("denied by user"),
+                tools.decisions.iter().any(|d| d.contains("denied by user")),
                 answer == "n"
             );
         }
@@ -913,6 +954,81 @@ mod tests {
     }
 
     #[test]
+    fn addressed_replies_cannot_answer_a_later_prompt_or_an_unavailable_option() {
+        use std::{sync::mpsc, time::Duration};
+        let (requests, prompts) = mpsc::channel();
+        let (answers, received) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        let driver = PromptDriver::Tui {
+            requests,
+            answers: received,
+            stop: Default::default(),
+        };
+        let worker = std::thread::spawn(move || {
+            let first = driver
+                .ask_with_command("First command", ApprovalMode::Tool, Some("cat first"))
+                .unwrap();
+            let second = driver
+                .ask_with_command("Second command", ApprovalMode::Tool, Some("cat second"))
+                .unwrap();
+            done.send((first, second)).unwrap();
+        });
+        let first = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        answers.send(first.reply("y")).unwrap();
+        let second = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_ne!(first.request_id, second.request_id);
+        answers.send(first.reply("a")).unwrap(); // Late/double decision for the first command.
+        answers.send(second.reply("p")).unwrap(); // Not an option in Tool mode.
+        assert!(matches!(
+            finished.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        answers.send(second.reply("n")).unwrap();
+        assert_eq!(
+            finished.recv_timeout(Duration::from_secs(5)).unwrap(),
+            ("y".into(), "n".into())
+        );
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn original_request_reply_cannot_confirm_a_persistent_grant() {
+        use std::{sync::mpsc, time::Duration};
+        let root = tempfile::tempdir().unwrap();
+        let mut tools = Tools::new(root.path().into(), Permissions::default()).unwrap();
+        tools.approvals = ApprovalStore::isolated(root.path()).unwrap();
+        let (requests, prompts) = mpsc::channel();
+        let (answers, received) = mpsc::channel();
+        let (done, finished) = mpsc::channel();
+        tools.use_tui(requests, received);
+        let worker = std::thread::spawn(move || {
+            done.send(tools.permission("write", "path: fixture").is_ok())
+                .unwrap();
+        });
+        let original = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        answers.send(original.reply("p")).unwrap();
+        let confirmation = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(confirmation.mode, ApprovalMode::ConfirmPersistent);
+        assert_ne!(original.request_id, confirmation.request_id);
+        answers.send(original.reply("y")).unwrap();
+        assert!(matches!(
+            finished.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        assert!(ApprovalStore::isolated(root.path())
+            .unwrap()
+            .matched_scope("write", "")
+            .is_none());
+        answers.send(confirmation.reply("n")).unwrap();
+        assert!(!finished.recv_timeout(Duration::from_secs(5)).unwrap());
+        worker.join().unwrap();
+        assert!(ApprovalStore::isolated(root.path())
+            .unwrap()
+            .matched_scope("write", "")
+            .is_none());
+    }
+
+    #[test]
     fn persistent_grants_require_a_separate_confirmation() {
         for scope in ['s', 'p', 'g'] {
             for confirmed in [true, false] {
@@ -930,14 +1046,11 @@ mod tests {
                     let result = tools.permission("write", "path: file.txt");
                     (result, tools)
                 });
-                assert_eq!(
-                    prompts
-                        .recv_timeout(std::time::Duration::from_secs(5))
-                        .unwrap()
-                        .mode,
-                    ApprovalMode::Persistent
-                );
-                answers.send(scope.to_string()).unwrap();
+                let prompt = prompts
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                assert_eq!(prompt.mode, ApprovalMode::Persistent);
+                answers.send(prompt.reply(scope.to_string())).unwrap();
                 let question = prompts
                     .recv_timeout(std::time::Duration::from_secs(5))
                     .unwrap();
@@ -955,7 +1068,7 @@ mod tests {
                     .matched_scope("write", "")
                     .is_none());
                 answers
-                    .send(if confirmed { "y" } else { "n" }.into())
+                    .send(question.reply(if confirmed { "y" } else { "n" }))
                     .unwrap();
                 let (result, tools) = worker.join().unwrap();
                 assert_eq!(result.is_ok(), confirmed);
@@ -996,9 +1109,13 @@ mod tests {
             .approvals
             .bind_session(&uuid::Uuid::new_v4().to_string())
             .unwrap();
-        answers.send("n".into()).unwrap();
-        assert!(tools.permission("shell", "fixture-command").is_err());
-        assert_eq!(prompts.try_recv().unwrap().mode, ApprovalMode::Persistent);
+        let worker = std::thread::spawn(move || tools.permission("shell", "fixture-command"));
+        let prompt = prompts
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(prompt.mode, ApprovalMode::Persistent);
+        answers.send(prompt.reply("n")).unwrap();
+        assert!(worker.join().unwrap().is_err());
     }
 
     #[test]
@@ -1013,10 +1130,10 @@ mod tests {
             let (answers, answer_rx) = std::sync::mpsc::channel();
             tools.use_tui(prompt_tx, answer_rx);
             let worker = std::thread::spawn(move || tools.permission("shell", "cargo test"));
-            prompts
+            let prompt = prompts
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap();
-            answers.send(choice.to_string()).unwrap();
+            answers.send(prompt.reply(choice.to_string())).unwrap();
             let confirmation = prompts
                 .recv_timeout(std::time::Duration::from_secs(5))
                 .unwrap();
@@ -1041,15 +1158,15 @@ mod tests {
             let result = tools.permission("write", "path: file.txt");
             (result, tools)
         });
-        prompts
+        let prompt = prompts
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
-        answers.send("p".into()).unwrap();
-        prompts
+        answers.send(prompt.reply("p")).unwrap();
+        let prompt = prompts
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
         std::fs::create_dir(root.path().join("project-grants.yaml")).unwrap();
-        answers.send("y".into()).unwrap();
+        answers.send(prompt.reply("y")).unwrap();
         let (result, tools) = worker.join().unwrap();
         assert!(result.is_err());
         assert!(tools.approvals.matched_scope("write", "").is_none());
@@ -1112,7 +1229,7 @@ mod tests {
             .unwrap();
         assert!(prompt.content.contains("[approval required: web]"));
         assert_eq!(prompt.mode, ApprovalMode::Tool);
-        answer_tx.send("n".into()).unwrap();
+        answer_tx.send(prompt.reply("n")).unwrap();
         assert!(worker.join().unwrap().is_err());
     }
 
@@ -1131,13 +1248,13 @@ mod tests {
             .unwrap();
         assert_eq!(prompt.command.as_deref(), Some(command));
         assert_eq!(prompt.mode, ApprovalMode::Persistent);
-        answer_tx.send("p".into()).unwrap();
+        answer_tx.send(prompt.reply("p")).unwrap();
         let confirmation = question_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap();
         assert_eq!(confirmation.command.as_deref(), Some(command));
         assert_eq!(confirmation.mode, ApprovalMode::ConfirmPersistent);
-        answer_tx.send("n".into()).unwrap();
+        answer_tx.send(confirmation.reply("n")).unwrap();
         assert!(worker.join().unwrap().is_err());
         assert!(ApprovalStore::isolated(root.path())
             .unwrap()
@@ -1442,22 +1559,22 @@ mod stop_tests {
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap();
         assert!(install.content.contains("offline dependency installation"));
-        answers.send("a".into()).unwrap();
+        answers.send(install.reply("a")).unwrap();
         let check = prompts
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap();
         assert!(check.content.contains("verification workspace"));
-        answers.send("n".into()).unwrap();
+        answers.send(check.reply("n")).unwrap();
         let check = prompts
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap();
         assert!(check.content.contains("verification workspace"));
-        answers.send("y".into()).unwrap();
+        answers.send(check.reply("y")).unwrap();
         let changed = prompts
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap();
         assert!(changed.content.contains("changed setup"));
-        answers.send("n".into()).unwrap();
+        answers.send(changed.reply("n")).unwrap();
         worker.join().unwrap();
     }
     #[test]
@@ -1517,7 +1634,7 @@ mod stop_tests {
         assert!(prompt
             .content
             .contains("https://artifacts.example.com/pinned.bin"));
-        answers.send("n".into()).unwrap();
+        answers.send(prompt.reply("n")).unwrap();
         worker.join().unwrap();
     }
 
@@ -1553,12 +1670,12 @@ mod stop_tests {
             .unwrap();
         assert_eq!(prompt.mode, ApprovalMode::Tool);
         assert!(prompt.content.contains("disposable writable"));
-        answers.send("a".into()).unwrap();
+        answers.send(prompt.reply("a")).unwrap();
         let changed = prompts
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap();
         assert!(changed.content.contains("synthetic all-files"));
-        answers.send("n".into()).unwrap();
+        answers.send(changed.reply("n")).unwrap();
         worker.join().unwrap();
     }
 
@@ -1569,17 +1686,18 @@ mod stop_tests {
         tools.policies.shell = "ask".into();
         let stop = tools.stop.clone();
         let (requests, prompts) = std::sync::mpsc::channel();
-        let (_answers, responses) = std::sync::mpsc::channel();
+        let (answers, responses) = std::sync::mpsc::channel();
         tools.use_tui(requests, responses);
         let worker = std::thread::spawn(move || {
             let result = tools.permission("shell", "echo test");
             assert!(result.unwrap_err().to_string().contains("stopped by user"));
             assert!(tools.decisions.is_empty());
         });
-        prompts
+        let prompt = prompts
             .recv_timeout(std::time::Duration::from_secs(2))
             .unwrap();
         stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        let _ = answers.send(prompt.reply("y"));
         worker.join().unwrap();
     }
     #[tokio::test]
@@ -1611,15 +1729,23 @@ mod stop_tests {
             let mut tools = Tools::new(root.path().to_path_buf(), policy).unwrap();
             let (sent, requests) = std::sync::mpsc::channel();
             let (answers, received) = std::sync::mpsc::channel();
-            answers.send("n".into()).unwrap();
             tools.use_tui(sent, received);
-            let result = tools.shell(command).await;
+            let worker = std::thread::spawn(move || {
+                let result = tokio::runtime::Runtime::new()
+                    .unwrap()
+                    .block_on(tools.shell(command));
+                (result, tools)
+            });
+            if prompts_expected {
+                let prompt = requests
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .unwrap();
+                assert_eq!(prompt.command.as_deref(), Some(command));
+                answers.send(prompt.reply("n")).unwrap();
+            }
+            let (result, tools) = worker.join().unwrap();
             if prompts_expected {
                 assert!(result.is_err());
-                assert_eq!(
-                    requests.try_recv().unwrap().command.as_deref(),
-                    Some(command)
-                );
             } else {
                 assert!(requests.try_recv().is_err());
                 assert!(tools

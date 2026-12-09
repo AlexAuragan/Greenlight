@@ -1070,11 +1070,17 @@ async fn saved_composite_verification_does_not_repeat_completed_human_checks() {
         ),
     )
     .unwrap();
-    let (requests, _prompts) = std::sync::mpsc::channel();
+    let (requests, prompts) = std::sync::mpsc::channel();
     let (answers, responses) = std::sync::mpsc::channel();
-    answers.send("y".into()).unwrap();
+    let answer = std::thread::spawn(move || {
+        let prompt: crate::tools::ApprovalPrompt = prompts
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        answers.send(prompt.reply("y")).unwrap();
+    });
     h.engine.tools.use_tui(requests, responses);
     h.run().await;
+    answer.join().unwrap();
     let s = h.engine.store.session(&h.session).unwrap();
     let cp = h
         .engine
@@ -1246,7 +1252,7 @@ async fn manual_provider_retry_rejects_workspace_changes_while_the_prompt_waits(
             .unwrap();
         assert_eq!(prompt.mode, crate::tools::ApprovalMode::ProviderRetry);
         fs::write(root.join("changed-during-prompt.txt"), "new evidence").unwrap();
-        answers.send("y".into()).unwrap();
+        answers.send(prompt.reply("y")).unwrap();
     });
     h.run().await;
     changed.join().unwrap();

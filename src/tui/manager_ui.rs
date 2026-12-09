@@ -491,6 +491,7 @@ mod tests {
             app.refresh(&store).unwrap();
             if approval {
                 app.approval = Some(ApprovalPrompt {
+                    request_id: uuid::Uuid::new_v4(),
                     review: None,
                     command: None,
                     content: "Human gate remains pending".into(),

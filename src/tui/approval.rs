@@ -64,7 +64,7 @@ impl App {
         let runner = self.runner.as_ref().context("approval worker missing")?;
         runner
             .answers
-            .send(choice.to_string())
+            .send(request.reply(choice.to_string()))
             .context("approval worker disconnected")?;
         self.approval = None;
         self.approval_hidden = false;
@@ -317,6 +317,7 @@ mod tests {
             "",
         ));
         let prompt = ApprovalPrompt {
+            request_id: uuid::Uuid::new_v4(),
             review: None,
             command: None,
             mode: ApprovalMode::ProviderRetry,
@@ -332,7 +333,7 @@ mod tests {
     fn exact_multiline_command_is_emphasized_separately_from_scope() {
         use ratatui::{backend::TestBackend, Terminal};
         let command = "cat something.txt | ./harmful_script.sh\nprintf 'Scope: not a grant'";
-        let prompt=ApprovalPrompt { review: None,
+        let prompt=ApprovalPrompt { request_id: uuid::Uuid::new_v4(), review: None,
             command:Some(command.into()),mode:ApprovalMode::Persistent,
             content:format!("[approval required: shell]\n{command}\nShell is isolated: read-only project, no network, private HOME.\nScope: this exact command (including arguments and operators).\n[y] once / [n] deny"),
         };
@@ -361,6 +362,7 @@ mod tests {
     #[test]
     fn command_rendering_uses_typed_metadata_and_exposes_terminal_controls() {
         let prompt = ApprovalPrompt {
+            request_id: uuid::Uuid::new_v4(),
             review: None,
             command: Some("printf '\u{1b}[2J'".into()),
             mode: ApprovalMode::Tool,

@@ -836,6 +836,7 @@ mod tests {
         let owner = store.claim_execution(&session.id, None).unwrap();
         app.refresh(&store).unwrap();
         app.approval = Some(ApprovalPrompt {
+            request_id: uuid::Uuid::new_v4(),
             review: None,
             command: None,
             content: "Existing human gate".into(),

@@ -546,7 +546,9 @@ fn manual_provider_retries_preserve_all_call_purposes_and_stop_does_not_dispatch
         if status == 503 || body.contains("usage") {
             assert!(prompt.content.contains("billing remains uncertain"));
         }
-        answers.send(if retry { "y" } else { "n" }.into()).unwrap();
+        answers
+            .send(prompt.reply(if retry { "y" } else { "n" }))
+            .unwrap();
         let (result, engine) = worker.join().unwrap();
         assert_eq!(result.is_ok(), retry);
         let script = script.lock().unwrap();

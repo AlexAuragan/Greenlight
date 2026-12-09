@@ -257,6 +257,7 @@ fn tiny_approval_cannot_be_accepted_and_resize_keeps_its_request() {
         finished,
     });
     app.approval = Some(ApprovalPrompt {
+        request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
         content: "Sensitive global scope".into(),
@@ -277,7 +278,7 @@ fn tiny_approval_cannot_be_accepted_and_resize_keeps_its_request() {
     key(&mut app, &store, root.path(), KeyCode::Enter);
     assert!(received.try_recv().is_err());
     key(&mut app, &store, root.path(), KeyCode::Char('y'));
-    assert_eq!(received.try_recv().unwrap(), "y");
+    assert_eq!(received.try_recv().unwrap().answer, "y");
 }
 #[test]
 fn long_composer_keeps_its_cursor_end_visible() {
@@ -316,6 +317,7 @@ fn approval_owner_switch_preserves_both_session_drafts() {
         finished,
     });
     pt.send(ApprovalPrompt {
+        request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
         content: "Review owner request".into(),
@@ -492,6 +494,7 @@ fn artifact_history_closes_after_branch_switch_and_approvals_take_priority() {
         finished,
     });
     pt.send(ApprovalPrompt {
+        request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
         content: "Review request".into(),
@@ -530,6 +533,7 @@ fn retry_cancellation_is_explicit_and_does_not_interfere_with_text_or_approvals(
     assert!(!cancel.load(Ordering::SeqCst));
     key(&mut app, &store, root.path(), KeyCode::Esc);
     app.approval = Some(ApprovalPrompt {
+        request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
         content: "Approval stays explicit".into(),

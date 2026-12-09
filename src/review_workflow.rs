@@ -360,13 +360,13 @@ mod tests {
         let runner = human_run(engine, &s.id);
         let prompt = runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(prompt.mode, crate::tools::ApprovalMode::Human));
-        let review = prompt.review.unwrap();
+        let review = prompt.review.as_ref().unwrap();
         assert_eq!(review.step, "audit--approve");
         assert!(review.question.contains("CHILD_APPROVAL_POLICY"));
         assert_eq!(review.documents[0].name, "audit/scan-a.md");
         assert_eq!(review.documents[0].content, "scan-a");
         assert_eq!(calls.lock().unwrap().requests.len(), 2);
-        runner.answers.send("n".into()).unwrap();
+        runner.answers.send(prompt.reply("n")).unwrap();
         runner
             .finished
             .recv_timeout(Duration::from_secs(5))
@@ -385,9 +385,9 @@ mod tests {
         let retried = script(&mut engine, vec![Ok("assessment-a"), Ok("assessment-b")]);
         let runner = human_run(engine, &s.id);
         let prompt = runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(prompt.review.unwrap().step, "audit--approve");
+        assert_eq!(prompt.review.as_ref().unwrap().step, "audit--approve");
         assert!(retried.lock().unwrap().requests.is_empty());
-        runner.answers.send("y".into()).unwrap();
+        runner.answers.send(prompt.reply("y")).unwrap();
         runner
             .finished
             .recv_timeout(Duration::from_secs(5))
@@ -428,11 +428,14 @@ mod tests {
         let store = crate::store::Store::open(root.path()).unwrap();
         let runner = human_run(engine, &s.id);
         let shown = runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(shown.review.unwrap().documents[0].content, "original-a");
+        assert_eq!(
+            shown.review.as_ref().unwrap().documents[0].content,
+            "original-a"
+        );
         store
             .add_artifact(&s, "audit--scan", "audit/scan-a.md", "REVISED_REPORT")
             .unwrap();
-        runner.answers.send("y".into()).unwrap();
+        runner.answers.send(shown.reply("y")).unwrap();
         runner
             .finished
             .recv_timeout(Duration::from_secs(5))
@@ -449,8 +452,11 @@ mod tests {
         let calls = script(&mut engine, vec![Ok("a"), Ok("b")]);
         let runner = human_run(engine, &s.id);
         let shown = runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_eq!(shown.review.unwrap().documents[0].content, "REVISED_REPORT");
-        runner.answers.send("y".into()).unwrap();
+        assert_eq!(
+            shown.review.as_ref().unwrap().documents[0].content,
+            "REVISED_REPORT"
+        );
+        runner.answers.send(shown.reply("y")).unwrap();
         runner
             .finished
             .recv_timeout(Duration::from_secs(5))
@@ -477,7 +483,7 @@ mod tests {
         let calls = script(&mut engine, vec![Ok("a"), Ok("b")]);
         let store = crate::store::Store::open(root.path()).unwrap();
         let runner = human_run(engine, &s.id);
-        runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        let prompt = runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
         let other = store
             .create("demo", "other execution", &wf.definition.start)
             .unwrap();
@@ -503,13 +509,13 @@ mod tests {
             .iter()
             .any(|e| matches!(e.2.as_str(), "human.approved" | "human.declined")));
         // A late answer from the stopped foreground cannot become a new decision.
-        let _ = runner.answers.send("y".into());
+        let _ = runner.answers.send(prompt.reply("y"));
         let mut engine = Engine::open(root.path()).unwrap();
         let calls = script(&mut engine, vec![Ok("c"), Ok("d")]);
         let fresh = human_run(engine, &s.id);
-        fresh.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        let prompt = fresh.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(calls.lock().unwrap().requests.is_empty());
-        fresh.answers.send("y".into()).unwrap();
+        fresh.answers.send(prompt.reply("y")).unwrap();
         fresh
             .finished
             .recv_timeout(Duration::from_secs(5))

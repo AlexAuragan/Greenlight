@@ -47,3 +47,16 @@ Native read/write grants never expand the selected project root. In particular, 
 ## Automatic project inspection
 
 GL-012's [project inspection profile](46-project-inspection-permissions.md) can authorize a limited read-only argv language without saving a grant. It uses a private filtered view inside Bubblewrap, rather than granting a command-name prefix over the original project. Existing exact grants retain their original sandbox behavior and take precedence over this automatic profile. Unsupported forms still use this document's exact-command approval flow; no wildcard or prefix grant schema is added. `permissions.project_inspection: false` disables the profile, and explicit deny/read-ask policies remain authoritative as described in that reference.
+
+
+## Request-bound TUI replies — 2026-12-09
+
+Implemented on `feat/reviewer-guidance`, pending merge, as a GL-021 prerequisite. Every live TUI prompt has a fresh in-memory request UUID. The foreground sends a typed reply containing that UUID and its decision; the worker accepts it only for the current prompt and only if the decision is valid for that prompt's approval mode.
+
+A delayed or duplicated answer for an earlier command cannot approve a later command. Session/project/global grant confirmation is a separate prompt with a separate UUID: an answer to the original scope request cannot confirm the grant. Unknown/stale identities and unavailable options leave the current request waiting. Stop is rechecked after receiving a reply; a stopped wait returns without recording a grant or user denial. Disconnected channels remain unauthorized.
+
+This applies to tool permission, persistent-grant confirmation, human review and provider retry. The TUI binds its reply to the displayed prompt rather than reconstructing identity from command/model text. UUIDs are private transport metadata; users still see the existing command, scope and decision choices. Terminal input keeps its existing behavior, and permission policies, saved-grant coverage and input-version approval checks remain in force.
+
+Unanswered prompt IDs/replies are not persisted or replayed. A new prompt after resume has a fresh identity. This is the single foreground worker's request/reply binding; it does not create a concurrent child approval router, delegate execution ownership or authorize tool-capable children. Persisting richer answered-decision provenance, including UI action/key source, remains GL-026 work.
+
+Regressions cover a late/duplicate reply while a second command waits, an unavailable decision option, an old reply attempting to confirm a persistent grant, cancellation with an approval reply queued, and actual TUI delivery of the displayed request ID. Existing approval, provider retry, human gate, ownership and permission-failure tests use the same typed transport.

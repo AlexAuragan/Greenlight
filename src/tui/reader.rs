@@ -556,6 +556,7 @@ mod approval_priority_tests {
             finished,
         });
         app.approval = Some(ApprovalPrompt {
+            request_id: uuid::Uuid::new_v4(),
             review: None,
             command: None,
             mode: ApprovalMode::Human,
@@ -584,7 +585,7 @@ mod approval_priority_tests {
             &store,
         )
         .unwrap();
-        assert_eq!(received.try_recv().unwrap(), "y");
+        assert_eq!(received.try_recv().unwrap().answer, "y");
     }
 }
 

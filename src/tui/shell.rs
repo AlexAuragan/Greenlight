@@ -2029,6 +2029,7 @@ mod tests {
             finished,
         });
         app.approval = Some(ApprovalPrompt {
+            request_id: uuid::Uuid::new_v4(),
             review: None,
             command: Some("ls".into()),
             content: "Scope: exact command".into(),
@@ -2117,6 +2118,7 @@ mod tests {
             finished,
         });
         app.approval = Some(ApprovalPrompt {
+            request_id: uuid::Uuid::new_v4(),
             review: None,
             command: None,
             content: "First".into(),
@@ -2196,7 +2198,7 @@ mod tests {
             deny.area.x,
             deny.area.y,
         );
-        assert_eq!(received.try_recv().unwrap(), "n");
+        assert_eq!(received.try_recv().unwrap().answer, "n");
         assert!(app.approval.is_none());
     }
     #[test]

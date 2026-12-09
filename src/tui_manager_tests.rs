@@ -107,6 +107,7 @@ fn manager_job_runs_beside_owner_preserves_text_and_cannot_answer_approvals() {
     let input = request.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(input["text"], original);
     app.approval = Some(ApprovalPrompt {
+        request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
         content: "Synthetic coding approval".into(),
@@ -116,7 +117,10 @@ fn manager_job_runs_beside_owner_preserves_text_and_cannot_answer_approvals() {
     assert!(answers_rx.try_recv().is_err());
     key(&mut app, root.path(), &store, KeyCode::Char('y'));
     assert_eq!(
-        answers_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+        answers_rx
+            .recv_timeout(Duration::from_secs(1))
+            .unwrap()
+            .answer,
         "y"
     );
     app.runner = None;
