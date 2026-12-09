@@ -56,6 +56,7 @@ Use these documents for current behavior. The [indexed backlog](../TODO.md) trac
 
 ## Decisions, future work and validation
 
+- [Executable read agents](64-executable-read-agents.md): explicit child profile, native read authority, addressed permissions, saved action conversations and parent artifact return.
 - [GL-021 completion checklist](63-gl021-completion-plan.md): completed slices, remaining work packages, acceptance criteria and an explicit proposed scope cut.
 - [Settled decisions](16-decision-log.md): rationale and current boundaries, including explicit deferred work.
 - [Project execution coordination](41-project-execution-coordination.md): GL-007 design implemented by GL-028; exclusive workflow/control leases, read-only exceptions, interrupted owners and contextual busy feedback.

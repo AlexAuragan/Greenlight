@@ -1,6 +1,13 @@
 # Code review
 
-Current disposition (2026-12-09): the GL-021 structural cleanup below is implemented on `feat/reviewer-guidance`, pending merge. The earlier sandbox stack is merged into `master`; earlier dated review notes retain their original scope/status.
+## GL-021 executable read-agent review — 2026-12-09
+
+Implemented on `feat/reviewer-guidance`, pending merge. The concrete child runtime reuses the parent supervisor/lease and shared physical-dispatch ledger. `child_agent` owns the fixed profile/action contract and per-child persisted pending-response/draft state. `ChildReader` exposes only native read with the parent's anchored directory, original read policy and a fresh child-scoped approval endpoint; it cannot expose the parent's Engine or process grants. Read workers are joined before scope/ownership release. Child state/result events and checkpoints commit together with rollback of in-memory changes; sibling state is reloaded when replacing one child. Completed reads survive ordinary continuation; an unfinished saved read can repeat only after explicit continuation with fresh authorization. Finish-time guidance clears the pending finish and preserves protocol-shaped assistant history, so a saved finish cannot skip revised inference.
+
+Review limitations remain explicit in the [runtime contract](64-executable-read-agents.md): only one agent step per declared child and only native project read; report-only imports stay tool-free; CLI `ask` refuses concurrent terminal waits; generalized child graphs, richer output/tool-rerun integration and editing/import recovery are still tracked in GL-021. The source-scan drift guard remains conservative. Tests use child-aware responders rather than assuming concurrent response order. A pre-existing pipeline cleanup test now allows startup time in its test deadline; its two-stage cancellation/reaping checks remain intact and include failure diagnostics. Full verification: 660 ordinary tests passed with both default concurrency and four test threads; twelve opt-in tests ignored. Strict all-target Clippy and formatting pass.
+
+
+Current disposition (2026-12-09): GL-021 reviewer guidance, scoped approvals, structural cleanup and executable read agents are implemented on `feat/reviewer-guidance`, pending merge. The earlier sandbox stack is merged into `master`; earlier dated review notes retain their original scope/status.
 
 
 ## GL-021 structural cleanup — 2026-12-09

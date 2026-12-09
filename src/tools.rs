@@ -523,6 +523,34 @@ impl Tools {
         }
         Ok(result)
     }
+    fn read(&mut self, action: &AgentAction) -> Result<String> {
+        let path = action.path.as_deref().context("read path required")?;
+        self.permission("read", path)?;
+        let file = if matches!(path, "." | "./") {
+            self.root.canonicalize()?
+        } else {
+            self.safe_path(path.strip_prefix("./").unwrap_or(path))?
+        };
+        let relative = file
+            .strip_prefix(&self.root)
+            .context("read escapes project root")?;
+        if self.directory.open_dir(relative).is_ok() {
+            return crate::file_discovery::list_anchored(
+                &self.directory,
+                relative,
+                action.input.as_deref(),
+            );
+        }
+        if action
+            .input
+            .as_ref()
+            .is_some_and(|filter| !filter.is_empty())
+        {
+            bail!("read input filters apply to directories, not file contents");
+        }
+        self.directory.read_string(relative, 100_000)
+                    .with_context(||format!("Could not read {path:?}; read only supports regular UTF-8 files up to 100KB; use read path: . to discover project files"))
+    }
     #[cfg(test)]
     pub async fn call(&mut self, action: &AgentAction) -> Result<String> {
         self.call_inner(action, None).await
@@ -592,34 +620,7 @@ impl Tools {
                 self.shell(action.input.as_deref().context("shell input is required")?)
                     .await
             }
-            "read" => {
-                let path = action.path.as_deref().context("read path required")?;
-                self.permission("read", path)?;
-                let file = if matches!(path, "." | "./") {
-                    self.root.canonicalize()?
-                } else {
-                    self.safe_path(path.strip_prefix("./").unwrap_or(path))?
-                };
-                let relative = file
-                    .strip_prefix(&self.root)
-                    .context("read escapes project root")?;
-                if self.directory.open_dir(relative).is_ok() {
-                    return crate::file_discovery::list_anchored(
-                        &self.directory,
-                        relative,
-                        action.input.as_deref(),
-                    );
-                }
-                if action
-                    .input
-                    .as_ref()
-                    .is_some_and(|filter| !filter.is_empty())
-                {
-                    bail!("read input filters apply to directories, not file contents");
-                }
-                self.directory.read_string(relative, 100_000)
-                    .with_context(||format!("Could not read {path:?}; read only supports regular UTF-8 files up to 100KB; use read path: . to discover project files"))
-            }
+            "read" => self.read(action),
 
             "write" => {
                 let path = action.path.as_deref().context("write path required")?;
@@ -712,6 +713,69 @@ impl Tools {
             }
             _ => bail!("unknown tool {tool}"),
         }
+    }
+}
+
+/// A child receives only this adapter, never the parent's mutable Tools.
+/// Process grants belong to this child; persistent read policy remains authoritative.
+pub(crate) struct ChildReader {
+    tools: Tools,
+    context: crate::approval_context::Context,
+}
+impl ChildReader {
+    pub(crate) fn new(
+        parent: &Tools,
+        session: &str,
+        context: crate::approval_context::Context,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Self> {
+        if parent.policies.read == "ask" && !parent.prompts.is_tui() {
+            bail!("Read-agent permission waits require the TUI; use an explicit read allow/deny policy for CLI execution");
+        }
+        let mut policies = parent.policies.clone();
+        policies.shell = "deny".into();
+        policies.write = "deny".into();
+        policies.web = "deny".into();
+        let mut approvals = ApprovalStore::open(&parent.root)?;
+        approvals.bind_session(session)?;
+        let mut tools = Tools {
+            directory: parent.directory.open_dir(Path::new(""))?,
+            root: parent.root.clone(),
+            stop: stop.clone(),
+            policies,
+            approved: HashSet::new(),
+            approvals,
+            decisions: Vec::new(),
+            client: parent.client.clone(),
+            prompts: parent.prompts.clone(),
+            prompt_context: None,
+            user_requested: false,
+        };
+        tools.prompts.bind_context(Some(context.clone()));
+        if let PromptDriver::Tui {
+            stop: endpoint_stop,
+            ..
+        } = &mut tools.prompts
+        {
+            *endpoint_stop = stop;
+        }
+        Ok(Self { tools, context })
+    }
+    pub(crate) fn take_decisions(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.tools.decisions)
+    }
+    pub(crate) fn read(&mut self, action: &AgentAction) -> Result<String> {
+        if !self.context.is_live() || self.tools.stop.load(std::sync::atomic::Ordering::SeqCst) {
+            bail!("Child read context expired or execution stopped");
+        }
+        if action.action != "tool" || action.tool.as_deref() != Some("read") {
+            bail!("This child adapter permits only native project read");
+        }
+        let result = self.tools.read(action);
+        if !self.context.is_live() || self.tools.stop.load(std::sync::atomic::Ordering::SeqCst) {
+            bail!("Child read context expired or execution stopped");
+        }
+        result
     }
 }
 

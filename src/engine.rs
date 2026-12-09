@@ -1945,7 +1945,7 @@ pub(crate) enum Outcome {
     DetectedDeviation(String, String),
 }
 
-fn project_instructions(root: &Path) -> Result<String> {
+pub(crate) fn project_instructions(root: &Path) -> Result<String> {
     for directory in [crate::paths::PROJECT_DIR, crate::paths::LEGACY_PROJECT_DIR] {
         let path = root.join(directory).join("instructions.md");
         match std::fs::symlink_metadata(&path) {

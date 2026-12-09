@@ -65,6 +65,10 @@ pub(crate) fn expand(
                 .context("Missing review child step")?;
             if !visited.insert(current.clone())
                 || !matches!(step.kind.as_str(), "parallel_review" | "human")
+                || step
+                    .review
+                    .as_ref()
+                    .is_some_and(|review| review.tasks.iter().any(|task| task.agent.is_some()))
                 || step.command.is_some()
                 || !step.deviations.is_empty()
                 || (step.kind == "human" && !step.outputs.required.is_empty())

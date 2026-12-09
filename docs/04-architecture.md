@@ -134,11 +134,13 @@ The GL-021 cleanup on `feat/reviewer-guidance` separates human-decision transpor
 | `approval_router` (internal to `approval_prompt`) | Request-ID routing, bounded private mailboxes, prompt liveness and one teardown path that closes outstanding waiters. |
 | `approval_context` | Owning-store context creation, immutable origin metadata, weak owner references and revocable scope guards. |
 | `tools` | Tool policies, saved-grant application and actual project/sandbox/network IO. Its `prompts` endpoint is the explicit human-interaction boundary. |
-| `parallel_review` | Bounded reviewer supervision, frozen request preparation, report/guidance boundary checkpoints and explicit retained/paused outcomes. |
+| `parallel_review` | Bounded child/reviewer scheduling, shared parent ownership, request preparation and atomic report/guidance boundaries. |
+| `child_agent` | Fixed read-agent profile, explicit action validation and per-child pending-response/draft checkpoints; no Engine or execution authority of its own. |
+| `tools::ChildReader` | Narrow native-read adapter using the parent's anchored directory/policy and a child-scoped prompt endpoint, with private process grants. |
 | `reviewer_guidance` | Durable guidance inbox admission and lookup. Ordinary report completion belongs to the supervisor. |
 | `continuation` | Common saved-frame validation and checkpoint persistence. Existing frame/event formats remain compatible. |
 | `review_workflow` | Configuration-time composition of review-only workflows; distinct from executable child orchestration. |
 
 Reviewer checkpoint updates and guidance acknowledgements remain one transaction with in-memory rollback on failure. A guidance pause is a normal supervisor outcome; provider/recording failures retain their error path. Shared and reviewer-specific sources use the same anchored read checks. Large reviewer fixtures live in `parallel_review_tests.rs`, keeping the runtime source readable while preserving existing test identities.
 
-The next implementation milestone remains a real executable child that uses a permitted tool and returns an artifact to its parent. See the [fixed GL-021 checklist](63-gl021-completion-plan.md); this cleanup adds no new completion requirement.
+The subsequent [executable read-agent slice](64-executable-read-agents.md) delivers the real-tool/report-return milestone using these boundaries. Each child owns its messages/pending response/draft in the supervisor frame; it never receives a mutable Engine or parent Tools. Scheduling remains in the supervisor, protocol/state persistence in `child_agent`, and actual read policy/IO behind `ChildReader`. See the [fixed GL-021 checklist](63-gl021-completion-plan.md) for the broader remaining work.

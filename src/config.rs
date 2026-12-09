@@ -498,6 +498,9 @@ pub(crate) fn load_workflow_inner(
                 .as_mut()
                 .context("parallel_review step requires review settings")?;
             review.validate_children()?;
+            if review_child && review.tasks.iter().any(|task| task.agent.is_some()) {
+                bail!("Review-only workflow imports cannot contain executable child agents");
+            }
             for import in review.children.clone() {
                 let child = load_workflow_inner(root, &import.workflow, &ancestry, true)?;
                 let child_step = child

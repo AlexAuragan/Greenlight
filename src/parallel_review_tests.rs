@@ -1131,3 +1131,6 @@ async fn stale_compiled_child_definition_is_refused_before_any_model_dispatch() 
         .finish_execution(&s.id, &owner, result.as_ref().err())
         .unwrap();
 }
+
+#[path = "child_agent_tests.rs"]
+mod executable_children;

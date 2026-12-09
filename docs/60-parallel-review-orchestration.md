@@ -2,6 +2,8 @@
 
 Status: bounded read-only review groups merged into `master`, 2026-12-03; broader subworkflows and parallel editing remain open. This implements the recommended investigation/review-first scope. It does not lift GL-028's one-executor-per-project rule.
 
+Follow-up on `feat/reviewer-guidance`, pending merge: tasks may explicitly declare a separate [executable read-agent profile](64-executable-read-agents.md). The tool-free behavior described below remains the default; review-only imports still reject executable agents.
+
 ## Configure a review group
 
 A workflow can use a `parallel_review` step alongside ordinary agent/human/command steps:
@@ -152,3 +154,7 @@ Each message has 1–8192 bytes and each group attempt accepts at most eight mes
 Version 4 prevents older binaries from silently ignoring pending guidance. New code can read version-3 groups and upgrades them before accepting live guidance/dispatching. Archived version-3 reports remain readable. General tool-capable child steering, executable subworkflows, addressed tool approvals and isolated parallel editing/import policy remain GL-021 work.
 
 Validation uses scripted provider callbacks while execution is live, idle queues, injected acknowledgement failures and real TUI action routing. It covers target/sibling isolation, pre-dispatch delivery, retained-response continuation, schema-3 upgrade, FIFO/count limits, stale/missing/completed targets and no inference when clicking Queue guidance. No paid provider request is needed.
+
+## Executable read-agent follow-up — 2026-12-09
+
+The [bounded runtime](64-executable-read-agents.md) now connects derived child scopes and native project reads to independent, durable child conversations. This implements the first real-tool/report-return milestone; the broader remaining work is tracked only in the [canonical checklist](63-gl021-completion-plan.md). Earlier entries describe their historical report-only scope.

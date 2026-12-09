@@ -45,7 +45,7 @@ impl Store {
             let mut cp = self
                 .pending_continuation(&current, false)?
                 .context("No pending reviewer group")?;
-            if !matches!(cp.schema_version, 3 | 4)
+            if !matches!(cp.schema_version, 3..=5)
                 || current.active_branch != selected.active_branch
                 || cp.branch != current.active_branch
                 || cp.session != current.id
@@ -101,7 +101,7 @@ impl Store {
             }
             self.event(&current,Some(&cp.step),"parallel.review-guidance",&json!({"job":job,"attempt":cp.attempt,"message":message,"source":"user","note":"Queued for this reviewer only; current request unchanged"}).to_string())?;
             // Older binaries must refuse a group with pending control intents.
-            cp.schema_version = 4;
+            cp.schema_version = cp.schema_version.max(4);
             self.save_continuation(&current, &cp)?;
             tx.commit()?;
             Ok(())

@@ -333,6 +333,7 @@ pub fn is_protocol(kind: &str) -> bool {
         kind,
         "continuation.state"
             | "parallel.review-snapshot"
+            | "parallel.child-response"
             | "step.definition"
             | "context.assembled"
             | "model.output"
@@ -554,6 +555,28 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
             "Recorded native write · d opens journal diff",
             Tone::Info,
         ),
+        "parallel.child-tool-requested" | "parallel.child-turn" => {
+            let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+            card(
+                if kind == "parallel.child-tool-requested" {
+                    "Child · read"
+                } else {
+                    "Child progress"
+                },
+                format!(
+                    "{} · {}",
+                    value["job"].as_str().unwrap_or("unknown child"),
+                    if kind == "parallel.child-tool-requested" {
+                        value["action"]["path"].as_str().unwrap_or("project path")
+                    } else {
+                        value["result"]
+                            .as_str()
+                            .unwrap_or("Saved conversation boundary")
+                    }
+                ),
+                Tone::Info,
+            )
+        }
         "parallel.review-guidance" | "parallel.review-guidance-applied" => {
             let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
             card(
@@ -592,6 +615,9 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
                     value["job"].as_str().unwrap_or("unknown reviewer"),
                     if kind == "parallel.review-returned" {
                         "Model-authored advice; not verification"
+                    } else if kind == "parallel.review-started" && value["profile"] == "read-agent"
+                    {
+                        "Read agent · project reads under parent policy"
                     } else if kind == "parallel.review-started" {
                         "Frozen inputs; no tools"
                     } else {

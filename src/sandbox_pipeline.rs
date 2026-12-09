@@ -657,7 +657,9 @@ mod tests {
                 if cancel {
                     Duration::from_secs(3)
                 } else {
-                    Duration::from_millis(30)
+                    // The shared deadline includes starting both supervised stages.
+                    // A 30ms deadline can legitimately expire during launch under suite load.
+                    Duration::from_secs(1)
                 },
             )
             .await
@@ -665,13 +667,16 @@ mod tests {
             .unwrap();
             setter.await.unwrap();
             let text = format!("{error:#}");
-            assert!(text.contains(if cancel {
-                "stopped by user"
-            } else {
-                "deadline"
-            }));
-            assert!(text.contains("Started 2 of 2"));
-            assert!(text.contains("signal: 9"));
+            assert!(
+                text.contains(if cancel {
+                    "stopped by user"
+                } else {
+                    "deadline"
+                }),
+                "{text}"
+            );
+            assert!(text.contains("Started 2 of 2"), "{text}");
+            assert!(text.contains("signal: 9"), "{text}");
         }
     }
     #[tokio::test]

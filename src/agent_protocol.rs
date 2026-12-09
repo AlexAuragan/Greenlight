@@ -93,12 +93,12 @@ mod tests {
     }
     #[test]
     fn every_prompt_example_is_a_separate_accepted_mapping() {
-        let examples = SYSTEM
-            .split("```yaml\n")
-            .skip(1)
+        let examples = [SYSTEM, crate::child_agent::SYSTEM]
+            .into_iter()
+            .flat_map(|prompt| prompt.split("```yaml\n").skip(1))
             .map(|text| text.split("```").next().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(examples.len(), 8);
+        assert_eq!(examples.len(), 11);
         for example in examples {
             crate::tools::parse_action(example).unwrap();
         }

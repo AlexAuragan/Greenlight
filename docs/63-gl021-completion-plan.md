@@ -16,9 +16,17 @@ The original backlog at `6b0db87` said: **“Parallel/subworkflow orchestration 
 | Bounded private reply mailboxes, independent cancellation and FIFO popup expiry | Implemented; pending merge | `4d39469` |
 | Revocable parent/child approval contexts, real workflow binding and requester labels | Implemented; pending merge | `e3388bb` |
 
-The pending implementation follow-ups are on `feat/reviewer-guidance`. A subsequent [structural cleanup](code-review.md#gl-021-structural-cleanup--2026-12-09) separates prompt transport, tool policy and reviewer supervision. Latest implementation validation: **650 ordinary Rust tests passed**, twelve opt-in tests ignored; strict Clippy, formatting and locked offline build passed. That validates the implemented slices; it does not demonstrate executable child workflows.
+The pending implementation follow-ups are on `feat/reviewer-guidance`. A subsequent [structural cleanup](code-review.md#gl-021-structural-cleanup--2026-12-09) separates prompt transport, tool policy and reviewer supervision. Cleanup validation: **650 ordinary Rust tests passed**, twelve opt-in tests ignored; strict Clippy, formatting and locked offline build passed. That validates the implemented slices; it does not demonstrate executable child workflows.
 
 - [ ] Review and merge the implemented follow-ups and cleanup as a coherent increment. This documentation pass does not perform that merge.
+
+## Executable-child milestone — 2026-12-09
+
+Implemented, pending merge: [declared read agents](64-executable-read-agents.md). A named child runs a real native project read, retains its own action conversation/draft, returns its declared report, and the next parent agent consumes it. Two-child permission waits, selective/parent cancellation, fresh authorization after reopening, saved-read reuse, shared budgets and finish-time guidance are covered by synthetic acceptance. The parent keeps the sole project lease. Existing review-only workflow imports still reject executable agents.
+
+- [x] Deliver the first real-tool/returned-artifact/parent-consumption milestone in B + C.
+- [x] Exercise two read-agent children with independent conversations and permission waits.
+- [ ] Generalize this single-agent read profile to the remaining declared child workflow/step combinations and complete the packages below. Their unchecked boxes continue to describe the full acceptance requirement; this milestone does not close GL-021.
 
 ## Remaining work under the current expanded scope
 
@@ -36,9 +44,9 @@ These are fixed work packages. A newly discovered prerequisite belongs under one
 ### GL21-B — Implement actual child execution
 
 - [ ] Add a runtime child boundary with independent child run/attempt/step state and coding/tool conversations. Do not clone the parent's mutable Engine/frame or merely relax the review-import validator.
-- [ ] Run a declared child agent through a real permitted tool call, produce an artifact and return its declared outputs to the parent. Namespace identities and preserve exact output provenance.
+- [x] Run a declared child agent through a real permitted tool call, produce an artifact and return its declared outputs to the parent. Namespace identities and preserve exact output provenance. Implemented for the single-agent read profile; broader graphs remain below.
 - [ ] Support the agreed agent/command/human/review step combinations, nested child references and bounded parallel scheduling. Reject unsupported graphs before inference.
-- [ ] Keep all physical model dispatches in the parent's shared usage/budget ledger. Make parent dependencies and required-child barriers explicit; incomplete children cannot produce parent success.
+- [x] Keep all physical model dispatches in the parent's shared usage/budget ledger. Make parent dependencies and required-child barriers explicit; incomplete children cannot produce parent success. Covered for declared read agents.
 
 **Acceptance:** a scripted model drives an executable child, which reads project evidence through its actual tool adapter and returns an artifact consumed by the parent. A two-child case proves real overlap and independent state.
 
@@ -92,8 +100,8 @@ This is in the **current expanded backlog**, although the original one-line GL-0
 ## Implementation order and the next visible milestone
 
 1. Review/merge the already-built follow-ups; settle A.
-2. Implement B + C together far enough to deliver **one declared child that makes a real permitted tool call and returns an artifact to its parent**.
-3. Extend that runtime to two children, then complete D + E against real child execution.
+2. **Implemented, pending merge:** B + C now deliver one declared read-agent child making a real permitted tool call and returning an artifact consumed by its parent.
+3. Two read-agent children are covered. Next, complete the generalized child contract/runtime and D + E against this concrete execution path.
 4. Complete F if it remains in GL-021.
 5. Complete G and close the agreed scope.
 

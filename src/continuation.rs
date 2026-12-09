@@ -196,6 +196,13 @@ impl Engine {
             .any(|step| step.kind == "parallel_review")
         {
             bytes.extend_from_slice(crate::parallel_review::SYSTEM.as_bytes());
+            if definitions.iter().any(|step| {
+                step.review
+                    .as_ref()
+                    .is_some_and(|review| review.tasks.iter().any(|task| task.agent.is_some()))
+            }) {
+                bytes.extend_from_slice(crate::child_agent::SYSTEM.as_bytes());
+            }
         }
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
@@ -249,7 +256,12 @@ impl Engine {
             // Older binaries must refuse new execution frames instead of
             // replaying them with obsolete continuation semantics.
             schema_version: if purpose == "parallel-review" {
-                4
+                if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.is_some()))
+                {
+                    5
+                } else {
+                    4
+                }
             } else if purpose == "coding"
                 && matches!(
                     &frame,
@@ -281,7 +293,7 @@ impl Engine {
         Ok(Some(cp))
     }
     pub(crate) fn validate_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
-        if !matches!(cp.schema_version, 1..=4) {
+        if !matches!(cp.schema_version, 1..=5) {
             bail!("Unsupported saved continuation version; checkpoint retained");
         }
         let current = self.store.session(&s.id)?;

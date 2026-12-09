@@ -1,5 +1,5 @@
 //! Bounded report fan-out under the parent's exclusive project lease.
-//! Reviewers receive immutable messages, never Tools or an approval channel.
+//! Report-only reviewers receive frozen evidence; declared read agents use a constrained adapter.
 use crate::{
     config::{LoadedWorkflow, Step},
     continuation::Frame,
@@ -34,6 +34,8 @@ pub struct Child {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::child_agent::Spec>,
     pub id: String,
     pub prompt: String,
     pub output: String,
@@ -69,6 +71,9 @@ impl Review {
         let mut ids = BTreeSet::new();
         let mut outputs = BTreeSet::new();
         for task in &self.tasks {
+            if let Some(agent) = &task.agent {
+                agent.validate()?;
+            }
             if task.id.is_empty()
                 || task.id.len() > 64
                 || !task
@@ -113,6 +118,8 @@ fn safe_path(path: &str) -> bool {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<crate::child_agent::State>,
     pub id: String,
     pub output: String,
     pub model: String,
@@ -157,16 +164,25 @@ impl Engine {
             .iter_mut()
             .find(|j| j.id == job && j.report.is_none())
             .context("Reviewer changed before guidance boundary")?;
+        let completed_action = target
+            .agent
+            .as_ref()
+            .and_then(|state| state.pending.clone());
+        if response.is_some() {
+            if let Some(agent) = &mut target.agent {
+                agent.pending = None;
+            }
+        }
         if notes.is_empty() {
             target.report = response.map(str::to_owned);
         } else {
             if let Some(response) = response {
                 target
                     .messages
-                    .push(json!({"role":"assistant","content":response}));
+                    .push(json!({"role":"assistant","content":completed_action.as_deref().unwrap_or(response)}));
             }
             for (_, text) in &notes {
-                target.messages.push(json!({"role":"user","content":format!("User guidance for reviewer {job}. Revise the report using the original frozen evidence. You still have no tools or additional authority.\n{text}")}));
+                target.messages.push(json!({"role":"user","content":format!("User guidance for child {job}. Revise the report within your original declared capabilities; this message grants no additional authority.\n{text}")}));
             }
             if serde_json::to_vec(&target.messages)?.len() > self.cfg.session.max_conversation_bytes
             {
@@ -197,6 +213,24 @@ impl Engine {
             ReviewBoundary::Ready
         })
     }
+    async fn review_stopped(
+        &self,
+        s: &Session,
+        owner: &str,
+        run: &str,
+        started: i64,
+    ) -> Result<()> {
+        loop {
+            if self.provider.retry_cancel.load(Ordering::SeqCst) {
+                return Ok::<_, anyhow::Error>(());
+            }
+            let requested:bool=self.store.db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE session=?1 AND branch=?2 AND kind='parallel.review-cancel-requested' AND json_extract(data,'$.owner')=?3 AND json_extract(data,'$.run')=?4 AND id>?5)",rusqlite::params![s.id,s.active_branch,owner,run,started],|r|r.get(0))?;
+            if requested {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    }
     async fn review_job(
         &self,
         s: &Session,
@@ -205,7 +239,7 @@ impl Engine {
         job: &Job,
     ) -> Result<ReviewOutcome> {
         self.checkpoint_review_boundary(s, step, parent_model, &job.id, None)?;
-        let job = match self.frame.borrow().clone() {
+        let mut job = match self.frame.borrow().clone() {
             Frame::ParallelReview { jobs, .. } => jobs
                 .into_iter()
                 .find(|j| j.id == job.id)
@@ -221,60 +255,196 @@ impl Engine {
         let mut provider = self.provider.clone();
         provider.retry_cancel = local.clone();
         provider.live = None;
-        let started_event=self.store.event(s,Some(step),"parallel.review-started",&json!({"job":job.id,"output":job.output,"model":job.model,"owner":owner.token,"attempt":owner.attempt,"run":run}).to_string())?;
-        let call = self.dispatch_prepared_call(
-            s,
-            step,
-            PURPOSE,
-            &job.model,
-            crate::engine::ModelRequest {
-                messages: &job.messages,
-                interaction: None,
-            },
-            &provider,
-        );
-        tokio::pin!(call);
-        let stopping = async {
-            loop {
-                if self.provider.retry_cancel.load(Ordering::SeqCst) {
-                    return Ok::<_, anyhow::Error>(());
-                }
-                let requested:bool=self.store.db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE session=?1 AND branch=?2 AND kind='parallel.review-cancel-requested' AND json_extract(data,'$.owner')=?3 AND json_extract(data,'$.run')=?4 AND id>?5)",rusqlite::params![s.id,s.active_branch,owner.token,run,started_event],|r|r.get(0))?;
-                if requested {
-                    return Ok(());
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        let started_event=self.store.event(s,Some(step),"parallel.review-started",&json!({"job":job.id,"output":job.output,"model":job.model,"owner":owner.token,"attempt":owner.attempt,"run":run,"profile":if job.agent.is_some() { "read-agent" } else { "frozen-report" }}).to_string())?;
+        // Each live child has its own revocable scope and private process grants.
+        let (parent_context, _parent_guard) = self.store.approval_context(s, step)?;
+        let (context, _child_guard) = parent_context.fork(Some(&job.id))?;
+        let mut reader = if job.agent.is_some() {
+            Some(crate::tools::ChildReader::new(
+                &self.tools,
+                &s.id,
+                context.clone(),
+                local.clone(),
+            )?)
+        } else {
+            None
+        };
+        let mut repairs = crate::agent_protocol::Repairs::default();
+        loop {
+            if self.provider.retry_cancel.load(Ordering::SeqCst) || !context.is_live() {
+                bail!(crate::provider_failure::Failure::local(
+                    crate::provider_failure::Kind::Cancelled
+                ));
             }
-        };
-        let result = tokio::select! {
-            biased;
-            signal=stopping=>{
-                local.store(true,Ordering::SeqCst);
-                let result=call.await; // Finish local usage/trace recording; never drop it silently.
-                signal?;
-                result
-            },
-            result=&mut call=>result,
-        };
-        let report = match result {
-            Ok(report) => report,
-            Err(error) => {
+            let saved = job.agent.as_ref().and_then(|state| state.pending.clone());
+            let report = if let Some(raw) = saved {
+                raw
+            } else {
+                let call = self.dispatch_prepared_call(
+                    s,
+                    step,
+                    PURPOSE,
+                    &job.model,
+                    crate::engine::ModelRequest {
+                        messages: &job.messages,
+                        interaction: None,
+                    },
+                    &provider,
+                );
+                tokio::pin!(call);
+                let result = tokio::select! {
+                    biased;
+                    signal=self.review_stopped(s, &owner.token, &run, started_event)=>{
+                        local.store(true,Ordering::SeqCst);
+                        let result=call.await; // Finish local usage/trace recording; never drop it silently.
+                        signal?;
+                        result
+                    },
+                    result=&mut call=>result,
+                };
+                let report = match result {
+                    Ok(report) => report,
+                    Err(error) => {
+                        self.checkpoint_review_boundary(s, step, parent_model, &job.id, None)?;
+                        return Err(error).with_context(|| format!("Review {} failed", job.id));
+                    }
+                };
+                report
+            };
+            if local.load(Ordering::SeqCst)
+                || self.provider.retry_cancel.load(Ordering::SeqCst)
+                || !context.is_live()
+            {
+                bail!(crate::provider_failure::Failure::local(
+                    crate::provider_failure::Kind::Cancelled
+                ));
+            }
+            if report.len() > self.cfg.session.max_artifact_bytes {
+                bail!(
+                    "Child {} exceeded the artifact byte limit; result not accepted",
+                    job.id
+                );
+            }
+            if job.agent.is_none() {
+                return Ok(
+                    match self.checkpoint_review_boundary(
+                        s,
+                        step,
+                        parent_model,
+                        &job.id,
+                        Some(&report),
+                    )? {
+                        ReviewBoundary::Ready => ReviewOutcome::PausedForGuidance,
+                        ReviewBoundary::Retained => ReviewOutcome::Retained,
+                    },
+                );
+            }
+            // Retain a completed response before interpreting its read/artifact action.
+            if job.agent.as_ref().unwrap().pending.is_none() {
+                job.agent.as_mut().unwrap().pending = Some(report.clone());
+                self.save_child_turn(
+                    s,
+                    step,
+                    parent_model,
+                    &job,
+                    "parallel.child-response",
+                    json!({"job":job.id,"run":run,"response":report}),
+                )?;
+            }
+            let action =
+                crate::child_agent::parse(&report, &job.output, job.agent.as_ref().unwrap());
+            let valid = action.is_ok();
+            let result = match action {
+                Ok(crate::child_agent::Action::Read(action)) => {
+                    self.store.event(s, Some(step), "parallel.child-tool-requested", &json!({"job":job.id,"run":run,"scope":context.origin().scope_id.to_string(),"action":action}).to_string())?;
+                    let mut adapter = reader.take().context("Missing child reader")?;
+                    // Approval input waits off the async scheduler. Always join it,
+                    // including cancellation, before releasing the parent lease.
+                    let mut task = tokio::task::spawn_blocking(move || {
+                        let result = adapter.read(&action);
+                        (adapter, result)
+                    });
+                    let returned = tokio::select! {
+                        biased;
+                        signal=self.review_stopped(s, &owner.token, &run, started_event)=> {
+                            local.store(true, Ordering::SeqCst);
+                            let returned = task.await?;
+                            signal?;
+                            returned
+                        },
+                        returned=&mut task=>returned?,
+                    };
+                    let mut adapter = returned.0;
+                    for decision in adapter.take_decisions() {
+                        self.store.event(
+                            s,
+                            Some(step),
+                            "permission.decision",
+                            &format!("child {} · {decision}", job.id),
+                        )?;
+                    }
+                    reader = Some(adapter);
+                    if local.load(Ordering::SeqCst) || !context.is_live() {
+                        bail!(crate::provider_failure::Failure::local(
+                            crate::provider_failure::Kind::Cancelled
+                        ));
+                    }
+                    match returned.1 {
+                        Ok(text) => format!("read returned:\n{text}"),
+                        Err(error) => format!("read failed: {error:#}"),
+                    }
+                }
+                Ok(crate::child_agent::Action::Artifact(content)) => {
+                    job.agent.as_mut().unwrap().draft = Some(content);
+                    "Declared report retained as a child draft; use action: finish to return it."
+                        .into()
+                }
+                Ok(crate::child_agent::Action::Finish) => {
+                    let content = job.agent.as_ref().unwrap().draft.as_deref().unwrap();
+                    return Ok(
+                        match self.checkpoint_review_boundary(
+                            s,
+                            step,
+                            parent_model,
+                            &job.id,
+                            Some(content),
+                        )? {
+                            ReviewBoundary::Ready => ReviewOutcome::PausedForGuidance,
+                            ReviewBoundary::Retained => ReviewOutcome::Retained,
+                        },
+                    );
+                }
+                Err(error) => format!(
+                    "Invalid child action: {error:#}. {}",
+                    crate::child_agent::SYSTEM
+                ),
+            };
+            job.messages
+                .push(json!({"role":"assistant","content":report}));
+            job.messages.push(json!({"role":"user","content":result}));
+            job.agent.as_mut().unwrap().pending = None;
+            self.save_child_turn(
+                s,
+                step,
+                parent_model,
+                &job,
+                "parallel.child-turn",
+                json!({"job":job.id,"run":run,"result":result}),
+            )?;
+            if let Some(reason) = repairs.record(valid) {
+                bail!("{reason}");
+            }
+            let attempt = self.store.active_attempt(s, step)?.0;
+            if !self
+                .store
+                .reviewer_guidance(s, step, &attempt, &job.id)?
+                .is_empty()
+            {
                 self.checkpoint_review_boundary(s, step, parent_model, &job.id, None)?;
-                return Err(error).with_context(|| format!("Review {} failed", job.id));
+                return Ok(ReviewOutcome::PausedForGuidance);
             }
-        };
-        if report.len() > self.cfg.session.max_artifact_bytes {
-            bail!(
-                "Review {} exceeded the artifact byte limit; result not accepted",
-                job.id
-            );
+            self.validate_pending_retry(s, PURPOSE)?;
         }
-        Ok(
-            match self.checkpoint_review_boundary(s, step, parent_model, &job.id, Some(&report))? {
-                ReviewBoundary::Ready => ReviewOutcome::PausedForGuidance,
-                ReviewBoundary::Retained => ReviewOutcome::Retained,
-            },
-        )
     }
     pub(crate) async fn parallel_review(
         &self,
@@ -342,14 +512,23 @@ impl Engine {
                     files.push(json!({"path":path,"content":content}));
                 }
 
+                let instructions = if task.agent.is_some() {
+                    crate::engine::project_instructions(&self.root)?
+                } else {
+                    String::new()
+                };
                 let messages = vec![
-                    json!({"role":"system","content":SYSTEM}),
-                    json!({"role":"user","content":json!({"review_job":task.id,"goal":s.goal,"step":step.id,"task":task.prompt,"group_prompt":prompt,"instructions":extra,"files":files,"artifacts":artifacts}).to_string()}),
+                    json!({"role":"system","content":if task.agent.is_some() { crate::child_agent::SYSTEM } else { SYSTEM }}),
+                    json!({"role":"user","content":json!({"review_job":task.id,"output":task.output,"goal":s.goal,"step":step.id,"task":task.prompt,"group_prompt":prompt,"project_instructions":instructions,"instructions":extra,"files":files,"artifacts":artifacts}).to_string()}),
                 ];
                 if serde_json::to_vec(&messages)?.len() > self.cfg.session.max_conversation_bytes {
                     bail!("Review {} exceeds the conversation byte limit", task.id);
                 }
                 jobs.push(Job {
+                    agent: task
+                        .agent
+                        .as_ref()
+                        .map(|_| crate::child_agent::State::default()),
                     id: task.id.clone(),
                     output: task.output.clone(),
                     model: task.model.clone().unwrap_or_else(|| {
@@ -435,10 +614,12 @@ impl Engine {
         if jobs.iter().any(|j| j.report.is_none()) {
             return Ok(None);
         }
-        let summary = format!(
-            "{} model-authored review reports returned; no tools or tests executed by reviewers",
-            jobs.len()
-        );
+        let agents = jobs.iter().filter(|job| job.agent.is_some()).count();
+        let summary = if agents == 0 {
+            format!("{} model-authored review reports returned; no tools or tests executed by reviewers", jobs.len())
+        } else {
+            format!("{} model-authored reports returned ({agents} read-agent children); native reads only, no tests executed by children", jobs.len())
+        };
         let mut bodies = Vec::new();
         for job in &jobs {
             let body = job
@@ -646,7 +827,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if !matches!(cp.schema_version, 3 | 4)
+        if !matches!(cp.schema_version, 3..=5)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE
