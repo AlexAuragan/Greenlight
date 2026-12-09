@@ -73,6 +73,19 @@ impl Store {
         if let Some(state) = &job.agent {
             for completed in &state.completed {
                 out.push_str(&format!("\n## Completed child step · {}\n", completed.step));
+                if let Some(definition) = state.source.as_ref().and_then(|source| {
+                    source
+                        .steps
+                        .iter()
+                        .find(|stage| stage.id == completed.step)?
+                        .definition
+                        .as_ref()
+                }) {
+                    out.push_str(&format!(
+                        "Nested definition: {} / {} · local output {} → {}\n",
+                        definition.workflow, definition.step, definition.output, completed.output
+                    ));
+                }
                 if let Some(decision) = completed.human_approval {
                     out.push_str(&format!(
                         "Human gate · decision event #{decision} · no model request\n"

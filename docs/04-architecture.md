@@ -135,6 +135,7 @@ The GL-021 cleanup on `feat/reviewer-guidance` separates human-decision transpor
 | `approval_context` | Owning-store context creation, immutable origin metadata, weak owner references and revocable scope guards. |
 | `tools` | Tool policies, saved-grant application and actual project/sandbox/network IO. Its `prompts` endpoint is the explicit human-interaction boundary. |
 | `parallel_review` | Bounded child/reviewer scheduling, shared parent ownership, request preparation and atomic report/guidance boundaries. |
+| `child_workflow` | Bounded executable-definition compiler, including sequential nested references, qualified identities and explicit local export/input mapping; separate from review-only configuration imports. |
 | `child_agent` | Declared native-read/tool-free agent profiles, explicit action validation and per-child pending-response/draft checkpoints; no Engine or execution authority of its own. |
 | `child_command` | Fixed configured sandbox stages, scoped exact authorization, saved intent/result boundaries and refusal to replay uncertain effects; no model-command authority. |
 | `child_gate` | Immutable child review snapshots and shared TUI/backend version checks; local reports retain their identity without being published as parent artifacts. |

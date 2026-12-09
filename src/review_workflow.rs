@@ -50,7 +50,8 @@ pub(crate) fn expand(
             .workflow
             .as_deref()
             .context("review_workflow requires workflow: ID")?;
-        let child = config::load_workflow_inner(root, child_id, ancestry, false)?;
+        let child =
+            config::load_workflow_inner(root, child_id, ancestry, config::WorkflowUse::Root)?;
         if child.steps.len() > 16 {
             bail!("Sequential review imports support at most sixteen expanded steps");
         }

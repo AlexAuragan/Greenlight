@@ -2367,3 +2367,6 @@ mod tool_free;
 
 #[path = "child_command_tests.rs"]
 mod commands;
+
+#[path = "nested_child_tests.rs"]
+mod nested;

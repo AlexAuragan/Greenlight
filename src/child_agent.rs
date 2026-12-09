@@ -57,6 +57,13 @@ impl StageKind {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct Definition {
+    pub workflow: String,
+    pub step: String,
+    pub output: String,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Stage {
     #[serde(default, skip_serializing_if = "StageKind::is_agent")]
     pub kind: StageKind,
@@ -67,6 +74,8 @@ pub struct Stage {
     pub inputs: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub definition: Option<Definition>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -81,144 +90,7 @@ pub struct Completed {
     pub model: String,
     pub messages: Vec<Value>,
 }
-/// Resolve a reusable definition without expanding it into parent steps or
-/// granting it independent project ownership. Only bounded acyclic read-agent chains run.
-pub(crate) fn resolve(
-    root: &std::path::Path,
-    ancestors: &[String],
-    task: &mut crate::parallel_review::Task,
-) -> Result<()> {
-    let Some(spec) = &mut task.agent else {
-        return Ok(());
-    };
-    let Some(id) = &spec.workflow else {
-        return Ok(());
-    };
-    if !spec.tools.is_empty() {
-        bail!("Child workflow references cannot override tools; declare the read profile in the child step");
-    }
-    let child = crate::config::load_workflow_inner(root, id, ancestors, false)?;
-    if child.steps.len() > 16 {
-        bail!("Executable child chains support at most sixteen steps");
-    }
-    let mut stages: Vec<Stage> = Vec::new();
-    let mut visited = std::collections::BTreeSet::new();
-    let mut outputs = std::collections::BTreeSet::new();
-    let mut next = Some(child.definition.start.clone());
-    while let Some(current) = next {
-        let step = child
-            .steps
-            .get(&current)
-            .context("Missing executable child entry")?;
-        if !visited.insert(current.clone())
-            || step.id.is_empty()
-            || step.id.len() > 64
-            || !step
-                .id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-            || !matches!(step.kind.as_str(), "agent" | "human" | "command")
-            || (step.kind == "agent"
-                && (step
-                    .tools
-                    .as_ref()
-                    .is_none_or(|tools| !tools.is_empty() && tools != &["read"])
-                    || step.outputs.required.len() != 1))
-            || (step.kind == "human"
-                && (!step.tools.as_deref().unwrap_or(&[]).is_empty()
-                    || !step.outputs.required.is_empty()))
-            || (step.kind == "command"
-                && (step.tools.as_deref() != Some(&["shell".to_owned()])
-                    || step.outputs.required.len() != 1
-                    || step
-                        .command
-                        .as_ref()
-                        .is_none_or(|command| command.trim().is_empty() || command.len() > 8192)))
-            || !matches!(step.verification, Some(crate::config::Verify::None))
-            || (step.kind != "command" && step.command.is_some())
-            || step.workflow.is_some()
-            || step.review.is_some()
-            || !step.deviations.is_empty()
-        {
-            bail!("Executable child workflow {id} requires an acyclic chain of named agent steps with tools: [read] or tools: [], verification: type: none, one declared output per agent step, output-free/tool-free human gates, command steps with tools: [shell], one output and a bounded command, and no deviations");
-        }
-        let local = step.outputs.required.first().cloned().unwrap_or_default();
-        if step.kind != "human"
-            && (!crate::parallel_review::safe_path(&local) || !outputs.insert(local.clone()))
-        {
-            bail!("Executable child outputs must be unique safe artifact names");
-        }
-        let mut inputs = std::collections::BTreeSet::new();
-        for selector in &step.inputs.from {
-            if selector.source == "session" {
-                bail!("Child inputs cannot select session artifacts");
-            }
-            let selected = if selector.source == "previous" { stages.last() }
-                else { stages.iter().find(|earlier| earlier.id == selector.source) }
-                .context("Child inputs must select an earlier child step; no session, external or forward inputs")?;
-            if selected.output.is_empty() {
-                bail!("Human gates do not export reports; select an earlier agent step");
-            }
-            inputs.insert(selected.output.clone());
-        }
-        if step
-            .inputs
-            .required
-            .iter()
-            .any(|name| !inputs.contains(name))
-        {
-            bail!("Required child inputs must be selected from earlier steps");
-        }
-        let prompt = crate::config::render_includes(&step.prompt, root, &child.folder)?;
-        let prompt = format!("Child workflow: {id} · step: {} · local output: {local}\nChild instructions:\n{prompt}\nParent task instructions:\n{}", step.id, task.prompt);
-        if prompt.len() > 8192 {
-            bail!("Each child step prompt supports at most 8192 bytes");
-        }
-        stages.push(Stage {
-            kind: if step.kind == "human" {
-                StageKind::Human
-            } else if step.kind == "command" {
-                StageKind::Command
-            } else if step.tools.as_deref() == Some(&[]) {
-                StageKind::ToolFreeAgent
-            } else {
-                StageKind::Agent
-            },
-            id: step.id.clone(),
-            prompt,
-            output: local.clone(),
-            model: task.model.clone().or_else(|| step.model.clone()),
-            inputs: inputs.into_iter().collect(),
-            command: step.command.clone(),
-        });
-        next = step.transitions.success.clone();
-    }
-    if stages.len() != child.steps.len() {
-        bail!("Executable child workflow contains unreachable steps");
-    }
-    if stages
-        .last()
-        .is_some_and(|stage| matches!(stage.kind, StageKind::Human | StageKind::Command))
-    {
-        bail!(
-            "Executable child chains must finish with an agent report, not a human gate or command"
-        );
-    }
-    let first = stages.first().context("Empty child chain")?;
-    task.prompt = first.prompt.clone();
-    task.model = first.model.clone();
-    spec.resolved = Some(Source {
-        workflow: id.clone(),
-        step: first.id.clone(),
-        output: first.output.clone(),
-        steps: if stages.len() > 1 || first.kind == StageKind::ToolFreeAgent {
-            stages
-        } else {
-            Vec::new()
-        },
-    });
-    Ok(())
-}
+pub(crate) use crate::child_workflow::resolve;
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Question {
@@ -299,7 +171,8 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
     match action.action.as_str() {
         "tool" if state.kind() == StageKind::Agent && action.tool.as_deref() == Some("read") => Ok(Action::Read(action)),
         "artifact" if action.name.as_deref() == Some(output)
-            || state.source.as_ref().is_some_and(|source| action.name.as_deref() == Some(&source.output)) => {
+            || state.source.as_ref().is_some_and(|source| action.name.as_deref() == Some(&source.output)
+                || source.steps.get(state.completed.len()).and_then(|stage|stage.definition.as_ref()).is_some_and(|definition|action.name.as_deref()==Some(&definition.output))) => {
             Ok(Action::Artifact(action.content.context("Missing report content")?))
         }
         "finish" if state.draft.is_some() => Ok(Action::Finish),
@@ -373,6 +246,14 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
     for report in &state.completed {
         if next.inputs.contains(&report.output) {
             let mut artifact = serde_json::json!({"name":report.output,"child_step":report.step,"content":report.content});
+            if let Some(definition) = source
+                .steps
+                .iter()
+                .find(|stage| stage.id == report.step)
+                .and_then(|stage| stage.definition.as_ref())
+            {
+                artifact["definition"] = serde_json::to_value(definition)?;
+            }
             if let Some(run) = &report.command {
                 artifact["command"] = serde_json::json!({"request":run.request,"command":run.command,"exit_code":run.result.as_ref().map(|result|result.exit_code)});
             }
@@ -399,6 +280,9 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
     packet["output"] = next.output.clone().into();
     packet["child_workflow"] =
         serde_json::json!({"workflow":source.workflow,"step":source.step,"output":source.output});
+    if let Some(definition) = &next.definition {
+        packet["child_workflow"]["definition"] = serde_json::to_value(definition)?;
+    }
     let system = match next.kind {
         StageKind::ToolFreeAgent => TOOL_FREE_SYSTEM,
         StageKind::Command => crate::child_command::CONTEXT,

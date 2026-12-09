@@ -411,14 +411,22 @@ pub fn load_dotenv(path: &Path) -> Result<()> {
 }
 
 pub fn load_workflow(root: &Path, id: &str) -> Result<LoadedWorkflow> {
-    load_workflow_inner(root, id, &[], false)
+    load_workflow_inner(root, id, &[], WorkflowUse::Root)
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WorkflowUse {
+    Root,
+    ReviewImport,
+    ExecutableChild,
+}
+
 pub(crate) fn load_workflow_inner(
     root: &Path,
     id: &str,
     ancestors: &[String],
-    review_child: bool,
+    usage: WorkflowUse,
 ) -> Result<LoadedWorkflow> {
+    let review_child = usage == WorkflowUse::ReviewImport;
     if ancestors.len() >= 4 || ancestors.iter().any(|parent| parent == id) {
         bail!("Review workflow import cycle or nesting limit exceeded at {id}");
     }
@@ -474,13 +482,21 @@ pub(crate) fn load_workflow_inner(
             "command",
             "parallel_review",
             "review_workflow",
+            "child_workflow",
         ]
         .contains(&step.kind.as_str())
         {
             bail!("unsupported kind for step {name}");
         }
-        if step.workflow.is_some() && step.kind != "review_workflow" {
-            bail!("workflow references require kind: review_workflow");
+        if step.kind == "child_workflow" && usage != WorkflowUse::ExecutableChild {
+            bail!(
+                "child_workflow references are supported only inside executable child definitions"
+            );
+        }
+        if step.workflow.is_some()
+            && !matches!(step.kind.as_str(), "review_workflow" | "child_workflow")
+        {
+            bail!("workflow references require kind: review_workflow, or child_workflow inside an executable child definition");
         }
         if review_child
             && (step.command.is_some()
@@ -505,7 +521,12 @@ pub(crate) fn load_workflow_inner(
                 crate::child_agent::resolve(root, &ancestry, task)?;
             }
             for import in review.children.clone() {
-                let child = load_workflow_inner(root, &import.workflow, &ancestry, true)?;
+                let child = load_workflow_inner(
+                    root,
+                    &import.workflow,
+                    &ancestry,
+                    WorkflowUse::ReviewImport,
+                )?;
                 let child_step = child
                     .steps
                     .get(&child.definition.start)

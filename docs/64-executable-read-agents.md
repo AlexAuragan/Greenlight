@@ -1,6 +1,6 @@
-# Executable child agents — GL-021 bounded read/tool-free runtime
+# Executable child workflows — GL-021 bounded runtime
 
-Implemented on `feat/reviewer-guidance`, pending merge. This is the first tool-capable child slice, not completion of general child workflows or parallel editing. Existing review-only imports remain review-only.
+Implemented on `feat/reviewer-guidance`, pending merge. Declared read/tool-free agents, static commands, human gates and sequential nested references are supported; review groups inside a child and parallel editing remain open. Existing review-only imports remain review-only.
 
 ## Declare a child
 
@@ -70,13 +70,77 @@ outputs:
 Read relevant project files. Return report.md with findings and uncertainty.
 ```
 
-Reusable definitions support **one to sixteen agent/human/command steps in an acyclic success chain**, with `tools: [read]` or `tools: []`, `verification: type: none` and one unique safe artifact output per agent step. Human gates are tool-free and output-free, and the final step must be an agent. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Command stages use the separate static sandbox profile below; agent stages never gain shell tools. Nested executable references and branching remain unsupported; reference resolution also obeys the loader's cycle/depth bounds.
+Reusable definitions support **one to sixteen agent/human/command steps in an acyclic success chain**, with `tools: [read]` or `tools: []`, `verification: type: none` and one unique safe artifact output per agent step. Human gates are tool-free and output-free, and the final step must be an agent. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Command stages use the separate static sandbox profile below; agent stages never gain shell tools. Nested sequential references use the explicit child_workflow contract below. Branching remains unsupported; reference resolution obeys the loader's cycle/depth bounds.
 
 The child receives the supervisor's selected artifacts and project instructions. Its definition's prompt includes resolve relative to the child folder, and the parent's task prompt is appended. Model precedence is task override, child step/workflow defaults, then the existing parent verification-role fallback. Resolution does not expand the child into parent steps or copy the parent's Engine: execution still uses the independent child state and constrained read adapter.
 
 For a single-step definition, the local export `report.md` maps only to this task's parent export `investigation.md`. The child can use either its local declared name or the supplied mapped name; arbitrary names remain rejected. Two instances may reuse the same local filename without overwriting each other. Definition workflow/step/local output are frozen in each child's saved state and visible in the report inspector/history. The conversation packet includes both source provenance and mapped output. A schema **6** checkpoint preserves that provenance and refuses older execution semantics; inline read-agent frames remain schema 5, and schemas 1–5 remain readable for their original cases. Guidance cannot downgrade the schema.
 
 The original fingerprint still includes resolved child instructions/model and workspace evidence. Changing a child definition or included policy refuses saved continuation rather than silently combining the old conversation with a new definition. Reopening retains completed reads and sibling reports; no fresh inference is needed to reconstruct the definition's original provenance.
+
+### Nested reusable executable definitions
+
+Inside an executable child definition, `kind: child_workflow` invokes another declared sequential definition. It is distinct from the existing review-only `review_workflow`/`review.children` imports. The ordinary parent still starts the executable task through `agent: {workflow: inspect}`.
+
+```yaml
+# workflows/inspect/workflow.yaml
+id: inspect
+title: Reuse an evidence collector
+start: delegate
+steps: [delegate]
+defaults:
+  tools: []
+  verification: {type: none}
+```
+
+```yaml
+# workflows/inspect/delegate.md
+---
+id: delegate
+kind: child_workflow
+workflow: gather-evidence
+tools: []
+outputs:
+  required: [investigation.md]
+---
+Collect cited evidence and state uncertainty.
+```
+
+```yaml
+# workflows/gather-evidence/workflow.yaml
+id: gather-evidence
+title: Gather evidence
+start: gather
+steps: [gather]
+defaults:
+  tools: [read]
+  verification: {type: none}
+```
+
+```yaml
+# workflows/gather-evidence/gather.md
+---
+id: gather
+kind: agent
+outputs:
+  required: [report.md]
+---
+Read README.md and register report.md with cited evidence.
+```
+
+The runtime child step is `delegate--gather`. Its local `report.md` maps to the wrapper's `investigation.md`, then to the enclosing task's parent export. Models may use their actual leaf definition's local output name or the supplied mapped output; they cannot register another invocation's report. When a reused definition has intermediate reports, those become private names such as `delegate/evidence.md`. Two invocations of the same definition retain independent conversations, qualified step IDs and reports. Only the enclosing task's final mapped report publishes to the parent, together with all required siblings.
+
+A wrapper requires a 1–16 byte ASCII alphanumeric/hyphen/underscore ID, no tools, command, review settings or deviations, `verification: type: none`, and exactly one safe local output. Its success transition leads to the next outer step. Nested definitions retain the same allowed agent, human, command and child_workflow profiles, and must ultimately end with an agent report. No model can choose a referenced workflow or invent delegation.
+
+Wrapper `inputs.from` selects only earlier outer steps; `previous` refers to the previous logical outer step. The selected reports are common input to every stage in that invocation. Nested steps may additionally select their own earlier local reports, with host mapping to qualified names. A following outer step selects the wrapper by its logical ID and receives only its declared final export, not the nested intermediate reports. Unselected outer/local reports are excluded. Selected report metadata retains original definition workflow, step and local output; command and human-decision provenance is preserved through mapping.
+
+Prompt includes resolve against each definition's own folder. Wrapper instructions accompany its descendant stages; they do not carry into a different invocation. Model precedence is enclosing task override, outer-to-inner wrapper model (including resolved defaults), leaf step/workflow model, then the existing parent-role fallback. Root-child guidance remains addressed to the whole task and follows the existing safe-boundary rules; it is not an invocation-local message channel.
+
+Compilation produces a bounded plan inside the **same executable child runtime**, without expanding steps into the ordinary parent Engine. The fixed parent fan-out (2–4 tasks, at most two concurrent) does not increase. There are no additional nested workers, independent leases or subtree Stop controls. Each actual qualified stage still gets a fresh scoped adapter/approval context; Stop/Continue addresses the enclosing child and preserves its completed invocations. Inspection shows qualified steps and original definition provenance.
+
+The total expanded chain is limited to sixteen actual stages, including command/human stages. Qualified IDs must fit 64 bytes, and expanded prompts fit 8192 UTF-8 bytes. The existing loader permits the parent plus at most three referenced definitions along a path. Cycles, excess depth/expanded length, ID/output collisions, unsafe names, wrapper tool overrides and forward/external inputs are refused before inference. `child_workflow` is accepted only while loading an executable child definition, so validate the enclosing parent workflow; standalone ordinary workflows and review-only imports cannot use it to gain executable authority.
+
+Nested plans require checkpoint **schema 12**. The resolved qualified plan, original leaf provenance, local aliases and included instructions participate in the continuation fingerprint. Reopening retains earlier invocation results and sibling reports; changed referenced definitions or includes refuse continuation. Existing plans without nested references keep their prior schema/fingerprint encoding. Command uncertainty still refuses replay; the supported-host command sandbox smoke remains pending as documented below.
 
 ### Declared sandbox command stages
 

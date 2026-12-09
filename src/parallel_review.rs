@@ -866,10 +866,22 @@ impl Engine {
                     ..Default::default()
                 });
                 let system = agent.as_ref().map_or(SYSTEM, |state| state.system());
-                let messages = vec![
+                let mut messages = vec![
                     json!({"role":"system","content":system}),
                     json!({"role":"user","content":json!({"review_job":task.id,"output":task.agent.as_ref().and_then(|agent| agent.resolved.as_ref()).filter(|source| !source.steps.is_empty()).map_or(task.output.as_str(), |source| source.output.as_str()),"child_workflow":task.agent.as_ref().and_then(|agent| agent.resolved.as_ref()).map(|source| json!({"workflow":source.workflow,"step":source.step,"output":source.output})),"goal":s.goal,"step":step.id,"task":task.prompt,"group_prompt":prompt,"project_instructions":instructions,"instructions":extra,"files":files,"artifacts":artifacts}).to_string()}),
                 ];
+                if let Some(definition) = agent
+                    .as_ref()
+                    .and_then(|state| state.source.as_ref()?.steps.first()?.definition.as_ref())
+                {
+                    let mut packet: Value = serde_json::from_str(
+                        messages[1]["content"]
+                            .as_str()
+                            .context("Missing child packet")?,
+                    )?;
+                    packet["child_workflow"]["definition"] = serde_json::to_value(definition)?;
+                    messages[1]["content"] = packet.to_string().into();
+                }
                 if serde_json::to_vec(&messages)?.len() > self.cfg.session.max_conversation_bytes {
                     bail!("Review {} exceeds the conversation byte limit", task.id);
                 }
@@ -1105,6 +1117,20 @@ impl Snapshot {
                         out.push_str("Command outcome uncertain. Replay is refused; inspect recorded evidence and sandbox recovery, then start a fresh attempt after resolving uncertainty.\n\n");
                     }
                 }
+                if let Some(definition) = job.agent.as_ref().and_then(|state| {
+                    state
+                        .source
+                        .as_ref()?
+                        .steps
+                        .get(state.completed.len())?
+                        .definition
+                        .as_ref()
+                }) {
+                    out.push_str(&format!(
+                        "Nested definition: {} / {} · local output {}\n\n",
+                        definition.workflow, definition.step, definition.output
+                    ));
+                }
                 if let Some(source) = job.agent.as_ref().and_then(|state| state.source.as_ref()) {
                     out.push_str(&format!(
                         "Definition: {} · step {} · {} → {}\n\n",
@@ -1281,7 +1307,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if !matches!(cp.schema_version, 3..=11)
+        if !matches!(cp.schema_version, 3..=12)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE

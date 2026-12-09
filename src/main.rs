@@ -16,6 +16,7 @@ mod child_command;
 mod child_conversation;
 mod child_gate;
 mod child_question;
+mod child_workflow;
 mod config;
 mod continuation;
 mod conversation_dump;
