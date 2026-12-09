@@ -70,13 +70,74 @@ outputs:
 Read relevant project files. Return report.md with findings and uncertainty.
 ```
 
-Reusable definitions support **one to sixteen agent/human steps in an acyclic success chain**, with `tools: [read]` or `tools: []`, `verification: type: none` and one unique safe artifact output per agent step. Human gates are tool-free and output-free, and the final step must be an agent. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, commands, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Nested executable references and branching remain unsupported; reference resolution also obeys the loader's cycle/depth bounds.
+Reusable definitions support **one to sixteen agent/human/command steps in an acyclic success chain**, with `tools: [read]` or `tools: []`, `verification: type: none` and one unique safe artifact output per agent step. Human gates are tool-free and output-free, and the final step must be an agent. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Command stages use the separate static sandbox profile below; agent stages never gain shell tools. Nested executable references and branching remain unsupported; reference resolution also obeys the loader's cycle/depth bounds.
 
 The child receives the supervisor's selected artifacts and project instructions. Its definition's prompt includes resolve relative to the child folder, and the parent's task prompt is appended. Model precedence is task override, child step/workflow defaults, then the existing parent verification-role fallback. Resolution does not expand the child into parent steps or copy the parent's Engine: execution still uses the independent child state and constrained read adapter.
 
 For a single-step definition, the local export `report.md` maps only to this task's parent export `investigation.md`. The child can use either its local declared name or the supplied mapped name; arbitrary names remain rejected. Two instances may reuse the same local filename without overwriting each other. Definition workflow/step/local output are frozen in each child's saved state and visible in the report inspector/history. The conversation packet includes both source provenance and mapped output. A schema **6** checkpoint preserves that provenance and refuses older execution semantics; inline read-agent frames remain schema 5, and schemas 1–5 remain readable for their original cases. Guidance cannot downgrade the schema.
 
 The original fingerprint still includes resolved child instructions/model and workspace evidence. Changing a child definition or included policy refuses saved continuation rather than silently combining the old conversation with a new definition. Reopening retains completed reads and sibling reports; no fresh inference is needed to reconstruct the definition's original provenance.
+
+### Declared sandbox command stages
+
+A reusable child may collect project evidence through a fixed host-configured command before a later agent interprets the output. This is a `command` stage, not a shell capability exposed to the child model:
+
+```yaml
+# In the reusable child's workflow.yaml:
+# start: collect
+# steps: [collect, summarize]
+# defaults:
+#   verification: {type: none}
+
+# collect.md
+---
+id: collect
+kind: command
+tools: [shell]
+command: cat README.md
+outputs:
+  required: [command-output.txt]
+transitions:
+  success: summarize
+---
+Collect project evidence without modifying the project.
+```
+
+```yaml
+# summarize.md
+---
+id: summarize
+kind: agent
+tools: []
+verification:
+  type: none
+inputs:
+  required: [command-output.txt]
+  from:
+    - source: previous
+outputs:
+  required: [summary.md]
+---
+Explain the captured output and uncertainties. Do not equate command success with goal completion.
+```
+
+The command must be nonempty and at most 8192 UTF-8 bytes, with exactly `tools: [shell]`, `verification: type: none` and one safe, unique local output. It is literal configuration: model responses, artifacts, guidance and user replies are never substituted into it. A child chain must still end in an agent report. The host command produces no model dispatch, synthetic assistant message or model-token charge. Downstream selected artifacts retain its exact command, request identity, exit code and captured stdout/stderr. Human gates can review this saved evidence like other local reports.
+
+The exact command passes the parent's shell policy and existing exact-command/persistent-grant confirmation flow through a fresh child-stage approval scope. Process grants do not leak to siblings or later stages. Unlike model-issued ordinary project inspection, this profile always uses the explicit shell-policy path; it does not add argument-varying auto-approval. With shell policy `ask`, CLI execution refuses the whole plan before model dispatch and requires an attached TUI. CLI may use an explicitly configured shell allow/deny policy. Every new command execution rechecks authorization; reusing a confirmed successful result performs no new execution or approval.
+
+Execution reuses the ordinary Bubblewrap sandbox: read-only project, hidden private paths, no network/inherited credentials, bounded owned processes and the existing writable build cache. This is not a dependency-installed verification workspace or an isolated writing child. Commands needing project writes, host services or network may fail; there is no host fallback. The host still owns the project lease and waits for owned process cleanup on Stop. Existing quarantine/recovery rules apply if cleanup cannot be confirmed. Captured command text is capped at the smaller of 24,000 bytes and the configured artifact capacity, with UTF-8-safe truncation and a visible marker. Exit status remains separate structured data.
+
+Before execution the supervisor durably saves a unique command intent; after confirmed completion it saves the result. A successful result is reused if transition persistence fails or the app is reopened. A nonzero exit blocks only that child and retains stdout/stderr; explicit selected-child or whole-group continuation retries that command after fresh authorization, preserving completed sibling work. Source/configuration drift still refuses saved continuation, so changed source requires a fresh attempt. No automatic retry loop is introduced.
+
+An intent with no confirmed result—after a crash, execution/cleanup error, cancellation during execution, or failure to save the result—is **uncertain**. Continuation refuses to replay it. The inspector and conversation reader show that state and its request identity. The TUI withholds Continue and explains refusal on its keyboard route; inspect the saved error and sandbox recovery state, resolve uncertainty, then deliberately start a fresh attempt. Uncertainty is not proof the command ran, and a fresh attempt may repeat effects in writable sandbox cache. Stop during permission review records no command intent and can be continued with a fresh permission request.
+
+Any plan containing a command stage requires checkpoint **schema 11** from the outset. The exact command/profile is retained in the resolved plan and continuation fingerprint. Read/tool-free/human plans without commands keep their previous schema and fingerprint. The real sandbox child smoke remains an opt-in supported-host check:
+
+```sh
+cargo test --locked --offline integration_child_command_real_sandbox -- --ignored --nocapture
+```
+
+The cloud run on 2026-12-09 refused execution because Bubblewrap could not set up its UID map (`Read-only file system`); confirmed cleanup and no host fallback were reported. This host restriction does not count as a successful sandbox smoke. A supported-host pass remains required for GL-021 acceptance.
 
 ### Tool-free planning and synthesis stages
 

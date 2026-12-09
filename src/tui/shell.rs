@@ -1022,10 +1022,17 @@ impl App {
                     .jobs()
                     .get(self.details.reviewer_index)
                     .context("No selected reviewer")?;
-                if !snapshot.current || job.report.is_some() {
-                    self.notice =
-                        "Reviewer is historical or already retained; refresh before retrying."
-                            .into();
+                if !snapshot.can_continue(self.details.reviewer_index) {
+                    self.notice = if job
+                        .agent
+                        .as_ref()
+                        .and_then(|state| state.command.as_ref())
+                        .is_some_and(|run| run.result.is_none())
+                    {
+                        "Command outcome uncertain; replay refused. Inspect the conversation and sandbox recovery, then use a fresh attempt.".into()
+                    } else {
+                        "Reviewer is historical, active or already retained; refresh before retrying.".into()
+                    };
                     return Ok(false);
                 }
                 store.ensure_project_available()?;

@@ -77,6 +77,8 @@ impl Store {
                     out.push_str(&format!(
                         "Human gate · decision event #{decision} · no model request\n"
                     ));
+                } else if let Some(run) = &completed.command {
+                    out.push_str(&format!("Declared sandbox command · request {} · no model request\nCommand: {}\nExit code: {:?}\n",run.request,run.command,run.result.as_ref().map(|result|result.exit_code)));
                 } else {
                     out.push_str(&format!(
                         "Model: {}\nLocal report: {}\n",
@@ -108,6 +110,27 @@ impl Store {
                 "Host human gate: the saved context below is not a provider request.
 ",
             );
+        }
+        if let Some(state) = job
+            .agent
+            .as_ref()
+            .filter(|state| state.kind() == crate::child_agent::StageKind::Command)
+        {
+            out.push_str("Host command stage: saved context is not a provider request.\n");
+            if let Some(run) = &state.command {
+                out.push_str(&format!(
+                    "Command request: {}\nCommand: {}\n",
+                    run.request, run.command
+                ));
+                if let Some(result) = &run.result {
+                    out.push_str(&format!(
+                        "Confirmed exit code: {}\n{}\n",
+                        result.exit_code, result.output
+                    ));
+                } else {
+                    out.push_str("UNCERTAIN: intent recorded without a confirmed result. It will not be replayed.\n");
+                }
+            }
         }
         messages(&mut out, &job.messages)?;
         if let Some(state) = &job.agent {

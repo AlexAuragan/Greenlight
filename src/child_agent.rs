@@ -47,6 +47,7 @@ pub enum StageKind {
     #[default]
     Agent,
     ToolFreeAgent,
+    Command,
     Human,
 }
 impl StageKind {
@@ -64,12 +65,16 @@ pub struct Stage {
     pub output: String,
     pub model: Option<String>,
     pub inputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Completed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_approval: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<crate::child_command::Run>,
     pub step: String,
     pub output: String,
     pub content: String,
@@ -112,7 +117,7 @@ pub(crate) fn resolve(
                 .id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-            || !matches!(step.kind.as_str(), "agent" | "human")
+            || !matches!(step.kind.as_str(), "agent" | "human" | "command")
             || (step.kind == "agent"
                 && (step
                     .tools
@@ -122,16 +127,23 @@ pub(crate) fn resolve(
             || (step.kind == "human"
                 && (!step.tools.as_deref().unwrap_or(&[]).is_empty()
                     || !step.outputs.required.is_empty()))
+            || (step.kind == "command"
+                && (step.tools.as_deref() != Some(&["shell".to_owned()])
+                    || step.outputs.required.len() != 1
+                    || step
+                        .command
+                        .as_ref()
+                        .is_none_or(|command| command.trim().is_empty() || command.len() > 8192)))
             || !matches!(step.verification, Some(crate::config::Verify::None))
-            || step.command.is_some()
+            || (step.kind != "command" && step.command.is_some())
             || step.workflow.is_some()
             || step.review.is_some()
             || !step.deviations.is_empty()
         {
-            bail!("Executable child workflow {id} requires an acyclic chain of named agent steps with tools: [read] or tools: [], verification: type: none, one declared output per agent step, output-free/tool-free human gates, and no commands or deviations");
+            bail!("Executable child workflow {id} requires an acyclic chain of named agent steps with tools: [read] or tools: [], verification: type: none, one declared output per agent step, output-free/tool-free human gates, command steps with tools: [shell], one output and a bounded command, and no deviations");
         }
         let local = step.outputs.required.first().cloned().unwrap_or_default();
-        if step.kind == "agent"
+        if step.kind != "human"
             && (!crate::parallel_review::safe_path(&local) || !outputs.insert(local.clone()))
         {
             bail!("Executable child outputs must be unique safe artifact names");
@@ -165,6 +177,8 @@ pub(crate) fn resolve(
         stages.push(Stage {
             kind: if step.kind == "human" {
                 StageKind::Human
+            } else if step.kind == "command" {
+                StageKind::Command
             } else if step.tools.as_deref() == Some(&[]) {
                 StageKind::ToolFreeAgent
             } else {
@@ -175,6 +189,7 @@ pub(crate) fn resolve(
             output: local.clone(),
             model: task.model.clone().or_else(|| step.model.clone()),
             inputs: inputs.into_iter().collect(),
+            command: step.command.clone(),
         });
         next = step.transitions.success.clone();
     }
@@ -183,9 +198,11 @@ pub(crate) fn resolve(
     }
     if stages
         .last()
-        .is_some_and(|stage| stage.kind == StageKind::Human)
+        .is_some_and(|stage| matches!(stage.kind, StageKind::Human | StageKind::Command))
     {
-        bail!("Executable child chains must finish with an agent report, not a human gate");
+        bail!(
+            "Executable child chains must finish with an agent report, not a human gate or command"
+        );
     }
     let first = stages.first().context("Empty child chain")?;
     task.prompt = first.prompt.clone();
@@ -219,6 +236,8 @@ struct AskUser {
 pub struct State {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<crate::child_command::Run>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -238,10 +257,10 @@ impl State {
             .map_or(StageKind::Agent, |stage| stage.kind)
     }
     pub(crate) fn system(&self) -> &'static str {
-        if self.kind() == StageKind::ToolFreeAgent {
-            TOOL_FREE_SYSTEM
-        } else {
-            SYSTEM
+        match self.kind() {
+            StageKind::ToolFreeAgent => TOOL_FREE_SYSTEM,
+            StageKind::Command => crate::child_command::CONTEXT,
+            _ => SYSTEM,
         }
     }
     pub(crate) fn gate(&self) -> Option<&Stage> {
@@ -308,6 +327,18 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
     let mut messages = job.messages.clone();
     let content = if human {
         "Human gate approved".to_owned()
+    } else if source
+        .steps
+        .get(state.completed.len())
+        .is_some_and(|stage| stage.kind == StageKind::Command)
+    {
+        state
+            .command
+            .as_ref()
+            .and_then(|run| run.result.as_ref())
+            .context("Missing confirmed child command result")?
+            .output
+            .clone()
     } else {
         messages.push(serde_json::json!({"role":"assistant","content":state.pending.as_deref().context("Missing finish response")?}));
         state
@@ -318,10 +349,11 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
     };
     state.completed.push(Completed {
         human_approval: approval,
+        command: state.command.clone(),
         step: source.step.clone(),
         output: source.output.clone(),
         content,
-        model: if human {
+        model: if human || state.command.is_some() {
             String::new()
         } else {
             job.model.clone()
@@ -341,6 +373,9 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
     for report in &state.completed {
         if next.inputs.contains(&report.output) {
             let mut artifact = serde_json::json!({"name":report.output,"child_step":report.step,"content":report.content});
+            if let Some(run) = &report.command {
+                artifact["command"] = serde_json::json!({"request":run.request,"command":run.command,"exit_code":run.result.as_ref().map(|result|result.exit_code)});
+            }
             let approvals: Vec<_> = state
                 .completed
                 .iter()
@@ -364,10 +399,10 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
     packet["output"] = next.output.clone().into();
     packet["child_workflow"] =
         serde_json::json!({"workflow":source.workflow,"step":source.step,"output":source.output});
-    let system = if next.kind == StageKind::ToolFreeAgent {
-        TOOL_FREE_SYSTEM
-    } else {
-        SYSTEM
+    let system = match next.kind {
+        StageKind::ToolFreeAgent => TOOL_FREE_SYSTEM,
+        StageKind::Command => crate::child_command::CONTEXT,
+        _ => SYSTEM,
     };
     job.messages = vec![
         serde_json::json!({"role":"system","content":system}),
@@ -377,8 +412,15 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
         job.messages
             .push(serde_json::json!({"role":"user","content":note}));
     }
-    job.model = if next.kind == StageKind::Human {
-        "(human)".into()
+    job.model = if matches!(next.kind, StageKind::Human | StageKind::Command) {
+        format!(
+            "({})",
+            if next.kind == StageKind::Human {
+                "human"
+            } else {
+                "command"
+            }
+        )
     } else {
         next.model
             .clone()
@@ -386,6 +428,7 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
     };
     state.draft = None;
     state.pending = None;
+    state.command = None;
     Ok(true)
 }
 /// Bound retained conversations and report history across the whole child chain.

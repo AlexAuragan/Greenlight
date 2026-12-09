@@ -92,13 +92,7 @@ impl Details {
                     if snapshot.stoppable.get(self.reviewer_index) == Some(&true) {
                         actions.push(StopReviewer);
                     }
-                    if snapshot.current
-                        && snapshot.idle
-                        && snapshot
-                            .jobs()
-                            .get(self.reviewer_index)
-                            .is_some_and(|job| job.report.is_none())
-                    {
+                    if snapshot.can_continue(self.reviewer_index) {
                         actions.push(RetryReviewer);
                     }
                 }

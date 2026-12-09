@@ -280,7 +280,10 @@ impl Engine {
             // Older binaries must refuse new execution frames instead of
             // replaying them with obsolete continuation semantics.
             schema_version: if purpose == "parallel-review" {
-                if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().and_then(|agent| agent.source.as_ref()).is_some_and(|source| source.steps.iter().any(|stage| stage.kind == crate::child_agent::StageKind::ToolFreeAgent))))
+                if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().and_then(|agent| agent.source.as_ref()).is_some_and(|source| source.steps.iter().any(|stage| stage.kind == crate::child_agent::StageKind::Command))))
+                {
+                    11
+                } else if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().and_then(|agent| agent.source.as_ref()).is_some_and(|source| source.steps.iter().any(|stage| stage.kind == crate::child_agent::StageKind::ToolFreeAgent))))
                 {
                     10
                 } else if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().is_some_and(|agent| agent.question.is_some() || !agent.answers.is_empty())))
@@ -332,7 +335,7 @@ impl Engine {
         Ok(Some(cp))
     }
     pub(crate) fn validate_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
-        if !matches!(cp.schema_version, 1..=10) {
+        if !matches!(cp.schema_version, 1..=11) {
             bail!("Unsupported saved continuation version; checkpoint retained");
         }
         let current = self.store.session(&s.id)?;

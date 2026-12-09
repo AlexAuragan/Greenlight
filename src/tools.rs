@@ -716,6 +716,32 @@ impl Tools {
     }
 }
 
+impl Tools {
+    pub(crate) fn scoped_child(
+        parent: &Tools,
+        session: &str,
+        context: &crate::approval_context::Context,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        policies: Permissions,
+    ) -> Result<Self> {
+        let mut approvals = ApprovalStore::open(&parent.root)?;
+        approvals.bind_session(session)?;
+        Ok(Tools {
+            directory: parent.directory.open_dir(Path::new(""))?,
+            root: parent.root.clone(),
+            stop: stop.clone(),
+            policies,
+            approved: HashSet::new(),
+            approvals,
+            decisions: Vec::new(),
+            client: parent.client.clone(),
+            prompts: parent.prompts.scoped(context.clone(), stop),
+            prompt_context: None,
+            user_requested: false,
+        })
+    }
+}
+
 /// A child receives only this adapter, never the parent's mutable Tools.
 /// Process grants belong to this child; persistent read policy remains authoritative.
 pub(crate) struct ChildReader {
@@ -736,21 +762,7 @@ impl ChildReader {
         policies.shell = "deny".into();
         policies.write = "deny".into();
         policies.web = "deny".into();
-        let mut approvals = ApprovalStore::open(&parent.root)?;
-        approvals.bind_session(session)?;
-        let tools = Tools {
-            directory: parent.directory.open_dir(Path::new(""))?,
-            root: parent.root.clone(),
-            stop: stop.clone(),
-            policies,
-            approved: HashSet::new(),
-            approvals,
-            decisions: Vec::new(),
-            client: parent.client.clone(),
-            prompts: parent.prompts.scoped(context.clone(), stop),
-            prompt_context: None,
-            user_requested: false,
-        };
+        let tools = Tools::scoped_child(parent, session, &context, stop, policies)?;
         Ok(Self { tools, context })
     }
     pub(crate) fn take_decisions(&mut self) -> Vec<String> {

@@ -296,15 +296,16 @@ impl Engine {
             ReviewBoundary::Ready
         })
     }
-    async fn review_stopped(
+    pub(crate) async fn review_stopped(
         &self,
         s: &Session,
         owner: &str,
         run: &str,
         started: i64,
+        context: &crate::approval_context::Context,
     ) -> Result<()> {
         loop {
-            if self.provider.retry_cancel.load(Ordering::SeqCst) {
+            if self.provider.retry_cancel.load(Ordering::SeqCst) || !context.is_live() {
                 return Ok::<_, anyhow::Error>(());
             }
             let requested:bool=self.store.db.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE session=?1 AND branch=?2 AND kind='parallel.review-cancel-requested' AND json_extract(data,'$.owner')=?3 AND json_extract(data,'$.run')=?4 AND id>?5)",rusqlite::params![s.id,s.active_branch,owner,run,started],|r|r.get(0))?;
@@ -341,7 +342,7 @@ impl Engine {
         let mut provider = self.provider.clone();
         provider.retry_cancel = local.clone();
         provider.live = None;
-        let started_event=self.store.event(s,Some(step),"parallel.review-started",&json!({"job":job.id,"output":job.output,"model":job.model,"owner":owner.token,"attempt":owner.attempt,"run":run,"source":job.agent.as_ref().and_then(|state| state.source.as_ref()),"profile":match job.agent.as_ref().map(|state| state.kind()) { None => "frozen-report", Some(crate::child_agent::StageKind::Agent) => "read-agent", Some(crate::child_agent::StageKind::ToolFreeAgent) => "tool-free-agent", Some(crate::child_agent::StageKind::Human) => "human" }}).to_string())?;
+        let started_event=self.store.event(s,Some(step),"parallel.review-started",&json!({"job":job.id,"output":job.output,"model":job.model,"owner":owner.token,"attempt":owner.attempt,"run":run,"source":job.agent.as_ref().and_then(|state| state.source.as_ref()),"profile":match job.agent.as_ref().map(|state| state.kind()) { None => "frozen-report", Some(crate::child_agent::StageKind::Agent) => "read-agent", Some(crate::child_agent::StageKind::ToolFreeAgent) => "tool-free-agent", Some(crate::child_agent::StageKind::Human) => "human", Some(crate::child_agent::StageKind::Command) => "command" }}).to_string())?;
         // Each live child has its own revocable scope and private process grants.
         let (parent_context, _parent_guard) = self.store.approval_context(s, step)?;
         let (task_context, _child_guard) = parent_context.fork(Some(&job.id))?;
@@ -411,6 +412,60 @@ impl Engine {
             if job
                 .agent
                 .as_ref()
+                .is_some_and(|state| state.kind() == crate::child_agent::StageKind::Command)
+            {
+                self.child_command(
+                    s,
+                    step,
+                    parent_model,
+                    &mut job,
+                    crate::child_command::Scope {
+                        context: context.clone(),
+                        stop: local.clone(),
+                        owner: &owner.token,
+                        run: &run,
+                        started: started_event,
+                    },
+                )
+                .await?;
+                let fallback = self
+                    .cfg
+                    .model_roles
+                    .verification
+                    .as_deref()
+                    .unwrap_or(parent_model);
+                if !crate::child_agent::advance(&mut job, fallback, None)? {
+                    bail!("Command child stage requires a following agent report");
+                }
+                match self.checkpoint_review_boundary(
+                    s,
+                    step,
+                    parent_model,
+                    &job.id,
+                    ReviewUpdate::Advance {
+                        job: &job,
+                        run: &run,
+                    },
+                )? {
+                    ReviewBoundary::Advanced => {}
+                    ReviewBoundary::Ready => return Ok(ReviewOutcome::PausedForGuidance),
+                    ReviewBoundary::Retained => {
+                        bail!("Unexpected report retention at command advance")
+                    }
+                }
+                self.validate_pending_retry(s, PURPOSE)?;
+                job = match self.frame.borrow().clone() {
+                    Frame::ParallelReview { jobs, .. } => jobs
+                        .into_iter()
+                        .find(|saved| saved.id == job.id)
+                        .context("Missing continued child")?,
+                    _ => bail!("Missing child supervisor"),
+                };
+                continue;
+            }
+            if job
+                .agent
+                .as_ref()
                 .is_some_and(|state| state.gate().is_some())
             {
                 self.validate_pending_retry(s, PURPOSE)?;
@@ -421,7 +476,7 @@ impl Engine {
                 });
                 let decision = tokio::select! {
                     biased;
-                    signal=self.review_stopped(s, &owner.token, &run, started_event)=> {
+                    signal=self.review_stopped(s, &owner.token, &run, started_event, &context)=> {
                         local.store(true, Ordering::SeqCst);
                         let result = wait.await?;
                         signal?;
@@ -490,7 +545,7 @@ impl Engine {
                 tokio::pin!(call);
                 let result = tokio::select! {
                     biased;
-                    signal=self.review_stopped(s, &owner.token, &run, started_event)=>{
+                    signal=self.review_stopped(s, &owner.token, &run, started_event, &context)=>{
                         local.store(true,Ordering::SeqCst);
                         let result=call.await; // Finish local usage/trace recording; never drop it silently.
                         signal?;
@@ -591,7 +646,7 @@ impl Engine {
                     });
                     let returned = tokio::select! {
                         biased;
-                        signal=self.review_stopped(s, &owner.token, &run, started_event)=> {
+                        signal=self.review_stopped(s, &owner.token, &run, started_event, &context)=> {
                             local.store(true, Ordering::SeqCst);
                             let returned = task.await?;
                             signal?;
@@ -733,6 +788,21 @@ impl Engine {
         {
             bail!("Child human gates require an attached TUI for cancellable, addressed decisions");
         }
+        if !self.tools.prompts.is_tui()
+            && self.tools.policies.shell == "ask"
+            && review
+                .tasks
+                .iter()
+                .filter_map(|task| task.agent.as_ref()?.resolved.as_ref())
+                .any(|source| {
+                    source
+                        .steps
+                        .iter()
+                        .any(|stage| stage.kind == crate::child_agent::StageKind::Command)
+                })
+        {
+            bail!("Child command permission waits require an attached TUI; CLI requires explicit shell allow/deny policy");
+        }
         let restored = self.continuation.borrow_mut().take();
         if let Some(cp) = restored {
             if cp.purpose != PURPOSE {
@@ -813,10 +883,14 @@ impl Engine {
                         .and_then(|agent| agent.resolved.as_ref())
                         .is_some_and(|source| {
                             source.steps.first().is_some_and(|stage| {
-                                stage.kind == crate::child_agent::StageKind::Human
+                                matches!(
+                                    stage.kind,
+                                    crate::child_agent::StageKind::Human
+                                        | crate::child_agent::StageKind::Command
+                                )
                             })
                         }) {
-                        "(human)".into()
+                        "(host stage)".into()
                     } else {
                         task.model.clone().unwrap_or_else(|| {
                             self.cfg
@@ -972,6 +1046,18 @@ pub struct Snapshot {
     pub stoppable: Vec<bool>,
 }
 impl Snapshot {
+    pub fn can_continue(&self, selected: usize) -> bool {
+        self.current
+            && self.idle
+            && self.jobs().get(selected).is_some_and(|job| {
+                job.report.is_none()
+                    && !job
+                        .agent
+                        .as_ref()
+                        .and_then(|state| state.command.as_ref())
+                        .is_some_and(|run| run.result.is_none())
+            })
+    }
     pub fn jobs(&self) -> &[Job] {
         match &self.checkpoint.frame {
             Frame::ParallelReview { jobs, .. } => jobs,
@@ -994,8 +1080,30 @@ impl Snapshot {
                     out.push_str(match state.kind() {
                         crate::child_agent::StageKind::Agent => "Current profile: native project read only\n\n",
                         crate::child_agent::StageKind::ToolFreeAgent => "Current profile: no tools · supplied evidence and user replies only\n\n",
+                        crate::child_agent::StageKind::Command => "Current profile: declared sandbox command · no model tools\n\n",
                         crate::child_agent::StageKind::Human => "Current profile: human gate · no model request or tools\n\n",
                     });
+                }
+                if let Some(command) = job.agent.as_ref().and_then(|state| {
+                    state
+                        .source
+                        .as_ref()?
+                        .steps
+                        .get(state.completed.len())?
+                        .command
+                        .as_ref()
+                }) {
+                    out.push_str(&format!("Declared command: {command}\n\n"));
+                }
+                if let Some(run) = job.agent.as_ref().and_then(|state| state.command.as_ref()) {
+                    if let Some(result) = &run.result {
+                        out.push_str(&format!(
+                            "Confirmed command exit: {}\n{}\n\n",
+                            result.exit_code, result.output
+                        ));
+                    } else {
+                        out.push_str("Command outcome uncertain. Replay is refused; inspect recorded evidence and sandbox recovery, then start a fresh attempt after resolving uncertainty.\n\n");
+                    }
                 }
                 if let Some(source) = job.agent.as_ref().and_then(|state| state.source.as_ref()) {
                     out.push_str(&format!(
@@ -1173,7 +1281,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if !matches!(cp.schema_version, 3..=10)
+        if !matches!(cp.schema_version, 3..=11)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE
@@ -1236,6 +1344,29 @@ impl crate::store::Store {
                     "Reply saved · continue child"
                 } else {
                     "Waiting for your reply"
+                }
+            } else if !live
+                && current
+                && job
+                    .agent
+                    .as_ref()
+                    .is_some_and(|agent| agent.command.is_some())
+            {
+                match job
+                    .agent
+                    .as_ref()
+                    .unwrap()
+                    .command
+                    .as_ref()
+                    .unwrap()
+                    .result
+                    .as_ref()
+                {
+                    None => "Command outcome uncertain · replay refused",
+                    Some(result) if result.exit_code == 0 => {
+                        "Command result saved · continue child"
+                    }
+                    Some(_) => "Command failed · continue to retry",
                 }
             } else {
                 match event.as_ref().map(|(kind, _)| *kind) {

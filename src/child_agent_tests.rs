@@ -2364,3 +2364,6 @@ mod recovery;
 
 #[path = "tool_free_child_tests.rs"]
 mod tool_free;
+
+#[path = "child_command_tests.rs"]
+mod commands;

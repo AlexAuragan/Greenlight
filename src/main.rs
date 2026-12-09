@@ -12,6 +12,7 @@ mod artifact_review;
 mod changes;
 mod check_dependencies;
 mod child_agent;
+mod child_command;
 mod child_conversation;
 mod child_gate;
 mod child_question;

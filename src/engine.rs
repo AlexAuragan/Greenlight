@@ -47,6 +47,9 @@ pub struct Engine {
     pub tools: Tools,
     /// The foreground TUI can suspend a failed request and explicitly retry its exact messages.
     pub interactive_provider_retry: bool,
+    #[cfg(test)]
+    pub(crate) child_commands:
+        std::cell::RefCell<std::collections::VecDeque<Result<std::process::Output, String>>>,
 }
 impl Engine {
     pub fn open(root: &Path) -> Result<Self> {
@@ -67,6 +70,8 @@ impl Engine {
             provider,
             tools,
             interactive_provider_retry: false,
+            #[cfg(test)]
+            child_commands: Default::default(),
         })
     }
     pub async fn run_named_check(&mut self, id: &str, name: &str, prepare: bool) -> Result<()> {
@@ -1114,7 +1119,7 @@ impl Engine {
                     .await;
                 // The user selected this saved group, not future review steps.
                 self.review_selection = None;
-                let summary = result.context(crate::provider_failure::ModelCallFailed)?;
+                let summary = result.context("Child workflow execution failed")?;
                 let Some(summary) = summary else {
                     if matches!(&*self.frame.borrow(), crate::continuation::Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().is_some_and(|state| state.question.is_some())))
                     {
