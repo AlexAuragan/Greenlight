@@ -154,6 +154,7 @@ impl Engine {
             self.run_owned(session_id, extra, model_override).await
         }
         .await;
+        self.tools.bind_approval_context(None);
         let cleanup = self
             .store
             .finish_execution(session_id, &owner, result.as_ref().err());
@@ -243,6 +244,13 @@ impl Engine {
             }
             s.status = "running".into();
             self.store.save(&s)?;
+            let _approval_context = if self.tools.is_tui() {
+                let (context, guard) = self.store.approval_context(&s, &step.id)?;
+                self.tools.bind_approval_context(Some(context));
+                Some(guard)
+            } else {
+                None
+            };
             console_println!(self, "\n=== {} / {} ===", s.workflow, step.id);
             let before = match workspace::record(&self.root, &self.store, &s, &step.id, "before") {
                 Ok(recording) => recording,
@@ -323,6 +331,7 @@ impl Engine {
             let already_detected = matches!(&outcome, Ok(Outcome::DetectedDeviation(..)));
             match outcome {
                 Ok(Outcome::Done(summary)) => {
+                    self.tools.expire_approval_context();
                     self.store
                         .event(&s, Some(&step.id), "step.completed", &summary)?;
                     console_println!(self, "[complete] {summary}");
@@ -413,6 +422,7 @@ impl Engine {
                             }
                         }
                     }
+                    self.tools.expire_approval_context();
                     match rule.map(|d| d.action.as_str()) {
                         Some("goto") => {
                             s.current_step = rule.unwrap().target.clone().unwrap();
@@ -446,6 +456,7 @@ impl Engine {
                     }
                 }
                 Err(e) => {
+                    self.tools.expire_approval_context();
                     let msg = format!("{e:#}");
                     self.store.event(&s, Some(&step.id), "step.error", &msg)?;
                     console_eprintln!(self, "[step error] {msg}");
@@ -954,6 +965,7 @@ impl Engine {
     }
 
     async fn block(&self, s: &mut Session, reason: &str, step: &str) -> Result<()> {
+        self.tools.expire_approval_context();
         s.status = "blocked".into();
         self.store.save(s)?;
         self.store.event(s, Some(step), "step.blocked", reason)?;

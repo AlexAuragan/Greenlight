@@ -199,6 +199,18 @@ pub(super) fn draw(
 ) {
     if prompt.mode == ApprovalMode::Human {
         if let Some(review) = &prompt.review {
+            let area = if let Some(origin) = &prompt.origin {
+                let rows =
+                    Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).split(area);
+                frame.render_widget(
+                    Paragraph::new(safe_display(&origin.label()))
+                        .style(Style::default().fg(super::theme::FOCUS)),
+                    rows[0],
+                );
+                rows[1]
+            } else {
+                area
+            };
             checkpoint::draw(frame, app, review, area);
             return;
         }
@@ -228,9 +240,14 @@ pub(super) fn draw(
                     "{} · {}",
                     title.trim(),
                     super::view::fit(
-                        app.session()
-                            .map(|s| s.goal.as_str())
-                            .unwrap_or("Current request"),
+                        &prompt
+                            .origin
+                            .as_ref()
+                            .map(|o| safe_display(&o.label()))
+                            .unwrap_or_else(|| app
+                                .session()
+                                .map(|s| safe_display(&s.goal))
+                                .unwrap_or_else(|| "Current request".into())),
                         40
                     )
                 ))),
@@ -317,6 +334,7 @@ mod tests {
             "",
         ));
         let prompt = ApprovalPrompt {
+            origin: None,
             live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,
@@ -334,7 +352,7 @@ mod tests {
     fn exact_multiline_command_is_emphasized_separately_from_scope() {
         use ratatui::{backend::TestBackend, Terminal};
         let command = "cat something.txt | ./harmful_script.sh\nprintf 'Scope: not a grant'";
-        let prompt=ApprovalPrompt { live:Default::default(), request_id: uuid::Uuid::new_v4(), review: None,
+        let prompt=ApprovalPrompt { origin:None, live:Default::default(), request_id: uuid::Uuid::new_v4(), review: None,
             command:Some(command.into()),mode:ApprovalMode::Persistent,
             content:format!("[approval required: shell]\n{command}\nShell is isolated: read-only project, no network, private HOME.\nScope: this exact command (including arguments and operators).\n[y] once / [n] deny"),
         };
@@ -363,6 +381,7 @@ mod tests {
     #[test]
     fn command_rendering_uses_typed_metadata_and_exposes_terminal_controls() {
         let prompt = ApprovalPrompt {
+            origin: None,
             live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,

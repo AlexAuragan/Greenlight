@@ -12,15 +12,15 @@ use std::{
 };
 
 #[derive(Clone, Debug)]
-pub struct Liveness(Arc<AtomicBool>);
+pub struct Liveness(Arc<AtomicBool>, Option<crate::approval_context::Context>);
 impl Default for Liveness {
     fn default() -> Self {
-        Self(Arc::new(AtomicBool::new(true)))
+        Self(Arc::new(AtomicBool::new(true)), None)
     }
 }
 impl Liveness {
     pub fn is_pending(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.0.load(Ordering::SeqCst) && self.1.as_ref().is_none_or(|context| context.is_live())
     }
     fn expire(&self) {
         self.0.store(false, Ordering::SeqCst);
@@ -116,6 +116,17 @@ impl Router {
         router
     }
     pub(crate) fn register(&self, id: uuid::Uuid, mode: ApprovalMode) -> Result<Pending> {
+        self.register_scoped(id, mode, None)
+    }
+    pub(crate) fn register_scoped(
+        &self,
+        id: uuid::Uuid,
+        mode: ApprovalMode,
+        context: Option<crate::approval_context::Context>,
+    ) -> Result<Pending> {
+        if context.as_ref().is_some_and(|c| !c.is_live()) {
+            bail!("Approval context expired");
+        }
         let mut state = self
             .0
             .lock()
@@ -127,7 +138,7 @@ impl Router {
             bail!("Approval routing supports at most sixteen distinct pending requests");
         }
         let (reply, receiver) = mpsc::sync_channel(1);
-        let live = Liveness::default();
+        let live = Liveness(Arc::new(AtomicBool::new(true)), context);
         state.routes.insert(
             id,
             Route {

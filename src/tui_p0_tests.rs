@@ -91,7 +91,7 @@ fn confirmation_is_visible_at_80x24_and_rejects_enter_repeat_and_global_shortcut
         answers,
         finished,
     });
-    app.approval=Some(ApprovalPrompt { live:Default::default(), request_id: uuid::Uuid::new_v4(), review: None, command: None,content:"ALL native writes in ALL projects\nFuture matching requests may skip prompts.\n[y] save / [n] cancel".into(),mode:ApprovalMode::ConfirmPersistent});
+    app.approval=Some(ApprovalPrompt { origin:None, live:Default::default(), request_id: uuid::Uuid::new_v4(), review: None, command: None,content:"ALL native writes in ALL projects\nFuture matching requests may skip prompts.\n[y] save / [n] cancel".into(),mode:ApprovalMode::ConfirmPersistent});
     let request_id = app.approval.as_ref().unwrap().request_id;
     let rendered = screen(&app);
     assert!(rendered.contains("Confirm persistent grant"));
@@ -267,6 +267,7 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
     let (answers, old_answers) = mpsc::channel();
     let (ft, finished) = mpsc::channel();
     pt.send(ApprovalPrompt {
+        origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
@@ -522,6 +523,7 @@ fn approval_prompt_returns_to_its_owning_session_after_sidebar_navigation() {
     });
     sender
         .send(ApprovalPrompt {
+            origin: None,
             live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,
@@ -737,6 +739,7 @@ fn approval_fifo_keeps_the_current_prompt_and_skips_cancelled_requests() {
         let id = uuid::Uuid::new_v4();
         let request = router.register(id, ApprovalMode::Tool).unwrap();
         pt.send(ApprovalPrompt {
+            origin: None,
             live: request.live.clone(),
             request_id: id,
             review: None,
@@ -771,4 +774,68 @@ fn approval_fifo_keeps_the_current_prompt_and_skips_cancelled_requests() {
         .unwrap();
     assert_eq!(reply.request_id, ids[2]);
     assert_eq!(reply.answer, "n");
+}
+
+#[test]
+fn scoped_approval_labels_identify_the_child_and_expiry_blocks_decisions() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let s = store.create("demo", "goal", "work").unwrap();
+    let owner = store.claim_execution(&s.id, None).unwrap();
+    store
+        .begin_attempt(&s, "work", "fixture", "fixture")
+        .unwrap();
+    let (parent, parent_guard) = store.approval_context(&s, "work").unwrap();
+    for mode in [ApprovalMode::Tool, ApprovalMode::Human] {
+        let (child, child_guard) = parent.fork(Some("security")).unwrap();
+        let (pt, prompts) = mpsc::channel();
+        let (answers, received) = mpsc::channel();
+        let router = crate::approval_router::Router::new(received);
+        let (_ft, finished) = mpsc::channel();
+        let id = uuid::Uuid::new_v4();
+        let pending = router
+            .register_scoped(id, mode, Some(child.clone()))
+            .unwrap();
+        let review = (mode == ApprovalMode::Human).then(|| crate::tools::HumanReview {
+            kind: crate::tools::HumanReviewKind::Checkpoint,
+            session: s.id.clone(),
+            branch: s.active_branch.clone(),
+            step: "work".into(),
+            attempt: child.origin().attempt.clone(),
+            manifest: None,
+            question: "Review child evidence".into(),
+            documents: vec![],
+        });
+        pt.send(ApprovalPrompt {
+            origin: Some(child.origin().clone()),
+            live: pending.live.clone(),
+            request_id: id,
+            review,
+            command: None,
+            content: "Read project evidence".into(),
+            mode,
+        })
+        .unwrap();
+        let mut app = App::new(None);
+        app.runner = Some(Runner {
+            tool_rerun: false,
+            live: None,
+            cancel_retry: None,
+            session_id: None,
+            prompts,
+            answers,
+            finished,
+        });
+        app.tick();
+        assert!(screen(&app).contains("child security"));
+        drop(child_guard);
+        assert!(!app.approval_visible());
+        key(&mut app, &store, root.path(), KeyCode::Char('y'));
+        assert!(pending.receiver.try_recv().is_err());
+        assert!(app.approval.is_none());
+        assert!(app.new_session.is_none());
+        assert!(parent.is_live());
+    }
+    drop(parent_guard);
+    store.finish_execution(&s.id, &owner, None).unwrap();
 }

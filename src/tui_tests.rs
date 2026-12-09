@@ -17,6 +17,7 @@ fn disconnected_worker_expires_approval_and_does_not_replay_it() {
         session_id: None,
     });
     app.approval = Some(ApprovalPrompt {
+        origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
@@ -259,6 +260,7 @@ fn approval_shortcuts_submit_immediately_but_enter_does_not() {
         finished: finish_rx,
     });
     app.approval = Some(ApprovalPrompt {
+        origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
@@ -317,6 +319,7 @@ fn human_approval_rejects_global_scope_and_escape_denies() {
         finished: finish_rx,
     });
     app.approval = Some(ApprovalPrompt {
+        origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
@@ -340,6 +343,7 @@ fn human_approval_rejects_global_scope_and_escape_denies() {
     .unwrap();
     assert_eq!(answer_rx.try_recv().unwrap().answer, "n");
     app.approval = Some(ApprovalPrompt {
+        origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,

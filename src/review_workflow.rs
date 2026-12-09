@@ -359,6 +359,11 @@ mod tests {
         let store = crate::store::Store::open(root.path()).unwrap();
         let runner = human_run(engine, &s.id);
         let prompt = runner.prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        let origin = prompt.origin.as_ref().unwrap();
+        assert_eq!(origin.session, s.id);
+        assert_eq!(origin.branch, s.active_branch);
+        assert_eq!(origin.step, "audit--approve");
+        assert_eq!(origin.attempt, prompt.review.as_ref().unwrap().attempt);
         assert!(matches!(prompt.mode, crate::tools::ApprovalMode::Human));
         let review = prompt.review.as_ref().unwrap();
         assert_eq!(review.step, "audit--approve");

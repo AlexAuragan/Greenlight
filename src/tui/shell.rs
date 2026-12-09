@@ -2029,6 +2029,7 @@ mod tests {
             finished,
         });
         app.approval = Some(ApprovalPrompt {
+            origin: None,
             live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,
@@ -2119,6 +2120,7 @@ mod tests {
             finished,
         });
         app.approval = Some(ApprovalPrompt {
+            origin: None,
             live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,

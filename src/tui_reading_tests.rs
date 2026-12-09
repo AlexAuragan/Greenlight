@@ -197,6 +197,7 @@ fn export_snapshot_is_full_source_and_editor_refuses_an_active_worker() {
     assert!(app.pending_editor.is_none());
     assert!(app.notice.contains("approvals stay available"));
     app.approval = Some(ApprovalPrompt {
+        origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,

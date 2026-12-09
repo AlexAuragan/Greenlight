@@ -57,6 +57,7 @@ pub(crate) struct ProjectRecord {
 /// Constructed only after acquiring the project OS lock. A weak capability in the
 /// owning Store lets native writes reuse this lease, never another Store's lease.
 pub(crate) struct ProjectLease {
+    pub active: std::sync::atomic::AtomicBool,
     _lock: LockGuard,
     pub record: ProjectRecord,
 }
@@ -186,6 +187,7 @@ impl Store {
             .into());
         }
         Ok(Arc::new(ProjectLease {
+            active: std::sync::atomic::AtomicBool::new(true),
             _lock: lock,
             record: ProjectRecord {
                 token: Uuid::new_v4().to_string(),
@@ -201,6 +203,10 @@ impl Store {
         Ok(())
     }
     pub(crate) fn release_project(&self, lease: &ProjectLease) -> Result<()> {
+        // Revoke approval contexts even when cleanup must retain recovery evidence.
+        lease
+            .active
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         crate::sandbox_job::ensure_clean(&self.directory_fd)?;
         if self.db.execute(
             "DELETE FROM project_owner WHERE singleton=1 AND token=?1",
@@ -212,7 +218,8 @@ impl Store {
         Ok(())
     }
     pub(crate) fn check_project(&self, lease: &ProjectLease, s: &Session) -> Result<()> {
-        if lease.record.session != s.id
+        if !lease.active.load(std::sync::atomic::Ordering::SeqCst)
+            || lease.record.session != s.id
             || lease.record.branch != s.active_branch
             || self.session(&s.id)?.active_branch != s.active_branch
             || self

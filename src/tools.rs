@@ -113,6 +113,7 @@ pub struct HumanReview {
 }
 #[derive(Clone, Debug)]
 pub struct ApprovalPrompt {
+    pub origin: Option<crate::approval_context::Origin>,
     pub live: crate::approval_router::Liveness,
     pub request_id: uuid::Uuid,
     pub review: Option<HumanReview>,
@@ -144,6 +145,7 @@ pub enum PromptDriver {
     Tui {
         requests: Sender<ApprovalPrompt>,
         replies: crate::approval_router::Router,
+        scope: Option<crate::approval_context::Context>,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
 }
@@ -178,12 +180,29 @@ impl PromptDriver {
             Self::Tui {
                 requests,
                 replies,
+                scope,
                 stop,
             } => {
                 let request_id = uuid::Uuid::new_v4();
-                let pending = replies.register(request_id, mode)?;
+                let context = scope.as_ref().map(|scope| scope.fork(None)).transpose()?;
+                let binding = context.as_ref().map(|(context, _)| context.clone());
+                let origin = binding.as_ref().map(|context| context.origin().clone());
+                if let (Some(origin), Some(review)) = (&origin, &review) {
+                    if origin.session != review.session
+                        || origin.branch != review.branch
+                        || origin.step != review.step
+                        || origin.attempt != review.attempt
+                    {
+                        bail!("Human review does not match its approval context");
+                    }
+                }
+                let pending = match binding {
+                    Some(context) => replies.register_scoped(request_id, mode, Some(context))?,
+                    None => replies.register(request_id, mode)?,
+                };
                 requests
                     .send(ApprovalPrompt {
+                        origin,
                         live: pending.live.clone(),
                         request_id,
                         review,
@@ -193,6 +212,9 @@ impl PromptDriver {
                     })
                     .context("TUI approval channel closed")?;
                 loop {
+                    if context.as_ref().is_some_and(|(scope, _)| !scope.is_live()) {
+                        bail!("Approval context expired; no decision was recorded");
+                    }
                     if stop.load(std::sync::atomic::Ordering::SeqCst) {
                         bail!("Execution stopped by user while waiting; no approval decision was recorded.");
                     }
@@ -201,6 +223,9 @@ impl PromptDriver {
                         .recv_timeout(std::time::Duration::from_millis(50))
                     {
                         Ok(reply) => {
+                            if context.as_ref().is_some_and(|(scope, _)| !scope.is_live()) {
+                                bail!("Approval context expired; no decision was recorded");
+                            }
                             if stop.load(std::sync::atomic::Ordering::SeqCst) {
                                 bail!("Execution stopped by user while waiting; no approval decision was recorded.");
                             }
@@ -261,8 +286,28 @@ impl Tools {
         self.prompt_driver = PromptDriver::Tui {
             requests,
             replies: crate::approval_router::Router::new(answers),
+            scope: None,
             stop: self.stop.clone(),
         };
+    }
+
+    pub(crate) fn bind_approval_context(
+        &mut self,
+        context: Option<crate::approval_context::Context>,
+    ) {
+        if let PromptDriver::Tui { scope, .. } = &mut self.prompt_driver {
+            *scope = context;
+        }
+    }
+
+    pub(crate) fn expire_approval_context(&self) {
+        if let PromptDriver::Tui {
+            scope: Some(context),
+            ..
+        } = &self.prompt_driver
+        {
+            context.expire();
+        }
     }
 
     pub fn is_tui(&self) -> bool {
@@ -969,6 +1014,7 @@ mod tests {
         let driver = PromptDriver::Tui {
             requests,
             replies: crate::approval_router::Router::new(received),
+            scope: None,
             stop: Default::default(),
         };
         let worker = std::thread::spawn(move || {
@@ -1007,6 +1053,7 @@ mod tests {
         let first = PromptDriver::Tui {
             requests,
             replies: crate::approval_router::Router::new(received),
+            scope: None,
             stop: cancel.clone(),
         };
         let mut second = first.clone();
@@ -1032,6 +1079,57 @@ mod tests {
         answers.send(questions[1].reply("n")).unwrap();
         assert_eq!(b.join().unwrap().unwrap(), "n");
         assert!(!questions[1].live.is_pending());
+    }
+
+    #[test]
+    fn expired_child_context_refuses_matching_reply_without_grant_or_denial() {
+        use std::{sync::mpsc, time::Duration};
+        let root = tempfile::tempdir().unwrap();
+        let store = crate::store::Store::open(root.path()).unwrap();
+        let s = store.create("demo", "goal", "work").unwrap();
+        let owner = store.claim_execution(&s.id, None).unwrap();
+        store
+            .begin_attempt(&s, "work", "fixture", "fixture")
+            .unwrap();
+        let (parent, parent_guard) = store.approval_context(&s, "work").unwrap();
+        let (child, child_guard) = parent.fork(Some("security")).unwrap();
+        let mut tools = Tools::new(root.path().into(), Permissions::default()).unwrap();
+        tools.policies.read = "ask".into();
+        let (requests, prompts) = mpsc::channel();
+        let (answers, received) = mpsc::channel();
+        tools.use_tui(requests, received);
+        tools.bind_approval_context(Some(child));
+        let mismatched = HumanReview {
+            kind: HumanReviewKind::Checkpoint,
+            session: s.id.clone(),
+            branch: s.active_branch.clone(),
+            step: "work".into(),
+            attempt: "different-attempt".into(),
+            manifest: None,
+            question: "Mismatch".into(),
+            documents: vec![],
+        };
+        assert!(tools.ask_review("Mismatch", mismatched).is_err());
+        assert!(prompts.try_recv().is_err());
+        let worker = std::thread::spawn(move || {
+            let result = tools.permission("read", "README.md");
+            (result, tools)
+        });
+        let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        let origin = prompt.origin.as_ref().unwrap();
+        assert_eq!(origin.child.as_deref(), Some("security"));
+        assert_eq!(origin.session, s.id);
+        assert_eq!(origin.branch, s.active_branch);
+        assert_eq!(origin.step, "work");
+        drop(child_guard);
+        assert!(!prompt.live.is_pending());
+        assert!(parent.is_live());
+        answers.send(prompt.reply("y")).unwrap();
+        let (result, tools) = worker.join().unwrap();
+        assert!(result.unwrap_err().to_string().contains("context expired"));
+        assert!(tools.decisions.is_empty());
+        drop(parent_guard);
+        store.finish_execution(&s.id, &owner, None).unwrap();
     }
 
     #[test]

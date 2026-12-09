@@ -257,6 +257,7 @@ fn tiny_approval_cannot_be_accepted_and_resize_keeps_its_request() {
         finished,
     });
     app.approval = Some(ApprovalPrompt {
+        origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
@@ -318,6 +319,7 @@ fn approval_owner_switch_preserves_both_session_drafts() {
         finished,
     });
     pt.send(ApprovalPrompt {
+        origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
@@ -496,6 +498,7 @@ fn artifact_history_closes_after_branch_switch_and_approvals_take_priority() {
         finished,
     });
     pt.send(ApprovalPrompt {
+        origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
@@ -536,6 +539,7 @@ fn retry_cancellation_is_explicit_and_does_not_interfere_with_text_or_approvals(
     assert!(!cancel.load(Ordering::SeqCst));
     key(&mut app, &store, root.path(), KeyCode::Esc);
     app.approval = Some(ApprovalPrompt {
+        origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
