@@ -32,7 +32,7 @@ Investigate before planning changes.
 
 The next ordinary parent `agent` step can require `investigation.md` and `risks.md` using `inputs.required` and `inputs.from: [{source: previous}]`. Outputs are published together only after every required child returns. A stopped/failed child keeps the parent blocked; an incomplete draft is never published as a completed report.
 
-The supervisor's `tools: []` remains required. It does not interpret actions itself. The child declaration grants only its fixed native-read profile, constrained by the parent's configured read policy. Other tool profiles, empty/duplicate lists and executable agents inside `review.children`/`review_workflow` imports are rejected before inference. Reusable single-step definitions are supported as described below; multi-step declarations remain future work.
+The supervisor's `tools: []` remains required. It does not interpret actions itself. The child declaration grants only its fixed native-read profile, constrained by the parent's configured read policy. Other tool profiles, empty/duplicate lists and executable agents inside `review.children`/`review_workflow` imports are rejected before inference. Reusable single-step definitions and bounded sequential read-agent chains are supported as described below.
 
 ## Reusable child workflow definitions
 
@@ -70,13 +70,67 @@ outputs:
 Read relevant project files. Return report.md with findings and uncertainty.
 ```
 
-This first reusable profile requires **one agent step**, `tools: [read]`, `verification: type: none` and exactly one safe artifact output. Independent input selectors, commands, transitions, deviations and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Multi-step child graphs and nested executable references remain unsupported; reference resolution also obeys the loader's cycle/depth bounds.
+Reusable definitions support **one to sixteen agent steps in an acyclic success chain**, with `tools: [read]`, `verification: type: none` and one unique safe artifact output per step. First-step inputs come from the parent task; later steps may explicitly select reports from earlier child steps. Independent/session/forward inputs, commands, deviations, unreachable steps and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Nested executable references and branching remain unsupported; reference resolution also obeys the loader's cycle/depth bounds.
 
 The child receives the supervisor's selected artifacts and project instructions. Its definition's prompt includes resolve relative to the child folder, and the parent's task prompt is appended. Model precedence is task override, child step/workflow defaults, then the existing parent verification-role fallback. Resolution does not expand the child into parent steps or copy the parent's Engine: execution still uses the independent child state and constrained read adapter.
 
-The local export `report.md` maps only to this task's parent export `investigation.md`. The child can use either its local declared name or the supplied mapped name; arbitrary names remain rejected. Two instances may reuse the same local filename without overwriting each other. Definition workflow/step/local output are frozen in each child's saved state and visible in the report inspector/history. The conversation packet includes both source provenance and mapped output. A schema **6** checkpoint preserves that provenance and refuses older execution semantics; inline read-agent frames remain schema 5, and schemas 1–5 remain readable for their original cases. Guidance cannot downgrade the schema.
+For a single-step definition, the local export `report.md` maps only to this task's parent export `investigation.md`. The child can use either its local declared name or the supplied mapped name; arbitrary names remain rejected. Two instances may reuse the same local filename without overwriting each other. Definition workflow/step/local output are frozen in each child's saved state and visible in the report inspector/history. The conversation packet includes both source provenance and mapped output. A schema **6** checkpoint preserves that provenance and refuses older execution semantics; inline read-agent frames remain schema 5, and schemas 1–5 remain readable for their original cases. Guidance cannot downgrade the schema.
 
 The original fingerprint still includes resolved child instructions/model and workspace evidence. Changing a child definition or included policy refuses saved continuation rather than silently combining the old conversation with a new definition. Reopening retains completed reads and sibling reports; no fresh inference is needed to reconstruct the definition's original provenance.
+
+### Sequential steps within a child
+
+The child definition can retain a chain without creating extra parent steps:
+
+```yaml
+# workflows/inspect-project/workflow.yaml
+id: inspect-project
+title: Gather then evaluate
+start: gather
+steps: [gather, evaluate]
+defaults:
+  tools: [read]
+  verification:
+    type: none
+```
+
+```yaml
+# workflows/inspect-project/gather.md front matter
+---
+id: gather
+kind: agent
+outputs:
+  required: [findings.md]
+transitions:
+  success: evaluate
+---
+Read relevant source. Return findings.md with cited evidence.
+```
+
+```yaml
+# workflows/inspect-project/evaluate.md front matter
+---
+id: evaluate
+kind: agent
+inputs:
+  required: [findings.md]
+  from:
+    - source: previous
+outputs:
+  required: [evaluation.md]
+---
+Assess the selected findings and return evaluation.md. Do not claim tests ran.
+```
+
+`source: previous` or an explicit earlier child step ID selects that step's report. Each step has one required output, so `select: all` and `select: required` coincide. Required input names must be selected. Prior local reports do not accumulate implicitly: a third step selecting only the second sees that report, alongside the original inherited parent artifacts, rather than every earlier local report. Each new step gets a separate action conversation and only its current instructions; the frozen future execution plan is not inserted into model context.
+
+Intermediate reports and confirmed conversations stay inside the child's saved state. Only the final report maps to the parent's declared task output; an intermediate step cannot return early under the final parent filename. No report is published to the parent until every required child finishes. Each step uses task model override, then its own step/workflow defaults, then the existing verification-role fallback.
+
+Completing a non-final step saves its report/conversation and the next step's prepared conversation in the same transaction. Guidance admission and this transition decision share that transaction: guidance already queued at finish pauses/revises the current step instead of silently advancing. Applied child guidance follows subsequent child steps without broadening tools. If persistence fails, the saved finish remains pending; reopening can commit the transition without another first-step inference or read. The original fingerprint includes **all** resolved step instructions/models/input mappings, including future steps, so edits cannot silently alter a partially completed child.
+
+A chain uses checkpoint schema **7**. Earlier schemas retain their original semantics. Current workflow/step and completed-step count appear in the child inspector, and transition cards identify the completed and next steps. Child run identity stays stable across steps, while each step gets a new approval scope and private process grants. A first-step Allow for this process answer does not authorize later-step reads. Stop/reopen on a later permission wait retains earlier steps and asks afresh for the unfinished read.
+
+The configured conversation-byte budget bounds the whole retained child chain: frozen plan, completed conversations/reports, active conversation and guidance. The existing per-response/report limits and shared physical-request/session budgets still apply. No productive-turn count cap is added. Command/human/review steps, nested executable children, branching and writing children remain open work.
 
 ## Child protocol and authority
 
@@ -117,7 +171,9 @@ stateDiagram-v2
     SavedResponse --> SavedDraft: declared artifact
     SavedResult --> Inference
     SavedDraft --> Inference
-    SavedResponse --> ReportRetained: finish with draft
+    SavedResponse --> ChildStepSaved: finish non-final step
+    ChildStepSaved --> Inference: independent next-step conversation
+    SavedResponse --> ReportRetained: finish final step with draft
     Inference --> Paused: failure, budget or stop
     ReadWait --> Paused: stop or scope expiry
     Paused --> Prepared: explicit continuation
@@ -126,7 +182,7 @@ stateDiagram-v2
     Published --> ParentNextStep
 ```
 
-Each named child owns its messages, pending completed response and draft inside the supervisor checkpoint. Only that child's state is replaced when a turn commits, preserving concurrent sibling progress. Its live run nonce and parent attempt appear in history. Schema **5** prevents older binaries from executing these conversations with report-only semantics; schemas 1–4 remain readable for their original use cases. A guidance update never downgrades schema 5.
+Each named child owns its messages, pending completed response and draft inside the supervisor checkpoint. Only that child's state is replaced when a turn commits, preserving concurrent sibling progress. Its live run nonce and parent attempt appear in history. Inline agents use schema **5**, reusable single-step definitions schema **6**, and sequential children schema **7**. Older schemas remain readable for their original cases. A guidance update never downgrades the saved execution version.
 
 Completed reads are retained with the next messages and are not repeated on ordinary continuation. If interrupted after saving the model's read action but before saving its result, explicit continuation can repeat that read; permission is requested afresh and no old authorization is restored. Reads have no project mutation to replay. Original workspace/configuration fingerprints remain fixed; drift refuses continuation rather than silently accepting a new baseline. A returned finish response with queued guidance clears its pending action, so continuation actually asks the model to revise instead of accepting the same finish again.
 
@@ -138,4 +194,4 @@ Activity cards identify child reads/progress. The existing Reviewers panel handl
 
 Synthetic provider tests exercise real native reads and parent artifact consumption; simultaneous addressed permissions with reverse answers; independent and parent cancellation; fresh authorization for a saved pending read; retained read/sibling reuse after reopening; shared-budget refusal/continuation; finish-time guidance; private/outside-path refusal and rejected write/shell/wrong-output actions. Existing native-read symlink tests and reviewer ownership/publication tests continue to apply. No paid inference or sandbox execution is needed by this profile.
 
-This completes the next visible milestone in the [canonical checklist](63-gl021-completion-plan.md), not packages A–G as a whole. Multi-step/nested executable child graphs, command/human/check profiles, richer child interaction/recovery coverage and isolated editing/imports remain open. No scope cut has been assumed.
+This completes the next visible milestone in the [canonical checklist](63-gl021-completion-plan.md), not packages A–G as a whole. Nested/branching executable child graphs, command/human/check profiles, richer child interaction/recovery coverage and isolated editing/imports remain open. No scope cut has been assumed.

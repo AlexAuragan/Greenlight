@@ -1,5 +1,10 @@
 # Validation
 
+## GL-021 sequential executable read-agent children — 2026-12-09
+
+Implemented on `feat/reviewer-guidance`, pending merge. Eight new acceptance tests cover independent two/three-step conversations and model selection, declared local report flow/final-only publication, later-step failure/reopening without first-step replay, future-plan drift, atomic transition persistence failure, per-step approval expiry/grant isolation and stopped-read continuation, finish-time guidance carried to later steps, shared budgets and graph/input/length validation. Chains retain schema-7 state and all resolved future definitions in the continuation fingerprint. A transition and concurrent queued-guidance decision share the supervisor's immediate transaction. **671 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. The documented two-step child validates through the built CLI as one parent step, without inference. Scripted providers exercise real native file reads without paid traffic. See the [chain contract](64-executable-read-agents.md#sequential-steps-within-a-child).
+
+
 ## GL-021 reusable executable child definitions — 2026-12-09
 
 Implemented on `feat/reviewer-guidance`, pending merge. Three new acceptance tests cover two runtime instances of one child definition, real native reads, local-to-parent report mapping, model precedence, child-relative prompt includes, saved definition provenance, schema-6 guidance/continuation, retained sibling/read results, changed-include refusal, unsupported profiles/inputs/graphs, tool-override refusal and cycles. **663 ordinary tests pass**, twelve opt-in tests ignored, with locked offline default-concurrency testing. Strict all-target Clippy, formatting and locked offline build pass. The documented reusable definition validates through the built CLI as one parent step, without inference. No paid provider traffic is used. Inline read agents and report-only imports retain their existing contracts. See [configuration and limits](64-executable-read-agents.md#reusable-child-workflow-definitions).

@@ -26,8 +26,9 @@ Implemented, pending merge: [declared read agents](64-executable-read-agents.md)
 
 - [x] Deliver the first real-tool/returned-artifact/parent-consumption milestone in B + C.
 - [x] Exercise two read-agent children with independent conversations and permission waits.
-- [x] Support reusable single-agent child workflow references, child-relative prompt includes, explicit local-to-parent report mapping, model precedence and retained definition provenance. Multi-step executable graphs remain open.
-- [ ] Generalize this single-agent read profile to the remaining declared child workflow/step combinations and complete the packages below. Their unchecked boxes continue to describe the full acceptance requirement; this milestone does not close GL-021.
+- [x] Support reusable single-agent child workflow references, child-relative prompt includes, explicit local-to-parent report mapping, model precedence and retained definition provenance. Bounded sequential read-agent chains are now implemented; broader executable step combinations remain open.
+- [x] Execute bounded sequential read-agent steps within a child, with declared local input selection, independent conversations/models, atomic saved transitions, per-step approval scopes, guidance and later-step continuation. Only the final report is exported to the parent.
+- [ ] Generalize this read-agent chain profile to the remaining declared child workflow/step combinations and complete the packages below. Their unchecked boxes continue to describe the full acceptance requirement; this milestone does not close GL-021.
 
 ## Remaining work under the current expanded scope
 
@@ -45,7 +46,7 @@ These are fixed work packages. A newly discovered prerequisite belongs under one
 ### GL21-B — Implement actual child execution
 
 - [ ] Add a runtime child boundary with independent child run/attempt/step state and coding/tool conversations. Do not clone the parent's mutable Engine/frame or merely relax the review-import validator.
-- [x] Run a declared child agent through a real permitted tool call, produce an artifact and return its declared outputs to the parent. Namespace identities and preserve exact output provenance. Implemented for the single-agent read profile; broader graphs remain below.
+- [x] Run a declared child agent through a real permitted tool call, produce an artifact and return its declared outputs to the parent. Namespace identities and preserve exact output provenance. Implemented for inline agents, reusable definitions and sequential read-agent children; broader step combinations remain below.
 - [ ] Support the agreed agent/command/human/review step combinations, nested child references and bounded parallel scheduling. Reject unsupported graphs before inference.
 - [x] Keep all physical model dispatches in the parent's shared usage/budget ledger. Make parent dependencies and required-child barriers explicit; incomplete children cannot produce parent success. Covered for declared read agents.
 
@@ -102,7 +103,7 @@ This is in the **current expanded backlog**, although the original one-line GL-0
 
 1. Review/merge the already-built follow-ups; settle A.
 2. **Implemented, pending merge:** B + C now deliver one declared read-agent child making a real permitted tool call and returning an artifact consumed by its parent.
-3. Two read-agent children and reusable single-step definitions are covered. The next runtime milestone is sequential steps inside one child, including durable inter-step report flow; then complete the remaining generalized contract/runtime and D + E.
+3. Two read-agent children, reusable definitions and sequential read-agent steps are covered. Next, address child user-input/human gates and the remaining generalized contract/runtime and D + E.
 4. Complete F if it remains in GL-021.
 5. Complete G and close the agreed scope.
 

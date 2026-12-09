@@ -790,3 +790,540 @@ fn reusable_child_rejects_broader_profiles_graphs_and_ambiguous_overrides() {
     )
     .contains("cycle or nesting"));
 }
+
+fn sequential_child(root: &Path) -> std::path::PathBuf {
+    let folder = reusable_child(root, false);
+    let definition = folder.join("workflow.yaml");
+    fs::write(
+        &definition,
+        fs::read_to_string(&definition)
+            .unwrap()
+            .replace("steps: [gather]", "steps: [gather, analyze]"),
+    )
+    .unwrap();
+    let first = folder.join("gather.md");
+    fs::write(
+        &first,
+        fs::read_to_string(&first).unwrap().replace(
+            "kind: agent",
+            "kind: agent\ntransitions:\n  success: analyze",
+        ),
+    )
+    .unwrap();
+    fs::write(folder.join("analyze.md"), "---\nid: analyze\nkind: agent\nmodel: analysis-model\ninputs:\n  required: [report.md]\n  from:\n    - source: previous\noutputs:\n  required: [evaluation.md]\n---\nANALYZE_ONLY_MARKER. Evaluate the gathered report.\n").unwrap();
+    folder
+}
+fn sequential_response(messages: &[Value]) -> std::result::Result<String, String> {
+    if messages[0]["content"] == SYSTEM {
+        return respond(messages);
+    }
+    let packet: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+    let step = packet["child_workflow"]["step"].as_str().unwrap();
+    let actions: Vec<_> = messages
+        .iter()
+        .filter(|m| m["role"] == "assistant")
+        .filter_map(|m| crate::tools::parse_action(m["content"].as_str().unwrap()).ok())
+        .collect();
+    if step == "gather" {
+        assert!(!packet.to_string().contains("ANALYZE_ONLY_MARKER"));
+        assert_eq!(packet["output"], "report.md");
+        if !actions.iter().any(|a| a.action == "tool") {
+            return Ok("action: tool\ntool: read\npath: source.txt".into());
+        }
+        if !actions.iter().any(|a| a.action == "artifact") {
+            assert!(messages.iter().any(|m| m["content"]
+                .as_str()
+                .is_some_and(|s| s.contains("read returned:\nfrozen source"))));
+            return Ok(
+                "action: artifact\nname: report.md\ncontent: GATHERED_MARKER from frozen source"
+                    .into(),
+            );
+        }
+    } else {
+        assert_eq!(step, "analyze");
+        assert_eq!(packet["output"], "evaluation.md");
+        let local: Vec<_> = packet["artifacts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a.get("child_step").is_some())
+            .collect();
+        assert_eq!(local.len(), 1);
+        assert_eq!(local[0]["child_step"], "gather");
+        assert_eq!(local[0]["content"], "GATHERED_MARKER from frozen source");
+        if !actions.iter().any(|a| a.action == "artifact") {
+            return Ok("action: artifact\nname: evaluation.md\ncontent: CHAIN_FINAL based on GATHERED_MARKER".into());
+        }
+    }
+    Ok("action: finish\nsummary: Child step returned".into())
+}
+#[tokio::test]
+async fn sequential_child_passes_local_report_without_expanding_parent_or_publishing_intermediate()
+{
+    let (root, mut engine, s) = fixture();
+    sequential_child(root.path());
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let snapshot = engine.store.reviewer_snapshot(&done).unwrap().unwrap();
+    assert_eq!(snapshot.checkpoint.schema_version, 7);
+    let job = &snapshot.jobs()[0];
+    let state = job.agent.as_ref().unwrap();
+    assert_eq!(state.completed.len(), 1);
+    assert_eq!(state.completed[0].step, "gather");
+    assert_eq!(state.completed[0].model, "child-model");
+    assert_eq!(job.model, "analysis-model");
+    assert_eq!(state.source.as_ref().unwrap().step, "analyze");
+    assert!(snapshot.display(0, true).contains("2 of 2 steps completed"));
+    let reports = engine.store.artifacts(&done, "session").unwrap();
+    assert_eq!(reports.len(), 2);
+    assert!(reports
+        .iter()
+        .any(|a| a.name == "correctness.md" && a.content.contains("CHAIN_FINAL")));
+    assert!(!reports
+        .iter()
+        .any(|a| a.name == "report.md" || a.name == "evaluation.md"));
+    assert_eq!(calls.lock().unwrap().requests.len(), 6);
+    assert_eq!(
+        engine
+            .store
+            .usage_report(&done, Scope::Session)
+            .unwrap()
+            .totals
+            .requests,
+        6
+    );
+    assert_eq!(
+        engine
+            .store
+            .history(&done)
+            .unwrap()
+            .iter()
+            .filter(|e| e.2 == "step.started")
+            .count(),
+        1
+    );
+}
+#[tokio::test]
+async fn sequential_child_reopens_second_step_without_repeating_first_and_refuses_future_plan_drift(
+) {
+    fn fail_second(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] != SYSTEM {
+            let packet: Value =
+                serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+            if packet["child_workflow"]["step"] == "analyze" {
+                return Err("second step fixture failure".into());
+            }
+        }
+        sequential_response(messages)
+    }
+    let (root, mut engine, s) = fixture();
+    let child = sequential_child(root.path());
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(fail_second);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    let cp = engine
+        .store
+        .pending_continuation(&paused, false)
+        .unwrap()
+        .unwrap();
+    let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+        panic!("missing chain")
+    };
+    assert_eq!(jobs[0].agent.as_ref().unwrap().completed.len(), 1);
+    assert_eq!(jobs[0].messages.len(), 2);
+    assert!(jobs[1].report.is_some());
+    let second = child.join("analyze.md");
+    let original = fs::read_to_string(&second).unwrap();
+    fs::write(
+        &second,
+        original.replace("ANALYZE_ONLY_MARKER", "CHANGED_FUTURE_INSTRUCTION"),
+    )
+    .unwrap();
+    let mut reopened = Engine::open(root.path()).unwrap();
+    let calls = script(&mut reopened, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    assert!(reopened.resume_saved(&s.id).await.is_err());
+    assert!(calls.lock().unwrap().requests.is_empty());
+    fs::write(&second, original).unwrap();
+    reopened.resume_saved(&s.id).await.unwrap();
+    let done = reopened.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+    assert_eq!(
+        reopened
+            .store
+            .history(&done)
+            .unwrap()
+            .iter()
+            .filter(|e| e.2 == "parallel.child-tool-requested")
+            .count(),
+        1
+    );
+}
+#[tokio::test]
+async fn sequential_child_transition_failure_rolls_back_and_reuses_saved_finish() {
+    let (root, mut engine, s) = fixture();
+    sequential_child(root.path());
+    engine.store.db.execute_batch("CREATE TRIGGER reject_child_transition BEFORE INSERT ON events WHEN NEW.kind='parallel.child-step-completed' BEGIN SELECT RAISE(ABORT,'fixture transition failure'); END;").unwrap();
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    let cp = engine
+        .store
+        .pending_continuation(&paused, false)
+        .unwrap()
+        .unwrap();
+    let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+        panic!("missing chain")
+    };
+    let state = jobs[0].agent.as_ref().unwrap();
+    assert!(state.completed.is_empty());
+    assert!(state.pending.as_ref().unwrap().contains("action: finish"));
+    assert_eq!(state.source.as_ref().unwrap().step, "gather");
+    assert!(engine
+        .store
+        .artifacts(&paused, "session")
+        .unwrap()
+        .is_empty());
+    engine
+        .store
+        .db
+        .execute_batch("DROP TRIGGER reject_child_transition;")
+        .unwrap();
+    let mut reopened = Engine::open(root.path()).unwrap();
+    let calls = script(&mut reopened, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    reopened.resume_saved(&s.id).await.unwrap();
+    let done = reopened.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+    assert_eq!(
+        reopened
+            .store
+            .history(&done)
+            .unwrap()
+            .iter()
+            .filter(|e| e.2 == "parallel.child-step-completed")
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn sequential_child_approval_scopes_expire_per_step_and_stopped_read_reopens_in_place() {
+    use std::{
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+    fn read_each(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] != SYSTEM {
+            let packet: Value =
+                serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+            if packet["child_workflow"]["step"] == "analyze"
+                && !messages.iter().any(|m| {
+                    m["role"] == "assistant"
+                        && m["content"].as_str().unwrap().contains("tool: read")
+                })
+            {
+                return Ok("action: tool\ntool: read\npath: source.txt".into());
+            }
+        }
+        sequential_response(messages)
+    }
+    let (root, mut engine, s) = fixture();
+    sequential_child(root.path());
+    engine.tools.policies.read = "ask".into();
+    let (requests, prompts) = mpsc::channel();
+    let (answers, replies) = mpsc::channel();
+    engine.tools.use_tui(requests, replies);
+    let path = root.path().to_owned();
+    let id = s.id.clone();
+    let frontend = std::thread::spawn(move || {
+        let first = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            first.origin.as_ref().unwrap().child.as_deref(),
+            Some("correctness/gather")
+        );
+        answers.send(first.reply("a")).unwrap();
+        let second = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!first.live.is_pending());
+        assert_eq!(
+            second.origin.as_ref().unwrap().child.as_deref(),
+            Some("correctness/analyze")
+        );
+        assert_ne!(
+            first.origin.unwrap().scope_id,
+            second.origin.as_ref().unwrap().scope_id
+        );
+        let store = crate::store::Store::open(&path).unwrap();
+        let s = store.session(&id).unwrap();
+        let cp = store.pending_continuation(&s, false).unwrap().unwrap();
+        store
+            .request_reviewer_stop(&s, &cp.id, "correctness")
+            .unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while second.live.is_pending() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        answers.send(second.reply("y")).unwrap(); // Already expired.
+        second.request_id
+    });
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(read_each);
+    engine.run(&s.id, None, None).await.unwrap();
+    let old = frontend.join().unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    let cp = engine
+        .store
+        .pending_continuation(&paused, false)
+        .unwrap()
+        .unwrap();
+    let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+        panic!("missing chain")
+    };
+    assert_eq!(jobs[0].agent.as_ref().unwrap().completed.len(), 1);
+    assert!(jobs[0].agent.as_ref().unwrap().pending.is_some());
+    assert!(jobs[1].report.is_some());
+    let mut reopened = Engine::open(root.path()).unwrap();
+    reopened.tools.policies.read = "ask".into();
+    let (requests, prompts) = mpsc::channel();
+    let (answers, replies) = mpsc::channel();
+    reopened.tools.use_tui(requests, replies);
+    let frontend = std::thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_ne!(prompt.request_id, old);
+        assert_eq!(
+            prompt.origin.as_ref().unwrap().child.as_deref(),
+            Some("correctness/analyze")
+        );
+        answers.send(prompt.reply("y")).unwrap();
+    });
+    let calls = script(&mut reopened, vec![]);
+    calls.lock().unwrap().responder = Some(read_each);
+    reopened
+        .resume_saved_reviewer(&s.id, &cp.id, "correctness")
+        .await
+        .unwrap();
+    frontend.join().unwrap();
+    assert_eq!(reopened.store.session(&s.id).unwrap().status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+}
+#[tokio::test]
+async fn sequential_child_guidance_at_finish_pauses_current_step_then_follows_to_next_step() {
+    use std::{path::PathBuf, sync::OnceLock};
+    static TARGET: OnceLock<Mutex<Option<(PathBuf, String)>>> = OnceLock::new();
+    fn guided(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] != SYSTEM && messages.len() == 6 {
+            let packet: Value =
+                serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+            if packet["child_workflow"]["step"] == "gather" {
+                if let Some((root, id)) = TARGET.get().unwrap().lock().unwrap().take() {
+                    let store = crate::store::Store::open(&root).unwrap();
+                    let s = store.session(&id).unwrap();
+                    let cp = store.pending_continuation(&s, false).unwrap().unwrap();
+                    store
+                        .queue_reviewer_guidance(
+                            &root,
+                            &s,
+                            &cp.id,
+                            "correctness",
+                            "GUIDANCE_CHAIN: cite read evidence throughout",
+                        )
+                        .unwrap();
+                }
+            }
+        }
+        sequential_response(messages)
+    }
+    fn continued(messages: &[Value]) -> std::result::Result<String, String> {
+        assert!(messages
+            .iter()
+            .any(|m| m["role"] == "user"
+                && m["content"].as_str().unwrap().contains("GUIDANCE_CHAIN")));
+        sequential_response(messages)
+    }
+    let (root, mut engine, s) = fixture();
+    sequential_child(root.path());
+    *TARGET.get_or_init(|| Mutex::new(None)).lock().unwrap() =
+        Some((root.path().to_owned(), s.id.clone()));
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(guided);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    let cp = engine
+        .store
+        .pending_continuation(&paused, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cp.schema_version, 7);
+    let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+        panic!("missing chain")
+    };
+    let state = jobs[0].agent.as_ref().unwrap();
+    assert!(state.completed.is_empty());
+    assert!(state.pending.is_none());
+    assert_eq!(state.guidance.len(), 1);
+    let mut reopened = Engine::open(root.path()).unwrap();
+    let calls = script(&mut reopened, vec![]);
+    calls.lock().unwrap().responder = Some(continued);
+    reopened.resume_saved(&s.id).await.unwrap();
+    assert_eq!(reopened.store.session(&s.id).unwrap().status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 3); // Revisit finish, then second artifact/finish.
+}
+#[tokio::test]
+async fn sequential_child_keeps_first_step_when_shared_budget_blocks_second() {
+    let (root, mut engine, s) = fixture();
+    sequential_child(root.path());
+    engine.cfg.budgets.session.requests = Some(4);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(sequential_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    let cp = engine
+        .store
+        .pending_continuation(&paused, false)
+        .unwrap()
+        .unwrap();
+    let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+        panic!("missing chain")
+    };
+    assert_eq!(jobs[0].agent.as_ref().unwrap().completed.len(), 1);
+    assert!(jobs[0].report.is_none());
+    assert_eq!(calls.lock().unwrap().requests.len(), 4);
+    engine.cfg.budgets.session.requests = Some(6);
+    engine.resume_saved(&s.id).await.unwrap();
+    assert_eq!(engine.store.session(&s.id).unwrap().status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 6);
+}
+#[test]
+fn sequential_child_graphs_reject_external_forward_undeclared_and_unreachable_inputs() {
+    let (root, _, _) = fixture();
+    let folder = sequential_child(root.path());
+    let second = folder.join("analyze.md");
+    let valid = fs::read_to_string(&second).unwrap();
+    for (from, to) in [
+        ("source: previous", "source: session"),
+        ("source: previous", "source: analyze"),
+        ("required: [report.md]", "required: [unknown.md]"),
+        ("required: [evaluation.md]", "required: [report.md]"),
+        ("kind: agent", "kind: human"),
+    ] {
+        fs::write(&second, valid.replace(from, to)).unwrap();
+        assert!(
+            crate::config::load_workflow(root.path(), "demo").is_err(),
+            "accepted {to}"
+        );
+    }
+    fs::write(&second, &valid).unwrap();
+    let definition = folder.join("workflow.yaml");
+    let original = fs::read_to_string(&definition).unwrap();
+    fs::write(
+        folder.join("hidden.md"),
+        valid.replace("id: analyze", "id: hidden"),
+    )
+    .unwrap();
+    fs::write(
+        &definition,
+        original.replace("[gather, analyze]", "[gather, analyze, hidden]"),
+    )
+    .unwrap();
+    assert!(crate::config::load_workflow(root.path(), "demo")
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("unreachable"));
+    let ids: Vec<_> = (0..17).map(|i| format!("stage{i}")).collect();
+    fs::write(
+        &definition,
+        format!(
+            "id: inspect\ntitle: Too long\nstart: stage0\nsteps: [{}]\n",
+            ids.join(", ")
+        ),
+    )
+    .unwrap();
+    for (i, id) in ids.iter().enumerate() {
+        let transition = if i < 16 {
+            format!("transitions:\n  success: stage{}\n", i + 1)
+        } else {
+            String::new()
+        };
+        fs::write(folder.join(format!("{id}.md")), format!("---\nid: {id}\nkind: agent\ntools: [read]\nverification:\n  type: none\noutputs:\n  required: [{id}.md]\n{transition}---\nRead only\n")).unwrap();
+    }
+    assert!(crate::config::load_workflow(root.path(), "demo")
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("sixteen"));
+}
+
+#[tokio::test]
+async fn sequential_child_three_steps_receive_only_their_selected_local_inputs() {
+    fn respond_three(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] != SYSTEM {
+            let packet: Value =
+                serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+            if packet["child_workflow"]["step"] == "summarize" {
+                let local: Vec<_> = packet["artifacts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|a| a.get("child_step").is_some())
+                    .collect();
+                assert_eq!(local.len(), 1);
+                assert_eq!(local[0]["name"], "evaluation.md");
+                assert_eq!(local[0]["child_step"], "analyze");
+                assert!(!messages.iter().any(|m| m["role"] == "assistant"
+                    && m["content"].as_str().unwrap().contains("tool: read")));
+                if !messages.iter().any(|m| m["role"] == "assistant") {
+                    return Ok(
+                        "action: artifact\nname: summary.md\ncontent: Final child summary".into(),
+                    );
+                }
+                return Ok("action: finish".into());
+            }
+        }
+        sequential_response(messages)
+    }
+    let (root, mut engine, s) = fixture();
+    let folder = sequential_child(root.path());
+    let definition = folder.join("workflow.yaml");
+    fs::write(
+        &definition,
+        fs::read_to_string(&definition)
+            .unwrap()
+            .replace("[gather, analyze]", "[gather, analyze, summarize]"),
+    )
+    .unwrap();
+    let second = folder.join("analyze.md");
+    fs::write(
+        &second,
+        fs::read_to_string(&second).unwrap().replace(
+            "kind: agent",
+            "kind: agent\ntransitions:\n  success: summarize",
+        ),
+    )
+    .unwrap();
+    fs::write(folder.join("summarize.md"), "---\nid: summarize\nkind: agent\ninputs:\n  required: [evaluation.md]\n  from:\n    - source: analyze\noutputs:\n  required: [summary.md]\n---\nSummarize only the selected evaluation.\n").unwrap();
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(respond_three);
+    engine.run(&s.id, None, None).await.unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let snapshot = engine.store.reviewer_snapshot(&done).unwrap().unwrap();
+    let state = snapshot.jobs()[0].agent.as_ref().unwrap();
+    assert_eq!(state.completed.len(), 2);
+    assert_eq!(state.source.as_ref().unwrap().step, "summarize");
+    assert_eq!(
+        snapshot.jobs()[0].report.as_deref(),
+        Some("Final child summary")
+    );
+    assert_eq!(calls.lock().unwrap().requests.len(), 8);
+}

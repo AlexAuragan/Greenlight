@@ -577,6 +577,19 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
                 Tone::Info,
             )
         }
+        "parallel.child-step-completed" => {
+            let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
+            card(
+                "Child step completed",
+                format!(
+                    "{} · {} → {}",
+                    value["job"].as_str().unwrap_or("child"),
+                    value["completed"]["step"].as_str().unwrap_or("step"),
+                    value["next_step"].as_str().unwrap_or("next step")
+                ),
+                Tone::Info,
+            )
+        }
         "parallel.review-guidance" | "parallel.review-guidance-applied" => {
             let value: serde_json::Value = serde_json::from_str(raw).unwrap_or_default();
             card(

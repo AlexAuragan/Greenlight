@@ -204,6 +204,16 @@ impl Engine {
                 bytes.extend_from_slice(crate::child_agent::SYSTEM.as_bytes());
             }
         }
+        let plans: Vec<_> = definitions
+            .iter()
+            .filter_map(|step| step.review.as_ref())
+            .flat_map(|review| &review.tasks)
+            .filter_map(|task| task.agent.as_ref()?.resolved.as_ref())
+            .filter(|source| !source.steps.is_empty())
+            .collect();
+        if !plans.is_empty() {
+            bytes.extend_from_slice(&serde_json::to_vec(&plans)?);
+        }
         Ok(format!("{:x}", Sha256::digest(bytes)))
     }
     /// Save only at a confirmed coding boundary, never an unfinished tool.
@@ -256,7 +266,10 @@ impl Engine {
             // Older binaries must refuse new execution frames instead of
             // replaying them with obsolete continuation semantics.
             schema_version: if purpose == "parallel-review" {
-                if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().is_some_and(|agent| agent.source.is_some())))
+                if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().and_then(|agent| agent.source.as_ref()).is_some_and(|source| !source.steps.is_empty())))
+                {
+                    7
+                } else if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().is_some_and(|agent| agent.source.is_some())))
                 {
                     6
                 } else if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.is_some()))
@@ -296,7 +309,7 @@ impl Engine {
         Ok(Some(cp))
     }
     pub(crate) fn validate_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
-        if !matches!(cp.schema_version, 1..=6) {
+        if !matches!(cp.schema_version, 1..=7) {
             bail!("Unsupported saved continuation version; checkpoint retained");
         }
         let current = self.store.session(&s.id)?;
