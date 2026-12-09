@@ -285,7 +285,14 @@ async fn child_contract_example_routes_reverse_approvals_then_reopens_question_w
         .any(|e| e.2 == "file.changed" || e.2 == "manager.restart-authorized"));
 }
 #[tokio::test]
-async fn child_contract_example_validates_but_cli_refuses_interactive_gates_before_dispatch() {
+async fn child_contract_noninteractive_cli_refuses_human_gates_before_dispatch() {
+    let name = concat!(
+        module_path!(),
+        "::child_contract_noninteractive_cli_refuses_human_gates_before_dispatch"
+    );
+    if crate::approval_prompt::run_noninteractive_process(name.split_once("::").unwrap().1) {
+        return;
+    }
     let (_root, mut engine, s) = sample();
     let calls = script(&mut engine, vec![]);
     engine.run(&s.id, None, None).await.unwrap();
@@ -297,5 +304,60 @@ async fn child_contract_example_validates_but_cli_refuses_interactive_gates_befo
         .history(&paused)
         .unwrap()
         .iter()
-        .any(|e| e.2 == "step.error" && e.3.contains("human gates require an attached TUI")));
+        .any(|e| e.2 == "step.error"
+            && e.3
+                .contains("human gates require an interactive terminal or TUI")));
+}
+
+#[tokio::test]
+async fn child_contract_cli_terminal_routes_reads_and_human_gates_to_literal_question_pause() {
+    let name = concat!(
+        module_path!(),
+        "::child_contract_cli_terminal_routes_reads_and_human_gates_to_literal_question_pause"
+    );
+    let name = name.split_once("::").unwrap().1;
+    if let Some(transcript) = crate::approval_prompt::run_pty_process(name) {
+        assert_eq!(transcript.matches("[Decision ").count(), 4);
+        for child in [
+            "correctness/collect--gather",
+            "safety/collect--gather",
+            "correctness/confirm",
+            "safety/confirm",
+        ] {
+            assert!(transcript.contains(child), "{transcript}");
+        }
+        assert!(transcript.contains("Saved document: critiques.md"));
+        assert!(transcript.contains("OBSERVED_REVIEW_"));
+        return;
+    }
+    let (_root, mut engine, s) = sample();
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    assert!(snapshot.jobs()[1].report.is_some());
+    assert!(snapshot.jobs()[0]
+        .agent
+        .as_ref()
+        .unwrap()
+        .question
+        .is_some());
+    let history = engine.store.history(&paused).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|e| e.2 == "parallel.child-gate-approved")
+            .count(),
+        2
+    );
+    assert_eq!(
+        history
+            .iter()
+            .filter(|e| e.2 == "parallel.child-tool-requested")
+            .count(),
+        2
+    );
+    assert!(!calls.lock().unwrap().requests.is_empty());
 }

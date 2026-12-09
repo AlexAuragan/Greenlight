@@ -2,7 +2,7 @@
 
 Status checked 2026-12-09. The delivered bounded profiles now have a [versioned execution contract](65-child-execution-contract.md) and a [runnable end-to-end example](../examples/gl021/README.md). Checked boxes mean implemented on the pending branch, not merged or completion of GL-021. This consolidates the work already implemented and the remaining scope; it does not change runtime behavior or approve a scope reduction.
 
-The original backlog at `6b0db87` said: **“Parallel/subworkflow orchestration with explicit session ownership and approval routing.”** It had no concrete acceptance criteria. Subsequent implementation notes expanded the remaining work to include general tool-using children, child steering, recovery and isolated parallel editing. GL-021 is therefore an epic spanning several features. The declared bounded child profiles, contract and current-profile lifecycle acceptance are now implemented. Remaining work is live CLI approval parity, isolated writing/workspace drift/imports/conflicts/cleanup, adversarial writer acceptance and final review/merge.
+The original backlog at `6b0db87` said: **“Parallel/subworkflow orchestration with explicit session ownership and approval routing.”** It had no concrete acceptance criteria. Subsequent implementation notes expanded the remaining work to include general tool-using children, child steering, recovery and isolated parallel editing. GL-021 is therefore an epic spanning several features. The declared bounded child profiles, contract and current-profile lifecycle acceptance are now implemented. Remaining work is isolated writing/workspace drift/imports/conflicts/cleanup, adversarial writer acceptance and final review/merge.
 
 ## Completed work
 
@@ -37,7 +37,7 @@ Implemented, pending merge: [declared read agents](64-executable-read-agents.md)
 - [x] Add a read-only selected-child conversation view in TUI/CLI, with complete saved step/tool messages, scoped raw provider returns/diagnostics, explicit queued-input labels and frozen refresh boundaries.
 - [x] Exercise mixed read-agent recovery in both selected-child continuation orders: confirmed tool results, a pending question/reply, sibling provider failure, addressed guidance, source-drift refusal and atomic final publication. Checkpoint/commit failure restores the in-memory supervisor as well as rolling back database changes; reopened publication dispatches no child again. This covers the read-agent profile, not the broader E/G scope.
 - [x] Deliver bounded declared read/tool-free agent, command, human, review-group and static nested-reference profiles.
-- [ ] Complete the remaining live CLI approvals, isolated editing/workspace-drift/import acceptance and final review/merge packages below. Their unchecked boxes continue to describe the full acceptance requirement; the delivered profiles do not close GL-021.
+- [ ] Complete the remaining isolated editing/workspace-drift/import acceptance and final review/merge packages below. Their unchecked boxes continue to describe the full acceptance requirement; the delivered profiles do not close GL-021.
 
 ## Remaining work under the current expanded scope
 
@@ -77,11 +77,11 @@ Adapter/request isolation and lifecycle acceptance are delivered for the current
 - [x] Show each child's current step/status plus selected saved model/tool output and recorded diagnostics for the implemented read-agent/human/question profiles. [Conversation reader](64-executable-read-agents.md#inspect-one-childs-full-recorded-conversation); live token streaming remains optional.
 - [x] Provide explicit parent/child message recipients and safe-boundary guidance for tool-running children. Keep in-flight requests immutable and retain undelivered guidance visibly.
 - [x] Wire child inspection, stop and explicit continuation/retry into actual child execution. Preserve scoped drafts, sibling progress and branch/run bindings.
-- [ ] Present child-specific permission and user-question waits clearly, with truthful contextual actions. Expose equivalent inspection/control through the CLI.
+- [x] Present child-specific permission and user-question waits clearly, with truthful contextual actions. Expose equivalent inspection/control through the CLI.
 
 **Acceptance:** from the TUI a user can identify which child is asking, answer it, inspect another child's failure, stop a selected child and continue its unfinished work without guessing technical IDs. Basic selected-child output is sufficient; a new streaming dashboard is unnecessary.
 
-Remaining D work: CLI inspection, Stop/Continue, guidance and literal question replies exist; live permission and human-gate decisions are TUI-only. The sample tests that CLI interactive-gate plans refuse before inference. Equivalent live CLI decisions remain open, rather than being silently dropped from this package.
+D is delivered for the current profiles: CLI inspection, Stop/Continue, guidance and literal question replies are joined by live native-read, exact-command and human-gate decisions on an interactive Unix terminal. Prompts are serialized, labelled by workflow/step/child, bound to revocable contexts and cancellable while queued or reading. Saved human-review documents are displayed with terminal controls escaped. Input is flushed at decision boundaries; invalid/unavailable keys, disconnects and cancellation cannot approve a sibling. Noninteractive gated/command-ask plans still refuse before inference. Real pseudo-terminal tests drive the runnable example through both reads and both gates to its saved literal-question pause; the exact-command test uses scripted process output. No paid inference or new execution authority is introduced.
 
 ### GL21-E — Make child execution durable and recoverable
 
@@ -118,8 +118,8 @@ This is in the **current expanded backlog**, although the original one-line GL-0
 
 1. **Delivered, pending merge:** bounded child runtime, scoped adapters/requests, nested definitions, all declared stage profiles, contract v1 and the runnable acceptance example. See A/B and the checked portions of C/D/E/G.
 2. **Delivered, pending merge:** C3/E4 lifecycle/uncertainty acceptance for the current profiles, including real child parent-exit cleanup and quarantine/recovery refusal. G3's command and selected-Stop smoke is complete; Codex's outer command sandbox caused the earlier UID-map failure.
-3. **Next:** implement D4's remaining live CLI permission/human-decision parity; read-only CLI inspection is not equivalent approval control.
-4. Implement F's isolated writers/proposal review/guarded imports/conflicts, including E3/G2's related workspace drift, cleanup and malicious-scope acceptance. F remains in GL-021; no scope cut has been adopted.
+3. **Delivered, pending merge:** D4 live CLI decisions for interactive Unix terminals, with real pseudo-terminal acceptance for child reads, human gates and command approval.
+4. **Next:** implement F's isolated writers/proposal review/guarded imports/conflicts, including E3/G2's related workspace drift, cleanup and malicious-scope acceptance. F remains in GL-021; no scope cut has been adopted.
 5. Review the complete agreed implementation, finish G and merge. The remaining merge checkbox still requires an explicit merge request; this documentation does not perform it.
 
 Approval IDs, mailboxes and revocable contexts are available now. Further approval infrastructure should be justified by a concrete failing executable-child scenario in B/C.

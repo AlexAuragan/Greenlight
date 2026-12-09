@@ -755,8 +755,8 @@ impl ChildReader {
         context: crate::approval_context::Context,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Self> {
-        if parent.policies.read == "ask" && !parent.prompts.is_tui() {
-            bail!("Read-agent permission waits require the TUI; use an explicit read allow/deny policy for CLI execution");
+        if parent.policies.read == "ask" && !parent.prompts.supports_live_decisions() {
+            bail!("Read-agent permission waits require an interactive terminal or TUI; use explicit read allow/deny policy for noninteractive CLI execution");
         }
         let mut policies = parent.policies.clone();
         policies.shell = "deny".into();

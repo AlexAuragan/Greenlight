@@ -6,7 +6,11 @@ use std::{
 };
 #[path = "approval_router.rs"]
 mod router;
+#[path = "approval_terminal.rs"]
+mod terminal;
 pub use router::{Liveness, Router};
+#[cfg(all(test, unix))]
+pub(crate) use terminal::tests::{run_noninteractive_process, run_pty_process};
 
 /// Explicit request metadata prevents the TUI from guessing which grants
 /// are allowed by parsing model/tool-controlled prompt text.
@@ -84,6 +88,10 @@ impl ApprovalPrompt {
 #[derive(Clone)]
 pub enum PromptDriver {
     Terminal,
+    ScopedTerminal {
+        scope: crate::approval_context::Context,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    },
     Tui {
         requests: Sender<ApprovalPrompt>,
         replies: crate::approval_prompt::Router,
@@ -108,6 +116,23 @@ impl PromptDriver {
         command: Option<&str>,
         review: Option<HumanReview>,
     ) -> Result<String> {
+        let scope = match self {
+            Self::Tui { scope, .. } => scope.as_ref(),
+            Self::ScopedTerminal { scope, .. } => Some(scope),
+            Self::Terminal => None,
+        };
+        let context = scope.map(|scope| scope.fork(None)).transpose()?;
+        let binding = context.as_ref().map(|(context, _)| context.clone());
+        let origin = binding.as_ref().map(|context| context.origin().clone());
+        if let (Some(origin), Some(review)) = (&origin, &review) {
+            if origin.session != review.session
+                || origin.branch != review.branch
+                || origin.step != review.step
+                || origin.attempt != review.attempt
+            {
+                bail!("Human review does not match its approval context");
+            }
+        }
         match self {
             Self::Terminal => {
                 println!("{prompt}");
@@ -119,25 +144,34 @@ impl PromptDriver {
                 }
                 Ok(answer.trim().to_string())
             }
+            Self::ScopedTerminal { stop, .. } => {
+                let binding = binding
+                    .as_ref()
+                    .context("Missing terminal approval context")?;
+                let label = binding.origin().label();
+                let mut content = prompt.to_owned();
+                if let Some(review) = &review {
+                    for document in &review.documents {
+                        content.push_str(&format!(
+                            "\n--- Saved document: {} ---\n{}\n--- End saved document ---\n",
+                            document.name, document.content
+                        ));
+                    }
+                }
+                terminal::ask(&label, &content, mode, || {
+                    if !binding.is_live() || stop.load(std::sync::atomic::Ordering::SeqCst) {
+                        bail!("Approval context expired or execution stopped; no decision was recorded");
+                    }
+                    Ok(())
+                })
+            }
             Self::Tui {
                 requests,
                 replies,
-                scope,
                 stop,
+                ..
             } => {
                 let request_id = uuid::Uuid::new_v4();
-                let context = scope.as_ref().map(|scope| scope.fork(None)).transpose()?;
-                let binding = context.as_ref().map(|(context, _)| context.clone());
-                let origin = binding.as_ref().map(|context| context.origin().clone());
-                if let (Some(origin), Some(review)) = (&origin, &review) {
-                    if origin.session != review.session
-                        || origin.branch != review.branch
-                        || origin.step != review.step
-                        || origin.attempt != review.attempt
-                    {
-                        bail!("Human review does not match its approval context");
-                    }
-                }
                 let pending = replies.register(request_id, mode, binding)?;
                 requests
                     .send(ApprovalPrompt {
@@ -195,25 +229,42 @@ impl PromptDriver {
     ) -> Self {
         let mut endpoint = self.clone();
         endpoint.bind_context(Some(context));
-        if let Self::Tui { stop: flag, .. } = &mut endpoint {
+        if let Self::Tui { stop: flag, .. } | Self::ScopedTerminal { stop: flag, .. } =
+            &mut endpoint
+        {
             *flag = stop;
         }
         endpoint
     }
     pub(crate) fn bind_context(&mut self, context: Option<crate::approval_context::Context>) {
-        if let PromptDriver::Tui { scope, .. } = self {
-            *scope = context;
+        match self {
+            Self::Tui { scope, .. } => *scope = context,
+            _ => {
+                *self = match context {
+                    Some(scope) => Self::ScopedTerminal {
+                        scope,
+                        stop: Default::default(),
+                    },
+                    None => Self::Terminal,
+                };
+            }
         }
     }
 
     pub(crate) fn expire_context(&self) {
-        if let PromptDriver::Tui {
-            scope: Some(context),
-            ..
-        } = self
-        {
-            context.expire();
+        match self {
+            Self::Tui {
+                scope: Some(context),
+                ..
+            }
+            | Self::ScopedTerminal { scope: context, .. } => context.expire(),
+            _ => {}
         }
+    }
+
+    /// Concurrent child waits require either addressed TUI mailboxes or a real terminal.
+    pub(crate) fn supports_live_decisions(&self) -> bool {
+        self.is_tui() || terminal::available()
     }
 
     pub fn is_tui(&self) -> bool {

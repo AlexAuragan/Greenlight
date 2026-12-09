@@ -368,7 +368,14 @@ fn child_command_configuration_rejects_unsupported_authority() {
     assert!(crate::config::load_workflow(root.path(), "demo").is_ok());
 }
 #[tokio::test]
-async fn child_command_cli_refuses_permission_wait_before_dispatching_any_sibling() {
+async fn child_command_noninteractive_cli_refuses_permission_wait_before_dispatching_any_sibling() {
+    let name = concat!(
+        module_path!(),
+        "::child_command_noninteractive_cli_refuses_permission_wait_before_dispatching_any_sibling"
+    );
+    if crate::approval_prompt::run_noninteractive_process(name.split_once("::").unwrap().1) {
+        return;
+    }
     let (root, mut engine, s) = fixture();
     command_child(root.path(), false);
     let calls = script(&mut engine, vec![]);
@@ -381,7 +388,9 @@ async fn child_command_cli_refuses_permission_wait_before_dispatching_any_siblin
         .history(&paused)
         .unwrap()
         .iter()
-        .any(|e| e.2 == "step.error" && e.3.contains("permission waits require an attached TUI")));
+        .any(|e| e.2 == "step.error"
+            && e.3
+                .contains("permission waits require an interactive terminal or TUI")));
 }
 #[tokio::test]
 #[ignore = "requires bubblewrap and enabled Linux user namespaces; no paid model requests"]
@@ -744,4 +753,39 @@ fn integration_child_command_parent_exit_preserves_uncertain_intent_and_quaranti
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn child_command_cli_terminal_approves_exact_command_and_records_its_result() {
+    let name = concat!(
+        module_path!(),
+        "::child_command_cli_terminal_approves_exact_command_and_records_its_result"
+    );
+    let name = name.split_once("::").unwrap().1;
+    if let Some(transcript) = crate::approval_prompt::run_pty_process(name) {
+        assert_eq!(transcript.matches("[Decision ").count(), 1);
+        assert!(transcript.contains("correctness/collect"));
+        assert!(transcript.contains("cat source.txt"));
+        return;
+    }
+    let (root, mut engine, s) = fixture();
+    command_child(root.path(), false);
+    engine.tools.policies.shell = "ask".into();
+    engine
+        .child_commands
+        .borrow_mut()
+        .push_back(Ok(output(0, "frozen source")));
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(command_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let snapshot = engine.store.reviewer_snapshot(&done).unwrap().unwrap();
+    assert!(snapshot.jobs()[0].agent.as_ref().unwrap().completed[0]
+        .command
+        .as_ref()
+        .unwrap()
+        .result
+        .is_some());
+    assert_eq!(calls.lock().unwrap().requests.len(), 3);
 }

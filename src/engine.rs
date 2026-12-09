@@ -251,13 +251,8 @@ impl Engine {
             }
             s.status = "running".into();
             self.store.save(&s)?;
-            let _approval_context = if self.tools.prompts.is_tui() {
-                let (context, guard) = self.store.approval_context(&s, &step.id)?;
-                self.tools.prompts.bind_context(Some(context));
-                Some(guard)
-            } else {
-                None
-            };
+            let (context, _approval_context) = self.store.approval_context(&s, &step.id)?;
+            self.tools.prompts = self.tools.prompts.scoped(context, self.tools.stop.clone());
             console_println!(self, "\n=== {} / {} ===", s.workflow, step.id);
             let before = match workspace::record(&self.root, &self.store, &s, &step.id, "before") {
                 Ok(recording) => recording,

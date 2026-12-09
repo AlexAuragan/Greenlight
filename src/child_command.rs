@@ -61,8 +61,8 @@ impl Engine {
         policies.read = "deny".into();
         policies.write = "deny".into();
         policies.web = "deny".into();
-        if policies.shell == "ask" && !self.tools.prompts.is_tui() {
-            bail!("Child command permission waits require an attached TUI; CLI requires explicit shell allow/deny policy");
+        if policies.shell == "ask" && !self.tools.prompts.supports_live_decisions() {
+            bail!("Child command permission waits require an interactive terminal or TUI; noninteractive CLI requires explicit shell allow/deny policy");
         }
         let mut tools = Tools::scoped_child(
             &self.tools,

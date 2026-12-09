@@ -792,7 +792,7 @@ impl Engine {
             .review
             .as_ref()
             .context("Missing review specification")?;
-        if !self.tools.prompts.is_tui()
+        if !self.tools.prompts.supports_live_decisions()
             && review
                 .tasks
                 .iter()
@@ -804,9 +804,9 @@ impl Engine {
                         .any(|stage| stage.kind == crate::child_agent::StageKind::Human)
                 })
         {
-            bail!("Child human gates require an attached TUI for cancellable, addressed decisions");
+            bail!("Child human gates require an interactive terminal or TUI for cancellable decisions");
         }
-        if !self.tools.prompts.is_tui()
+        if !self.tools.prompts.supports_live_decisions()
             && self.tools.policies.shell == "ask"
             && review
                 .tasks
@@ -819,7 +819,7 @@ impl Engine {
                         .any(|stage| stage.kind == crate::child_agent::StageKind::Command)
                 })
         {
-            bail!("Child command permission waits require an attached TUI; CLI requires explicit shell allow/deny policy");
+            bail!("Child command permission waits require an interactive terminal or TUI; noninteractive CLI requires explicit shell allow/deny policy");
         }
         let restored = self.continuation.borrow_mut().take();
         if let Some(cp) = restored {

@@ -22,7 +22,13 @@ Expected flow:
 
 Use the displayed Guide action (`g`) to steer a selected child and Stop (`x`) to stop only it. Workflow Stop (`k`) remains separate. Review-group requests are frozen after preparation, so later whole-child guidance reaches synthesis rather than silently rewriting completed reviews. Changing source/configuration before continuation can require a fresh attempt.
 
-Human-gate plans require the attached TUI even if an earlier gate was already recorded. CLI inspection and literal-reply queueing are available, but this example does not demonstrate CLI approval parity. No model is guaranteed to follow the ideal sequence in a fixed number of turns; the declared stages, capabilities, approvals and completion barriers are enforced by the host.
+Start from an interactive Unix terminal with:
+
+```sh
+greenlight start gl021-audit --goal "Audit the project README and its documented risks"
+```
+
+You can also start this workflow through the CLI in an interactive Unix terminal. Native-read and human-gate prompts identify the child/stage and ask for a displayed key followed by Enter; human gates print their saved documents. Prompts take turns and discard typeahead between decisions. CLI inspection, selected Stop/Continue and literal-reply queueing remain separate commands. A noninteractive CLI refuses human gates before dispatch. No model is guaranteed to follow the ideal sequence in a fixed number of turns; the declared stages, capabilities, approvals and completion barriers are enforced by the host.
 
 To exercise the deterministic contract from the Greenlight repository:
 
@@ -30,6 +36,6 @@ To exercise the deterministic contract from the Greenlight repository:
 cargo test --locked --offline child_contract_example -- --nocapture
 ```
 
-The interactive scripted case uses real native project reads, routes two simultaneous read permissions and then two human decisions in reverse order, waits for a literal reply, checks source drift, reopens without replaying prior work, and consumes both final reports. A second case verifies that starting this interactive plan through the CLI refuses gates before any model dispatch.
+The interactive scripted case uses real native project reads, routes two simultaneous read permissions and then two human decisions in reverse order, waits for a literal reply, checks source drift, reopens without replaying prior work, and consumes both final reports. A pseudo-terminal case exercises both CLI read permissions and both human gates through to the saved user-question pause. A noninteractive case verifies refusal before model dispatch.
 
 This sample does not close GL-021's [remaining work](../../docs/63-gl021-completion-plan.md). Real child command start/Stop and privacy smokes pass outside Codex's outer command sandbox with Greenlight isolation enabled. Current command parent-exit/quarantine acceptance passes too; isolated writer/workspace recovery and parallel editing/imports remain open. See the [executable child contract](../../docs/65-child-execution-contract.md) for precise guarantees and limits.
