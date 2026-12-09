@@ -931,11 +931,19 @@ impl Engine {
         }
         // Atomic report publication + verification continuation prevents duplicate
         // publication if the app dies after reports return but before completion.
-        *self.frame.borrow_mut() = Frame::Verify {
+        let original = self.frame.replace(Frame::Verify {
             summary: summary.clone(),
-        };
-        self.checkpoint(s, &step.id, PURPOSE, model, &[], None)?;
-        tx.commit()?;
+        });
+        let saved = (|| -> Result<()> {
+            self.checkpoint(s, &step.id, PURPOSE, model, &[], None)?;
+            tx.commit()?;
+            Ok(())
+        })();
+        if saved.is_err() {
+            // SQLite rollback must also leave the live supervisor at its saved boundary.
+            self.frame.replace(original);
+        }
+        saved?;
         Ok(Some(summary))
     }
     pub async fn resume_saved_reviewer(

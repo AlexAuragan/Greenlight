@@ -2343,3 +2343,6 @@ async fn child_question_can_accept_reply_while_parent_runs_other_children_withou
 
 #[path = "child_conversation_tests.rs"]
 mod conversation;
+
+#[path = "child_recovery_tests.rs"]
+mod recovery;

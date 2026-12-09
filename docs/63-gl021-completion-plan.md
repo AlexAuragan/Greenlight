@@ -31,6 +31,7 @@ Implemented, pending merge: [declared read agents](64-executable-read-agents.md)
 - [x] Support static human gates inside child chains, with exact snapshot review, scoped concurrent decisions, atomic approval/transition, decline/Stop/fresh continuation and downstream decision provenance. An attached TUI is currently required.
 - [x] Support model-triggered child questions, literal question-bound replies, durable pause/reopen/acknowledgement, explicit CLI replies and visible scoped TUI reply controls. Idle TUI replies continue the selected child; replies during active work queue for explicit continuation.
 - [x] Add a read-only selected-child conversation view in TUI/CLI, with complete saved step/tool messages, scoped raw provider returns/diagnostics, explicit queued-input labels and frozen refresh boundaries.
+- [x] Exercise mixed read-agent recovery in both selected-child continuation orders: confirmed tool results, a pending question/reply, sibling provider failure, addressed guidance, source-drift refusal and atomic final publication. Checkpoint/commit failure restores the in-memory supervisor as well as rolling back database changes; reopened publication dispatches no child again. This covers the read-agent profile, not the broader E/G scope.
 - [ ] Generalize this read-agent chain profile to the remaining declared child workflow/step combinations and complete the packages below. Their unchecked boxes continue to describe the full acceptance requirement; this milestone does not close GL-021.
 
 ## Remaining work under the current expanded scope

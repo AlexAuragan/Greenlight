@@ -1,5 +1,9 @@
 # Code review
 
+## GL-021 mixed child recovery review — 2026-12-09
+
+Combined acceptance confirms that pending child replies and guidance survive reopening independently of sibling provider failures, and are acknowledged only by the selected recipient. Source drift is refused before dispatch; confirmed reads and completed child reports are reused. Publication fault injection exposed a runtime/database mismatch: the supervisor switched to `Verify` before its transaction committed and kept that frame if checkpoint saving or commit failed. The publication boundary now restores the original child frame on either failure, following the existing child-transition/reply rollback pattern. No new state machine, schema or permission mechanism is introduced. Tests cover both continuation orders and both late publication failure points, including a reopen with zero new child calls.
+
 ## GL-021 child conversation reader review — 2026-12-09
 
 `child_conversation` is a read-only bounded projection of a captured child snapshot and scoped records. Model request attribution requires both the immutable context's child ID and the ledger attempt; event adjacency is insufficient. Event reads stop at the snapshot's cutoff and any next attempt, while allowing reply/guidance inbox events after a paused attempt's end marker. Saved messages, completed child steps, returned-but-unprocessed text, queued input and raw retained provider diagnostics have distinct labels; missing response blobs never silently reuse a report as raw response evidence. The TUI caches the opened body, reloads only on explicit Refresh and refuses to retarget across attempts. No schema, dispatcher, approval or tool policy changes are needed. Seven tests cover scope, provenance, resource limits and presentation boundaries; 694 ordinary tests pass.

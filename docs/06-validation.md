@@ -1,5 +1,9 @@
 # Validation
 
+## GL-021 mixed child recovery and publication rollback — 2026-12-09
+
+Implemented on `feat/reviewer-guidance`, pending merge. Two scripted acceptance tests cover four scenarios: both selected-child continuation orders when a saved read/question coexists with a sibling provider failure, and both checkpoint-save and transaction-commit failure during final publication. They check durable addressed replies/guidance, unchanged-evidence requirements, single acknowledgements, retained tool/report reuse, no partial parent artifact batch, runtime-frame rollback and reopened publication without inference. Only synthetic completions and real native reads of local fixtures are used; no paid provider traffic. **696 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. Broader child profiles, isolated editing and full GL-021 acceptance remain open.
+
 ## GL-021 selected-child conversation reader — 2026-12-09
 
 Implemented on `feat/reviewer-guidance`, pending merge. Seven acceptance tests cover actual native tool results and sibling isolation; captured versus freshly queued input/acknowledgements; retained provider diagnostics and missing response payloads; completed agent/human-step history; cross-scope and output-budget refusal without partial full output; later attempts reusing the same child name, including a missing old end marker; and explicit TUI refresh/Copy with refusal to switch attempts. **694 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. The built CLI exposes the conversation reader and rejects `--conversation` without an explicit `--job`. Only scripted completions and synthetic local files are used. See [reader semantics and CLI](64-executable-read-agents.md#inspect-one-childs-full-recorded-conversation).
