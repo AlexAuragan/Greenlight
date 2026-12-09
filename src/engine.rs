@@ -15,7 +15,7 @@ const PROTOCOL: &str = crate::agent_protocol::SYSTEM;
 // TUI workers render from recorded events; direct stdout corrupts the screen.
 macro_rules! console_println {
     ($engine:expr, $($arg:tt)*) => {
-        if !$engine.tools.is_tui() {
+        if !$engine.tools.prompts.is_tui() {
             println!($($arg)*);
         }
     };
@@ -23,7 +23,7 @@ macro_rules! console_println {
 
 macro_rules! console_eprintln {
     ($engine:expr, $($arg:tt)*) => {
-        if !$engine.tools.is_tui() {
+        if !$engine.tools.prompts.is_tui() {
             eprintln!($($arg)*);
         }
     };
@@ -154,7 +154,7 @@ impl Engine {
             self.run_owned(session_id, extra, model_override).await
         }
         .await;
-        self.tools.bind_approval_context(None);
+        self.tools.prompts.bind_context(None);
         let cleanup = self
             .store
             .finish_execution(session_id, &owner, result.as_ref().err());
@@ -244,9 +244,9 @@ impl Engine {
             }
             s.status = "running".into();
             self.store.save(&s)?;
-            let _approval_context = if self.tools.is_tui() {
+            let _approval_context = if self.tools.prompts.is_tui() {
                 let (context, guard) = self.store.approval_context(&s, &step.id)?;
-                self.tools.bind_approval_context(Some(context));
+                self.tools.prompts.bind_context(Some(context));
                 Some(guard)
             } else {
                 None
@@ -331,7 +331,7 @@ impl Engine {
             let already_detected = matches!(&outcome, Ok(Outcome::DetectedDeviation(..)));
             match outcome {
                 Ok(Outcome::Done(summary)) => {
-                    self.tools.expire_approval_context();
+                    self.tools.prompts.expire_context();
                     self.store
                         .event(&s, Some(&step.id), "step.completed", &summary)?;
                     console_println!(self, "[complete] {summary}");
@@ -422,7 +422,7 @@ impl Engine {
                             }
                         }
                     }
-                    self.tools.expire_approval_context();
+                    self.tools.prompts.expire_context();
                     match rule.map(|d| d.action.as_str()) {
                         Some("goto") => {
                             s.current_step = rule.unwrap().target.clone().unwrap();
@@ -456,7 +456,7 @@ impl Engine {
                     }
                 }
                 Err(e) => {
-                    self.tools.expire_approval_context();
+                    self.tools.prompts.expire_context();
                     let msg = format!("{e:#}");
                     self.store.event(&s, Some(&step.id), "step.error", &msg)?;
                     console_eprintln!(self, "[step error] {msg}");
@@ -621,7 +621,7 @@ impl Engine {
                     break Err(error);
                 };
                 if !self.interactive_provider_retry
-                    || !self.tools.is_tui()
+                    || !self.tools.prompts.is_tui()
                     || failure.kind == crate::provider_failure::Kind::Cancelled
                     || self
                         .provider
@@ -665,6 +665,7 @@ impl Engine {
                 )?;
                 let retry = self
                     .tools
+                    .prompts
                     .ask_provider_retry(&failure.retry_prompt(model))?;
                 self.store.event(
                     s,
@@ -965,7 +966,7 @@ impl Engine {
     }
 
     async fn block(&self, s: &mut Session, reason: &str, step: &str) -> Result<()> {
-        self.tools.expire_approval_context();
+        self.tools.prompts.expire_context();
         s.status = "blocked".into();
         self.store.save(s)?;
         self.store.event(s, Some(step), "step.blocked", reason)?;
@@ -1134,13 +1135,13 @@ impl Engine {
                     console_println!(self, "{text}");
                     approval.push_str(&text);
                 }
-                let question = if self.tools.is_tui() {
+                let question = if self.tools.prompts.is_tui() {
                     format!("{approval}\n\nApprove and continue?")
                 } else {
                     "Approve and continue?".to_owned()
                 };
-                let review = crate::tools::HumanReview {
-                    kind: crate::tools::HumanReviewKind::Checkpoint,
+                let review = crate::approval_prompt::HumanReview {
+                    kind: crate::approval_prompt::HumanReviewKind::Checkpoint,
                     session: s.id.clone(),
                     branch: s.active_branch.clone(),
                     step: step.id.clone(),
@@ -1149,7 +1150,7 @@ impl Engine {
                     question: format!("{prompt}\n{extra}"),
                     documents: inputs.clone(),
                 };
-                if !self.tools.ask_review(&question, review)? {
+                if !self.tools.prompts.ask_review(&question, review)? {
                     self.store.event(s, Some(&step.id), "human.declined", "")?;
                     return Ok(Outcome::Deviation(
                         "human_declined".into(),
@@ -1752,15 +1753,16 @@ impl Engine {
         let result: Result<()> = match check {
             Verify::None => Ok(()),
             Verify::Human => {
-                let review = crate::tools::HumanReview {
-                    kind:crate::tools::HumanReviewKind::StepResult,
+                let review = crate::approval_prompt::HumanReview {
+                    kind:crate::approval_prompt::HumanReviewKind::StepResult,
                     session:s.id.clone(), branch:s.active_branch.clone(), step:step.id.clone(),
                     attempt:self.store.active_attempt(s,&step.id)?.0, manifest:None,
                     question:"Approve this step result? Review the recorded result evidence before deciding.".into(),
-                    documents:if self.tools.is_tui() {self.store.attempt_artifacts(s,&step.id)?} else {Vec::new()},
+                    documents:if self.tools.prompts.is_tui() {self.store.attempt_artifacts(s,&step.id)?} else {Vec::new()},
                 };
                 let approved = self
                     .tools
+                    .prompts
                     .ask_review("Verification: approve step result?", review)?;
                 self.store.event(
                     s,

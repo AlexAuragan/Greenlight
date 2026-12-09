@@ -5,7 +5,7 @@ mod agent_protocol;
 mod anchored_fs;
 mod anchored_sqlite;
 mod approval_context;
-mod approval_router;
+mod approval_prompt;
 mod approvals;
 mod artifact_history;
 mod artifact_review;

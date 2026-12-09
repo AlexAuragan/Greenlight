@@ -1,10 +1,10 @@
 //! Interactive session viewer: conversation, artifacts and human decisions.
 //! The engine and store remain the authorities for tool execution and history.
 use crate::{
+    approval_prompt::{ApprovalMode, ApprovalPrompt},
     changes,
     restore::RestorePlan,
     store::{Artifact, Session, Store},
-    tools::{ApprovalMode, ApprovalPrompt},
     tui_actions::{self, RestartCandidate, Runner},
 };
 use anyhow::{bail, Context, Result};

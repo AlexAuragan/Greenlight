@@ -577,7 +577,10 @@ fn human_result_verification_transports_recorded_outputs_without_pinned_approval
     );
     wait(&mut app, &store, |a| a.approval.is_some());
     let review = app.human_review().unwrap();
-    assert_eq!(review.kind, crate::tools::HumanReviewKind::StepResult);
+    assert_eq!(
+        review.kind,
+        crate::approval_prompt::HumanReviewKind::StepResult
+    );
     assert!(review.manifest.is_none());
     assert_eq!(review.documents.len(), 1);
     assert_eq!(review.documents[0].content, "Exact result evidence");
@@ -721,7 +724,7 @@ fn approval_fifo_keeps_the_current_prompt_and_skips_cancelled_requests() {
     let store = Store::open(root.path()).unwrap();
     let (pt, prompts) = mpsc::channel();
     let (answers, received) = mpsc::channel();
-    let router = crate::approval_router::Router::new(received);
+    let router = crate::approval_prompt::Router::new(received);
     let (_ft, finished) = mpsc::channel();
     let mut app = App::new(None);
     app.runner = Some(Runner {
@@ -737,7 +740,7 @@ fn approval_fifo_keeps_the_current_prompt_and_skips_cancelled_requests() {
     let mut ids = Vec::new();
     for name in ["FIRST_COMMAND", "CANCELLED_QUEUED_COMMAND", "LAST_COMMAND"] {
         let id = uuid::Uuid::new_v4();
-        let request = router.register(id, ApprovalMode::Tool).unwrap();
+        let request = router.register(id, ApprovalMode::Tool, None).unwrap();
         pt.send(ApprovalPrompt {
             origin: None,
             live: request.live.clone(),
@@ -790,14 +793,12 @@ fn scoped_approval_labels_identify_the_child_and_expiry_blocks_decisions() {
         let (child, child_guard) = parent.fork(Some("security")).unwrap();
         let (pt, prompts) = mpsc::channel();
         let (answers, received) = mpsc::channel();
-        let router = crate::approval_router::Router::new(received);
+        let router = crate::approval_prompt::Router::new(received);
         let (_ft, finished) = mpsc::channel();
         let id = uuid::Uuid::new_v4();
-        let pending = router
-            .register_scoped(id, mode, Some(child.clone()))
-            .unwrap();
-        let review = (mode == ApprovalMode::Human).then(|| crate::tools::HumanReview {
-            kind: crate::tools::HumanReviewKind::Checkpoint,
+        let pending = router.register(id, mode, Some(child.clone())).unwrap();
+        let review = (mode == ApprovalMode::Human).then(|| crate::approval_prompt::HumanReview {
+            kind: crate::approval_prompt::HumanReviewKind::Checkpoint,
             session: s.id.clone(),
             branch: s.active_branch.clone(),
             step: "work".into(),

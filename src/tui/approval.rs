@@ -72,7 +72,7 @@ impl App {
         self.notice = match choice {
             'y' if retry => "Retry requested for the same model messages; waiting for any provider cooldown.".into(),
             'n' if retry => "Stopped the provider retry; recorded work remains available.".into(),
-            'y' if human && review_kind == Some(crate::tools::HumanReviewKind::Checkpoint) => "Sent checkpoint approval; awaiting the engine’s input recheck and recorded outcome.".into(),
+            'y' if human && review_kind == Some(crate::approval_prompt::HumanReviewKind::Checkpoint) => "Sent checkpoint approval; awaiting the engine’s input recheck and recorded outcome.".into(),
             'y' if human => "Sent human step-result decision; awaiting its recorded outcome.".into(),
             'n' if human => "Sent decline; the workflow follows its configured handling.".into(),
             'y' if confirmation => "Confirmed persistent grant; awaiting engine result.".into(),

@@ -1,4 +1,5 @@
 use crate::{
+    approval_prompt::{ApprovalMode, ApprovalPrompt, ApprovalReply, PromptDriver},
     approvals::{ApprovalStore, Scope},
     config::Permissions,
 };
@@ -6,7 +7,6 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashSet,
-    io::{self, Write},
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, Sender},
 };
@@ -72,185 +72,6 @@ pub fn parse_action(text: &str) -> Result<AgentAction> {
     Ok(action)
 }
 
-/// Explicit request metadata prevents the TUI from guessing which grants
-/// are allowed by parsing model/tool-controlled prompt text.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ApprovalMode {
-    Human,
-    Tool,
-    Persistent,
-    ConfirmPersistent,
-    ProviderRetry,
-}
-
-impl ApprovalMode {
-    pub fn accepts(self, answer: char) -> bool {
-        match self {
-            Self::Human | Self::ConfirmPersistent | Self::ProviderRetry => {
-                matches!(answer, 'y' | 'n')
-            }
-            Self::Tool => matches!(answer, 'y' | 'a' | 'n'),
-            Self::Persistent => matches!(answer, 'y' | 'a' | 's' | 'p' | 'g' | 'n'),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HumanReviewKind {
-    Checkpoint,
-    StepResult,
-}
-#[derive(Clone, Debug)]
-pub struct HumanReview {
-    pub kind: HumanReviewKind,
-    pub session: String,
-    pub branch: String,
-    pub step: String,
-    pub attempt: String,
-    pub manifest: Option<i64>,
-    pub question: String,
-    pub documents: Vec<crate::store::Artifact>,
-}
-#[derive(Clone, Debug)]
-pub struct ApprovalPrompt {
-    pub origin: Option<crate::approval_context::Origin>,
-    pub live: crate::approval_router::Liveness,
-    pub request_id: uuid::Uuid,
-    pub review: Option<HumanReview>,
-    pub content: String,
-    pub mode: ApprovalMode,
-    /// Exact shell command for presentation, not authorization matching.
-    pub command: Option<String>,
-}
-
-/// A decision addresses one live prompt, including a separate grant confirmation.
-#[derive(Clone, Debug)]
-pub struct ApprovalReply {
-    pub request_id: uuid::Uuid,
-    pub answer: String,
-}
-impl ApprovalPrompt {
-    pub fn reply(&self, answer: impl Into<String>) -> ApprovalReply {
-        ApprovalReply {
-            request_id: self.request_id,
-            answer: answer.into(),
-        }
-    }
-}
-
-/// All human decisions flow through the same harness permission logic.
-#[derive(Clone)]
-pub enum PromptDriver {
-    Terminal,
-    Tui {
-        requests: Sender<ApprovalPrompt>,
-        replies: crate::approval_router::Router,
-        scope: Option<crate::approval_context::Context>,
-        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    },
-}
-
-impl PromptDriver {
-    fn ask_with_command(
-        &self,
-        prompt: &str,
-        mode: ApprovalMode,
-        command: Option<&str>,
-    ) -> Result<String> {
-        self.ask_with_review(prompt, mode, command, None)
-    }
-    fn ask_with_review(
-        &self,
-        prompt: &str,
-        mode: ApprovalMode,
-        command: Option<&str>,
-        review: Option<HumanReview>,
-    ) -> Result<String> {
-        match self {
-            Self::Terminal => {
-                println!("{prompt}");
-                print!("> ");
-                io::stdout().flush()?;
-                let mut answer = String::new();
-                if io::stdin().read_line(&mut answer)? == 0 {
-                    bail!("stdin closed; request not authorized");
-                }
-                Ok(answer.trim().to_string())
-            }
-            Self::Tui {
-                requests,
-                replies,
-                scope,
-                stop,
-            } => {
-                let request_id = uuid::Uuid::new_v4();
-                let context = scope.as_ref().map(|scope| scope.fork(None)).transpose()?;
-                let binding = context.as_ref().map(|(context, _)| context.clone());
-                let origin = binding.as_ref().map(|context| context.origin().clone());
-                if let (Some(origin), Some(review)) = (&origin, &review) {
-                    if origin.session != review.session
-                        || origin.branch != review.branch
-                        || origin.step != review.step
-                        || origin.attempt != review.attempt
-                    {
-                        bail!("Human review does not match its approval context");
-                    }
-                }
-                let pending = match binding {
-                    Some(context) => replies.register_scoped(request_id, mode, Some(context))?,
-                    None => replies.register(request_id, mode)?,
-                };
-                requests
-                    .send(ApprovalPrompt {
-                        origin,
-                        live: pending.live.clone(),
-                        request_id,
-                        review,
-                        content: prompt.to_string(),
-                        mode,
-                        command: command.map(str::to_owned),
-                    })
-                    .context("TUI approval channel closed")?;
-                loop {
-                    if context.as_ref().is_some_and(|(scope, _)| !scope.is_live()) {
-                        bail!("Approval context expired; no decision was recorded");
-                    }
-                    if stop.load(std::sync::atomic::Ordering::SeqCst) {
-                        bail!("Execution stopped by user while waiting; no approval decision was recorded.");
-                    }
-                    match pending
-                        .receiver
-                        .recv_timeout(std::time::Duration::from_millis(50))
-                    {
-                        Ok(reply) => {
-                            if context.as_ref().is_some_and(|(scope, _)| !scope.is_live()) {
-                                bail!("Approval context expired; no decision was recorded");
-                            }
-                            if stop.load(std::sync::atomic::Ordering::SeqCst) {
-                                bail!("Execution stopped by user while waiting; no approval decision was recorded.");
-                            }
-                            if reply.request_id != request_id {
-                                continue;
-                            }
-                            let answer = reply.answer.trim().to_ascii_lowercase();
-                            let mut keys = answer.chars();
-                            if keys.next().is_some_and(|key| mode.accepts(key))
-                                && keys.next().is_none()
-                            {
-                                return Ok(answer);
-                            }
-                        }
-                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
-                        Err(error) => {
-                            return Err(error).context("TUI approval response channel closed")
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 pub struct Tools {
     directory: crate::anchored_fs::Dir,
     pub root: PathBuf,
@@ -260,7 +81,7 @@ pub struct Tools {
     pub approvals: ApprovalStore,
     pub decisions: Vec<String>,
     pub client: reqwest::Client,
-    prompt_driver: PromptDriver,
+    pub(crate) prompts: PromptDriver,
     prompt_context: Option<String>,
     user_requested: bool,
 }
@@ -277,58 +98,18 @@ impl Tools {
             approvals,
             decisions: Vec::new(),
             client: reqwest::Client::new(),
-            prompt_driver: PromptDriver::Terminal,
+            prompts: PromptDriver::Terminal,
             prompt_context: None,
             user_requested: false,
         })
     }
     pub fn use_tui(&mut self, requests: Sender<ApprovalPrompt>, answers: Receiver<ApprovalReply>) {
-        self.prompt_driver = PromptDriver::Tui {
+        self.prompts = PromptDriver::Tui {
             requests,
-            replies: crate::approval_router::Router::new(answers),
+            replies: crate::approval_prompt::Router::new(answers),
             scope: None,
             stop: self.stop.clone(),
         };
-    }
-
-    pub(crate) fn bind_approval_context(
-        &mut self,
-        context: Option<crate::approval_context::Context>,
-    ) {
-        if let PromptDriver::Tui { scope, .. } = &mut self.prompt_driver {
-            *scope = context;
-        }
-    }
-
-    pub(crate) fn expire_approval_context(&self) {
-        if let PromptDriver::Tui {
-            scope: Some(context),
-            ..
-        } = &self.prompt_driver
-        {
-            context.expire();
-        }
-    }
-
-    pub fn is_tui(&self) -> bool {
-        matches!(&self.prompt_driver, PromptDriver::Tui { .. })
-    }
-
-    pub fn ask_review(&mut self, message: &str, review: HumanReview) -> Result<bool> {
-        let answer = self.prompt_driver.ask_with_review(
-            &format!("{message}\n[y] approve / [n] deny (default)"),
-            ApprovalMode::Human,
-            None,
-            Some(review),
-        )?;
-        Ok(answer.trim().eq_ignore_ascii_case("y"))
-    }
-
-    pub fn ask_provider_retry(&self, message: &str) -> Result<bool> {
-        let answer =
-            self.prompt_driver
-                .ask_with_command(message, ApprovalMode::ProviderRetry, None)?;
-        Ok(answer.trim().eq_ignore_ascii_case("y"))
     }
 
     pub fn permission(&mut self, kind: &str, detail: &str) -> Result<()> {
@@ -397,11 +178,9 @@ impl Tools {
         } else {
             ApprovalMode::Tool
         };
-        let answer = self.prompt_driver.ask_with_command(
-            &prompt,
-            mode,
-            (kind == "shell").then_some(detail),
-        )?;
+        let answer =
+            self.prompts
+                .ask_with_command(&prompt, mode, (kind == "shell").then_some(detail))?;
         match answer.trim().to_lowercase().as_str() {
             "y" => {
                 self.decisions
@@ -438,7 +217,7 @@ impl Tools {
                     "{kind}: requested {scope:?} grant — confirmation pending"
                 ));
                 let confirmation = format!("Confirm persistent {kind} grant\nScope: {coverage}\nApplies to: {location}\nRequest: {detail}\nFuture matching requests may run without asking, subject to configured deny policies.\n[y] save grant and allow / [n] cancel grant and deny this request (default)");
-                let confirmed = match self.prompt_driver.ask_with_command(
+                let confirmed = match self.prompts.ask_with_command(
                     &confirmation,
                     ApprovalMode::ConfirmPersistent,
                     (kind == "shell").then_some(detail),
@@ -551,7 +330,7 @@ impl Tools {
             let preparation = recipe.preparation.as_ref().context("No dependency preparation configured")?;
             let key = format!("dependencies:{}",recipe.fingerprint());
             if !user_requested && !self.approved.contains(&key) {
-                let answer = self.prompt_driver.ask_with_command(&format!("[approval required: pinned dependency fetch]\nRecipe: {name}\n{}\nRecipe fingerprint: {}\n[y] once / [a] this exact manifest for this process / [n] deny",preparation.description(),recipe.fingerprint()), ApprovalMode::Tool, None)?;
+                let answer = self.prompts.ask_with_command(&format!("[approval required: pinned dependency fetch]\nRecipe: {name}\n{}\nRecipe fingerprint: {}\n[y] once / [a] this exact manifest for this process / [n] deny",preparation.description(),recipe.fingerprint()), ApprovalMode::Tool, None)?;
                 match answer.trim().to_lowercase().as_str() { "y"=>{}, "a"=>{ self.approved.insert(key); }, _=>bail!("Dependency fetch declined; no request sent") }
             }
             self.decisions.push(format!("dependencies: {} — {name} · {}",if user_requested {"explicit user request"} else {"approved pinned fetch"},recipe.fingerprint()));
@@ -583,7 +362,7 @@ impl Tools {
         if let Some(command) = recipe.preparation.as_ref().and_then(|p| p.run.as_deref()) {
             let key = format!("bootstrap:{}", recipe.fingerprint());
             if !self.approved.contains(&key) {
-                let answer = self.prompt_driver.ask_with_command(&format!("[approval required: offline dependency installation]\nRecipe: {name}\n{command}\nOnly disposable source/cache writes; /deps read-only; no network, host HOME or host execution.\nRecipe fingerprint: {}\n[y] once / [a] this exact bootstrap for this process / [n] deny",recipe.fingerprint()),ApprovalMode::Tool,Some(command))?;
+                let answer = self.prompts.ask_with_command(&format!("[approval required: offline dependency installation]\nRecipe: {name}\n{command}\nOnly disposable source/cache writes; /deps read-only; no network, host HOME or host execution.\nRecipe fingerprint: {}\n[y] once / [a] this exact bootstrap for this process / [n] deny",recipe.fingerprint()),ApprovalMode::Tool,Some(command))?;
                 match answer.trim().to_lowercase().as_str() {
                     "y" => {}
                     "a" => {
@@ -601,7 +380,7 @@ impl Tools {
         if !self.approved.contains(&key) {
             // Independent profile approval: ordinary shell/write grants do not
             // authorize writable-copy execution, including shell=allow.
-            let answer = self.prompt_driver.ask_with_command(
+            let answer = self.prompts.ask_with_command(
                 &format!("[approval required: verification workspace]\n{}\n[y] once / [a] this recipe for this process / [n] deny", recipe.description(name)),
                 ApprovalMode::Tool, Some(&recipe.command))?;
             match answer.trim().to_lowercase().as_str() {
@@ -862,7 +641,7 @@ impl Tools {
                     return Ok(format!("unchanged {path}"));
                 }
                 let preview = crate::changes::unified(path, before.as_deref(), content);
-                if !self.is_tui() {
+                if !self.prompts.is_tui() {
                     println!("\n[proposed write: {path}]\n{preview}");
                 }
                 self.prompt_context = Some(format!("[proposed write: {path}]\n{preview}"));
@@ -939,6 +718,7 @@ impl Tools {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::approval_prompt::{HumanReview, HumanReviewKind};
     #[test]
     fn missing_or_invalid_permission_answers_are_not_recorded_as_explicit_denials() {
         for answer in ["", "invalid", "n"] {
@@ -1006,82 +786,6 @@ mod tests {
     }
 
     #[test]
-    fn addressed_replies_cannot_answer_a_later_prompt_or_an_unavailable_option() {
-        use std::{sync::mpsc, time::Duration};
-        let (requests, prompts) = mpsc::channel();
-        let (answers, received) = mpsc::channel();
-        let (done, finished) = mpsc::channel();
-        let driver = PromptDriver::Tui {
-            requests,
-            replies: crate::approval_router::Router::new(received),
-            scope: None,
-            stop: Default::default(),
-        };
-        let worker = std::thread::spawn(move || {
-            let first = driver
-                .ask_with_command("First command", ApprovalMode::Tool, Some("cat first"))
-                .unwrap();
-            let second = driver
-                .ask_with_command("Second command", ApprovalMode::Tool, Some("cat second"))
-                .unwrap();
-            done.send((first, second)).unwrap();
-        });
-        let first = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
-        answers.send(first.reply("y")).unwrap();
-        let second = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert_ne!(first.request_id, second.request_id);
-        answers.send(first.reply("a")).unwrap(); // Late/double decision for the first command.
-        answers.send(second.reply("p")).unwrap(); // Not an option in Tool mode.
-        assert!(matches!(
-            finished.recv_timeout(Duration::from_millis(100)),
-            Err(mpsc::RecvTimeoutError::Timeout)
-        ));
-        answers.send(second.reply("n")).unwrap();
-        assert_eq!(
-            finished.recv_timeout(Duration::from_secs(5)).unwrap(),
-            ("y".into(), "n".into())
-        );
-        worker.join().unwrap();
-    }
-
-    #[test]
-    fn concurrent_prompt_endpoints_cancel_independently_and_cannot_consume_sibling_replies() {
-        use std::{sync::mpsc, time::Duration};
-        let (requests, prompts) = mpsc::channel();
-        let (answers, received) = mpsc::channel();
-        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let first = PromptDriver::Tui {
-            requests,
-            replies: crate::approval_router::Router::new(received),
-            scope: None,
-            stop: cancel.clone(),
-        };
-        let mut second = first.clone();
-        if let PromptDriver::Tui { stop, .. } = &mut second {
-            *stop = Default::default();
-        }
-        let a = std::thread::spawn(move || {
-            first.ask_with_command("Child A", ApprovalMode::Tool, Some("child-a"))
-        });
-        let b = std::thread::spawn(move || {
-            second.ask_with_command("Child B", ApprovalMode::Tool, Some("child-b"))
-        });
-        let mut questions = [
-            prompts.recv_timeout(Duration::from_secs(5)).unwrap(),
-            prompts.recv_timeout(Duration::from_secs(5)).unwrap(),
-        ];
-        questions.sort_by(|a, b| a.command.cmp(&b.command));
-        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
-        assert!(a.join().unwrap().is_err());
-        assert!(!questions[0].live.is_pending());
-        assert!(questions[1].live.is_pending());
-        answers.send(questions[0].reply("y")).unwrap();
-        answers.send(questions[1].reply("n")).unwrap();
-        assert_eq!(b.join().unwrap().unwrap(), "n");
-        assert!(!questions[1].live.is_pending());
-    }
-
-    #[test]
     fn expired_child_context_refuses_matching_reply_without_grant_or_denial() {
         use std::{sync::mpsc, time::Duration};
         let root = tempfile::tempdir().unwrap();
@@ -1098,7 +802,7 @@ mod tests {
         let (requests, prompts) = mpsc::channel();
         let (answers, received) = mpsc::channel();
         tools.use_tui(requests, received);
-        tools.bind_approval_context(Some(child));
+        tools.prompts.bind_context(Some(child));
         let mismatched = HumanReview {
             kind: HumanReviewKind::Checkpoint,
             session: s.id.clone(),
@@ -1109,7 +813,7 @@ mod tests {
             question: "Mismatch".into(),
             documents: vec![],
         };
-        assert!(tools.ask_review("Mismatch", mismatched).is_err());
+        assert!(tools.prompts.ask_review("Mismatch", mismatched).is_err());
         assert!(prompts.try_recv().is_err());
         let worker = std::thread::spawn(move || {
             let result = tools.permission("read", "README.md");

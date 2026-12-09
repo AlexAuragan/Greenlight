@@ -739,7 +739,7 @@ fn human_checkpoint_and_step_result_have_distinct_review_surfaces() {
     assert!(output.contains("Decline"));
     assert!(output.contains("newer version"));
     let review = app.approval.as_mut().unwrap().review.as_mut().unwrap();
-    review.kind = crate::tools::HumanReviewKind::StepResult;
+    review.kind = crate::approval_prompt::HumanReviewKind::StepResult;
     review.manifest = None;
     review.documents.clear();
     review.question = "Approve this step result? Review the available result evidence.".into();

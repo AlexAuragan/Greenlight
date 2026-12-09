@@ -16,9 +16,9 @@ The original backlog at `6b0db87` said: **“Parallel/subworkflow orchestration 
 | Bounded private reply mailboxes, independent cancellation and FIFO popup expiry | Implemented; pending merge | `4d39469` |
 | Revocable parent/child approval contexts, real workflow binding and requester labels | Implemented; pending merge | `e3388bb` |
 
-The four pending implementation commits are on `feat/reviewer-guidance`. Last implementation validation: **649 ordinary Rust tests passed**, twelve opt-in tests ignored; strict Clippy, formatting and locked offline build passed. That validates the implemented slices; it does not demonstrate executable child workflows.
+The pending implementation follow-ups are on `feat/reviewer-guidance`. A subsequent [structural cleanup](code-review.md#gl-021-structural-cleanup--2026-12-09) separates prompt transport, tool policy and reviewer supervision. Latest implementation validation: **650 ordinary Rust tests passed**, twelve opt-in tests ignored; strict Clippy, formatting and locked offline build passed. That validates the implemented slices; it does not demonstrate executable child workflows.
 
-- [ ] Review and merge those four follow-ups as a coherent increment. This documentation pass does not perform that merge.
+- [ ] Review and merge the implemented follow-ups and cleanup as a coherent increment. This documentation pass does not perform that merge.
 
 ## Remaining work under the current expanded scope
 

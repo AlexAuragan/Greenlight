@@ -541,7 +541,10 @@ fn manual_provider_retries_preserve_all_call_purposes_and_stop_does_not_dispatch
         let prompt = requests
             .recv_timeout(std::time::Duration::from_secs(3))
             .unwrap();
-        assert_eq!(prompt.mode, crate::tools::ApprovalMode::ProviderRetry);
+        assert_eq!(
+            prompt.mode,
+            crate::approval_prompt::ApprovalMode::ProviderRetry
+        );
         assert!(prompt.content.contains("same request"));
         if status == 503 || body.contains("usage") {
             assert!(prompt.content.contains("billing remains uncertain"));

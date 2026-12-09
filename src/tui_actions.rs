@@ -1,10 +1,10 @@
 //! Typed TUI actions use the same Engine and guarded restore/fork operations
 //! as the CLI. TUI approval prompts are transported to the foreground thread.
 use crate::{
+    approval_prompt::ApprovalPrompt,
     config::{self, LoadedWorkflow},
     engine::Engine,
     store::{Session, Store},
-    tools::ApprovalPrompt,
 };
 use anyhow::{bail, Result};
 use std::{
@@ -45,7 +45,7 @@ pub struct Runner {
     pub session_id: Option<String>,
     pub prompts: Receiver<ApprovalPrompt>,
     pub finished: Receiver<Result<(), RunnerError>>,
-    pub answers: Sender<crate::tools::ApprovalReply>,
+    pub answers: Sender<crate::approval_prompt::ApprovalReply>,
 }
 
 pub fn resume(root: PathBuf, session_id: String, instruction: String) -> Runner {

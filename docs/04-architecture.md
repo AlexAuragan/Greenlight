@@ -10,6 +10,11 @@ flowchart TD
   Engine --> Store
   Engine --> Provider
   Engine --> Tools
+  Engine --> PromptEndpoint
+  Tools --> PromptEndpoint
+  PromptEndpoint <--> TUI
+  PromptEndpoint --> ApprovalContexts
+  PromptEndpoint --> ReplyMailboxes
   Engine --> WorkspaceRecorder
   Tools --> ApprovalStore
   Tools --> Bubblewrap
@@ -117,3 +122,23 @@ Project setup and root discovery live in `src/project.rs`; embedded resources ar
 - **Shared policy boundaries:** project paths and exact file snapshots retain shared guards, while read/write/restore differences remain explicit.
 
 Keep orchestration flat. Extract shared rules or substantial operations, not single-expression forwarding functions. Durable continuations and a broader execution state machine remain separate designs; these changes do not replay failed tools or change workflow transitions.
+
+
+## Orchestration boundaries — 2026-12-09
+
+The GL-021 cleanup on `feat/reviewer-guidance` separates human-decision transport from tool execution and keeps reviewer state transitions in the supervisor. The table below records the responsibilities implemented in the current code.
+
+| Module | Responsibility |
+| --- | --- |
+| `approval_prompt` | Human decision types, one normalization/allowed-option policy, terminal/TUI wait protocol and context-aware endpoint. The mailbox router is an internal submodule. |
+| `approval_router` (internal to `approval_prompt`) | Request-ID routing, bounded private mailboxes, prompt liveness and one teardown path that closes outstanding waiters. |
+| `approval_context` | Owning-store context creation, immutable origin metadata, weak owner references and revocable scope guards. |
+| `tools` | Tool policies, saved-grant application and actual project/sandbox/network IO. Its `prompts` endpoint is the explicit human-interaction boundary. |
+| `parallel_review` | Bounded reviewer supervision, frozen request preparation, report/guidance boundary checkpoints and explicit retained/paused outcomes. |
+| `reviewer_guidance` | Durable guidance inbox admission and lookup. Ordinary report completion belongs to the supervisor. |
+| `continuation` | Common saved-frame validation and checkpoint persistence. Existing frame/event formats remain compatible. |
+| `review_workflow` | Configuration-time composition of review-only workflows; distinct from executable child orchestration. |
+
+Reviewer checkpoint updates and guidance acknowledgements remain one transaction with in-memory rollback on failure. A guidance pause is a normal supervisor outcome; provider/recording failures retain their error path. Shared and reviewer-specific sources use the same anchored read checks. Large reviewer fixtures live in `parallel_review_tests.rs`, keeping the runtime source readable while preserving existing test identities.
+
+The next implementation milestone remains a real executable child that uses a permitted tool and returns an artifact to its parent. See the [fixed GL-021 checklist](63-gl021-completion-plan.md); this cleanup adds no new completion requirement.

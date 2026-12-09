@@ -831,13 +831,13 @@ fn grouped_reader_closes_on_branch_change_and_approval_layers_keep_input() {
     app.refresh(&store).unwrap();
     key(&mut app, root.path(), &store, KeyCode::Char('3'));
     key(&mut app, root.path(), &store, KeyCode::Char('g'));
-    app.approval = Some(crate::tools::ApprovalPrompt {
+    app.approval = Some(crate::approval_prompt::ApprovalPrompt {
         origin: None,
         live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
-        mode: crate::tools::ApprovalMode::Persistent,
+        mode: crate::approval_prompt::ApprovalMode::Persistent,
         content: "pending".into(),
     });
     key(&mut app, root.path(), &store, KeyCode::Char(']'));

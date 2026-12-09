@@ -364,7 +364,10 @@ mod tests {
         assert_eq!(origin.branch, s.active_branch);
         assert_eq!(origin.step, "audit--approve");
         assert_eq!(origin.attempt, prompt.review.as_ref().unwrap().attempt);
-        assert!(matches!(prompt.mode, crate::tools::ApprovalMode::Human));
+        assert!(matches!(
+            prompt.mode,
+            crate::approval_prompt::ApprovalMode::Human
+        ));
         let review = prompt.review.as_ref().unwrap();
         assert_eq!(review.step, "audit--approve");
         assert!(review.question.contains("CHILD_APPROVAL_POLICY"));

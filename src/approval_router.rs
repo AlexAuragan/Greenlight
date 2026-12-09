@@ -1,5 +1,5 @@
 //! Bounded per-request reply mailboxes behind one foreground TUI channel.
-use crate::tools::{ApprovalMode, ApprovalReply};
+use super::{ApprovalMode, ApprovalReply};
 use anyhow::{bail, Result};
 use std::{
     collections::HashMap,
@@ -12,18 +12,25 @@ use std::{
 };
 
 #[derive(Clone, Debug)]
-pub struct Liveness(Arc<AtomicBool>, Option<crate::approval_context::Context>);
+pub struct Liveness {
+    pending: Arc<AtomicBool>,
+    scope: Option<crate::approval_context::Context>,
+}
 impl Default for Liveness {
     fn default() -> Self {
-        Self(Arc::new(AtomicBool::new(true)), None)
+        Self {
+            pending: Arc::new(AtomicBool::new(true)),
+            scope: None,
+        }
     }
 }
 impl Liveness {
     pub fn is_pending(&self) -> bool {
-        self.0.load(Ordering::SeqCst) && self.1.as_ref().is_none_or(|context| context.is_live())
+        self.pending.load(Ordering::SeqCst)
+            && self.scope.as_ref().is_none_or(|context| context.is_live())
     }
     fn expire(&self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.pending.store(false, Ordering::SeqCst);
     }
 }
 struct Route {
@@ -73,52 +80,47 @@ impl Router {
         let router = Self(Arc::new(Mutex::new(State::default())));
         let state = Arc::downgrade(&router.0);
         // Never block a child's reply behind another child's full mailbox.
-        std::thread::spawn(move || loop {
-            match answers.recv_timeout(Duration::from_millis(50)) {
-                Ok(reply) => {
-                    let Some(state) = state.upgrade() else { break };
-                    let Ok(mut state) = state.lock() else { break };
-                    let Some(route) = state.routes.get(&reply.request_id) else {
-                        continue;
-                    };
-                    let answer = reply.answer.trim().to_ascii_lowercase();
-                    let mut keys = answer.chars();
-                    if !route.live.is_pending()
-                        || !keys.next().is_some_and(|key| route.mode.accepts(key))
-                        || keys.next().is_some()
-                    {
-                        continue;
-                    }
-                    match route.reply.try_send(reply) {
-                        Ok(()) | Err(TrySendError::Full(_)) => {}
-                        Err(TrySendError::Disconnected(reply)) => {
-                            if let Some(route) = state.routes.remove(&reply.request_id) {
-                                route.live.expire();
+        std::thread::spawn(move || {
+            loop {
+                match answers.recv_timeout(Duration::from_millis(50)) {
+                    Ok(reply) => {
+                        let Some(state) = state.upgrade() else { break };
+                        let Ok(mut state) = state.lock() else { break };
+                        let Some(route) = state.routes.get(&reply.request_id) else {
+                            continue;
+                        };
+                        if !route.live.is_pending() || route.mode.normalize(&reply.answer).is_none()
+                        {
+                            continue;
+                        }
+                        match route.reply.try_send(reply) {
+                            Ok(()) | Err(TrySendError::Full(_)) => {}
+                            Err(TrySendError::Disconnected(reply)) => {
+                                if let Some(route) = state.routes.remove(&reply.request_id) {
+                                    route.live.expire();
+                                }
                             }
                         }
                     }
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if state.strong_count() == 0 {
-                        break;
-                    }
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    if let Some(state) = state.upgrade() {
-                        if let Ok(mut state) = state.lock() {
-                            state.close();
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        if state.strong_count() == 0 {
+                            break;
                         }
                     }
-                    break;
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
+            }
+            // Every exit closes outstanding mailboxes, including a poisoned registry.
+            if let Some(state) = state.upgrade() {
+                state
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner())
+                    .close();
             }
         });
         router
     }
-    pub(crate) fn register(&self, id: uuid::Uuid, mode: ApprovalMode) -> Result<Pending> {
-        self.register_scoped(id, mode, None)
-    }
-    pub(crate) fn register_scoped(
+    pub(crate) fn register(
         &self,
         id: uuid::Uuid,
         mode: ApprovalMode,
@@ -138,7 +140,10 @@ impl Router {
             bail!("Approval routing supports at most sixteen distinct pending requests");
         }
         let (reply, receiver) = mpsc::sync_channel(1);
-        let live = Liveness(Arc::new(AtomicBool::new(true)), context);
+        let live = Liveness {
+            pending: Arc::new(AtomicBool::new(true)),
+            scope: context,
+        };
         state.routes.insert(
             id,
             Route {
@@ -165,8 +170,8 @@ mod tests {
         let router = Router::new(received);
         let first = uuid::Uuid::new_v4();
         let second = uuid::Uuid::new_v4();
-        let a = router.register(first, ApprovalMode::Tool).unwrap();
-        let b = router.register(second, ApprovalMode::Tool).unwrap();
+        let a = router.register(first, ApprovalMode::Tool, None).unwrap();
+        let b = router.register(second, ApprovalMode::Tool, None).unwrap();
         for (request_id, answer) in [(uuid::Uuid::new_v4(), "y"), (second, "g"), (second, "a")] {
             answers
                 .send(ApprovalReply {
@@ -201,24 +206,50 @@ mod tests {
         );
     }
     #[test]
+    fn unavailable_registry_closes_waiters_instead_of_leaving_them_hanging() {
+        let (answers, received) = mpsc::channel();
+        let router = Router::new(received);
+        let id = uuid::Uuid::new_v4();
+        let pending = router.register(id, ApprovalMode::Tool, None).unwrap();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _registry = router.0.lock().unwrap();
+            panic!("fixture registry failure");
+        }));
+        answers
+            .send(ApprovalReply {
+                request_id: id,
+                answer: "y".into(),
+            })
+            .unwrap();
+        assert!(matches!(
+            pending.receiver.recv_timeout(Duration::from_secs(5)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert!(!pending.live.is_pending());
+        assert!(router
+            .register(uuid::Uuid::new_v4(), ApprovalMode::Tool, None)
+            .is_err());
+    }
+
+    #[test]
     fn pending_requests_are_bounded_and_expire_on_release_or_disconnect() {
         let (answers, received) = mpsc::channel();
         let router = Router::new(received);
         let mut pending: Vec<_> = (0..16)
             .map(|_| {
                 router
-                    .register(uuid::Uuid::new_v4(), ApprovalMode::Human)
+                    .register(uuid::Uuid::new_v4(), ApprovalMode::Human, None)
                     .unwrap()
             })
             .collect();
         assert!(router
-            .register(uuid::Uuid::new_v4(), ApprovalMode::Human)
+            .register(uuid::Uuid::new_v4(), ApprovalMode::Human, None)
             .is_err());
         let released = pending[0].live.clone();
         drop(pending.remove(0));
         assert!(!released.is_pending());
         let replacement = router
-            .register(uuid::Uuid::new_v4(), ApprovalMode::Human)
+            .register(uuid::Uuid::new_v4(), ApprovalMode::Human, None)
             .unwrap();
         drop(answers);
         assert!(matches!(
@@ -228,13 +259,13 @@ mod tests {
         assert!(pending.iter().all(|p| !p.live.is_pending()));
         assert!(!replacement.live.is_pending());
         assert!(router
-            .register(uuid::Uuid::new_v4(), ApprovalMode::Human)
+            .register(uuid::Uuid::new_v4(), ApprovalMode::Human, None)
             .is_err());
         // Releasing the last endpoint also closes its outstanding mailboxes.
         let (_answers, received) = mpsc::channel();
         let router = Router::new(received);
         let pending = router
-            .register(uuid::Uuid::new_v4(), ApprovalMode::Tool)
+            .register(uuid::Uuid::new_v4(), ApprovalMode::Tool, None)
             .unwrap();
         drop(router);
         assert!(!pending.live.is_pending());

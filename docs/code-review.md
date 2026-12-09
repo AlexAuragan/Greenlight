@@ -1,6 +1,15 @@
-# Code review — 2026-11-19
+# Code review
 
-Current disposition (2026-11-28): the sandbox stack passed final checks and merged into `master`; see the closure section below. Earlier dated review notes retain their original scope/status.
+Current disposition (2026-12-09): the GL-021 structural cleanup below is implemented on `feat/reviewer-guidance`, pending merge. The earlier sandbox stack is merged into `master`; earlier dated review notes retain their original scope/status.
+
+
+## GL-021 structural cleanup — 2026-12-09
+
+Implemented on `feat/reviewer-guidance`, pending merge. Moved the human prompt protocol and waiting lifecycle out of Tools into `approval_prompt`, with the mailbox router as an internal submodule. Engine human-review/retry/context calls now use the explicit prompt endpoint; tool policy and IO stay in Tools. Answer normalization is shared by the router and waiter, and registration has one explicit optional-context API.
+
+Moved ordinary reviewer result acceptance/checkpointing out of the optional guidance module into the review supervisor. Replaced the guidance-pause error marker and boolean transition result with explicit control outcomes, preserving saved frame/event shapes. Consolidated duplicate source reads and validation, and moved large reviewer fixtures to an adjacent test module. The extended guidance regression proves later batches settle and all four required reports publish after explicit continuation.
+
+Fixed one failure-path oversight: if the reply registry becomes unavailable, broker exit now closes outstanding mailboxes instead of leaving workers waiting on a live sender. A fault-injection regression verifies disconnect/expiry without authorization. **650 ordinary tests pass**, twelve opt-in tests ignored; strict Clippy, formatting and locked offline build pass. No paid provider request is made. This pass does not implement executable children or change the GL-021 completion boundary. See [the module map](04-architecture.md#orchestration-boundaries--2026-12-09).
 
 ## GL-035 measurement/evidence review — 2026-11-28
 

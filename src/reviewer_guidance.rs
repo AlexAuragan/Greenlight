@@ -1,21 +1,13 @@
 //! Durable, addressed reviewer guidance; never edits a dispatched request.
 use crate::{
     continuation::Frame,
-    engine::Engine,
+    parallel_review::PURPOSE,
     store::{Session, Store},
 };
 use anyhow::{bail, Context, Result};
 use rusqlite::params;
 use serde_json::json;
 
-#[derive(Debug)]
-pub(crate) struct GuidancePending;
-impl std::fmt::Display for GuidancePending {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Reviewer paused with new guidance; explicitly continue the prepared request")
-    }
-}
-impl std::error::Error for GuidancePending {}
 impl Store {
     pub(crate) fn reviewer_guidance(
         &self,
@@ -59,7 +51,7 @@ impl Store {
                 || cp.session != current.id
                 || cp.step != current.current_step
                 || cp.id != checkpoint
-                || cp.purpose != "parallel-review"
+                || cp.purpose != PURPOSE
                 || self.latest_attempt(&current, &cp.step)?.0 != cp.attempt.as_deref().unwrap_or("")
             {
                 bail!("Reviewer target changed; refresh before sending guidance");
@@ -119,68 +111,5 @@ impl Store {
         } else {
             self.with_project_control(selected, "reviewer-guidance", |_| queue())
         }
-    }
-}
-impl Engine {
-    pub(crate) fn apply_reviewer_guidance(
-        &self,
-        s: &Session,
-        step: &str,
-        model: &str,
-        job: &str,
-        response: Option<&str>,
-    ) -> Result<bool> {
-        let tx = rusqlite::Transaction::new_unchecked(
-            &self.store.db,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let attempt = self.store.active_attempt(s, step)?.0;
-        let notes = self.store.reviewer_guidance(s, step, &attempt, job)?;
-        if notes.is_empty() && response.is_none() {
-            return Ok(false);
-        }
-        let mut frame = self.frame.borrow().clone();
-        let Frame::ParallelReview { jobs, .. } = &mut frame else {
-            bail!("Missing review frame")
-        };
-        let target = jobs
-            .iter_mut()
-            .find(|j| j.id == job && j.report.is_none())
-            .context("Reviewer changed before guidance boundary")?;
-        if notes.is_empty() {
-            target.report = response.map(str::to_owned);
-        } else {
-            if let Some(response) = response {
-                target
-                    .messages
-                    .push(json!({"role":"assistant","content":response}));
-            }
-            for (_, text) in &notes {
-                target.messages.push(json!({"role":"user","content":format!("User guidance for reviewer {job}. Revise the report using the original frozen evidence. You still have no tools or additional authority.\n{text}")}));
-            }
-            if serde_json::to_vec(&target.messages)?.len() > self.cfg.session.max_conversation_bytes
-            {
-                bail!("Reviewer guidance exceeds conversation limit; pending guidance retained; no further request dispatched");
-            }
-        }
-        let output = target.output.clone();
-        let original = self.frame.replace(frame);
-        let saved = (|| -> Result<()> {
-            self.checkpoint(s, step, "parallel-review", model, &[], None)?
-                .context("Missing review checkpoint")?;
-            for (event, _) in &notes {
-                self.store.event(s,Some(step),"parallel.review-guidance-applied",&json!({"job":job,"attempt":attempt,"event":event,"note":"Attached to saved reviewer messages; not yet sent"}).to_string())?;
-            }
-            if notes.is_empty() {
-                self.store.event(s,Some(step),"parallel.review-returned",&json!({"job":job,"output":output,"note":"Model-authored report retained; not a verification verdict"}).to_string())?;
-            }
-            tx.commit()?;
-            Ok(())
-        })();
-        if saved.is_err() {
-            self.frame.replace(original);
-        }
-        saved?;
-        Ok(!notes.is_empty())
     }
 }

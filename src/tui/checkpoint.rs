@@ -1,6 +1,6 @@
 //! Human decisions have typed provenance; document readers never accept decisions.
 use super::*;
-use crate::tools::{HumanReview, HumanReviewKind};
+use crate::approval_prompt::{HumanReview, HumanReviewKind};
 #[derive(Default)]
 pub(super) struct State {
     pub index: usize,
@@ -307,7 +307,7 @@ pub(super) mod tests {
         Store,
         Session,
         App,
-        mpsc::Receiver<crate::tools::ApprovalReply>,
+        mpsc::Receiver<crate::approval_prompt::ApprovalReply>,
         crate::session_execution::ExecutionOwner,
     ) {
         let root = tempfile::tempdir().unwrap();
