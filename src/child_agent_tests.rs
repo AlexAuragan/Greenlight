@@ -534,3 +534,259 @@ async fn guidance_at_child_finish_requires_new_inference_instead_of_replaying_fi
         .iter()
         .any(|a| a.content == "Revised GUIDED_DETAIL"));
 }
+
+fn reusable_child(root: &Path, both: bool) -> std::path::PathBuf {
+    declare_agents(root, both);
+    let path = root.join("workflows/demo/review.md");
+    let text = fs::read_to_string(&path).unwrap();
+    let (header, body) = crate::config::frontmatter(&text).unwrap();
+    let mut header: Value = serde_yaml::from_str(header).unwrap();
+    for (i, task) in header["review"]["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        if i == 0 || both {
+            task["agent"] = json!({"workflow":"inspect"});
+        }
+    }
+    fs::write(
+        path,
+        format!(
+            "---\n{}---\n{body}",
+            serde_yaml::to_string(&header).unwrap()
+        ),
+    )
+    .unwrap();
+    let child = root.join("workflows/inspect");
+    fs::create_dir_all(&child).unwrap();
+    fs::write(child.join("workflow.yaml"), "id: inspect\ntitle: Reusable reader\nstart: gather\nsteps: [gather]\ndefaults:\n  tools: [read]\n  model: child-model\n  verification:\n    type: none\n").unwrap();
+    fs::write(child.join("gather.md"), "---\nid: gather\nkind: agent\noutputs:\n  required: [report.md]\n---\n{{ include \"policy.md\" }}\nRead evidence, return report.md.\n").unwrap();
+    fs::write(child.join("policy.md"), "CHILD_INCLUDE_POLICY").unwrap();
+    fs::write(root.join("workflows/demo/policy.md"), "WRONG_PARENT_POLICY").unwrap();
+    child
+}
+fn reference_response(messages: &[Value]) -> std::result::Result<String, String> {
+    if messages[0]["content"] == SYSTEM {
+        return respond(messages);
+    }
+    let packet: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(packet["child_workflow"]["workflow"], "inspect");
+    assert_eq!(packet["child_workflow"]["step"], "gather");
+    assert!(packet["task"]
+        .as_str()
+        .unwrap()
+        .contains("CHILD_INCLUDE_POLICY"));
+    assert!(!packet["task"]
+        .as_str()
+        .unwrap()
+        .contains("WRONG_PARENT_POLICY"));
+    if messages.len() == 4 {
+        assert!(messages[3]["content"]
+            .as_str()
+            .unwrap()
+            .contains("frozen source"));
+        Ok(format!(
+            "action: artifact\nname: report.md\ncontent: Child {} inspected frozen source",
+            packet["review_job"].as_str().unwrap()
+        ))
+    } else {
+        respond(messages)
+    }
+}
+#[tokio::test]
+async fn reusable_child_definitions_execute_independently_and_map_local_exports() {
+    let (root, mut engine, s) = fixture();
+    reusable_child(root.path(), true);
+    let path = root.path().join("workflows/demo/review.md");
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("id: risks", "id: risks\n    model: task-model"),
+    )
+    .unwrap();
+    let wf = crate::config::load_workflow(root.path(), "demo").unwrap();
+    assert_eq!(wf.steps.len(), 1); // No expansion into parent steps.
+    let tasks = &wf.steps["review"].review.as_ref().unwrap().tasks;
+    assert_eq!(tasks[0].model.as_deref(), Some("child-model"));
+    assert_eq!(tasks[1].model.as_deref(), Some("task-model"));
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(reference_response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let artifacts = engine.store.artifacts(&done, "session").unwrap();
+    assert_eq!(artifacts.len(), 2);
+    for artifact in artifacts {
+        assert_ne!(artifact.name, "report.md");
+        assert!(artifact
+            .content
+            .contains(artifact.name.trim_end_matches(".md")));
+    }
+    assert_eq!(calls.lock().unwrap().requests.len(), 6);
+    assert_eq!(
+        engine
+            .store
+            .usage_report(&done, Scope::Session)
+            .unwrap()
+            .totals
+            .requests,
+        6
+    );
+    let snapshot = engine.store.reviewer_snapshot(&done).unwrap().unwrap();
+    assert_eq!(snapshot.checkpoint.schema_version, 6);
+    assert!(snapshot
+        .display(0, true)
+        .contains("inspect · step gather · report.md → correctness.md"));
+}
+#[tokio::test]
+async fn reusable_child_reopening_retains_provenance_and_refuses_changed_include() {
+    fn fail_after_read(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] == SYSTEM || messages.len() == 2 {
+            reference_response(messages)
+        } else {
+            Err("fixture transport failure".into())
+        }
+    }
+    let (root, mut engine, s) = fixture();
+    let child = reusable_child(root.path(), false);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(fail_after_read);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    let cp = engine
+        .store
+        .pending_continuation(&paused, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(cp.schema_version, 6);
+    let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+        panic!("missing children")
+    };
+    assert_eq!(
+        jobs[0]
+            .agent
+            .as_ref()
+            .unwrap()
+            .source
+            .as_ref()
+            .unwrap()
+            .step,
+        "gather"
+    );
+    assert!(jobs[1].report.is_some());
+    engine
+        .store
+        .queue_reviewer_guidance(
+            root.path(),
+            &paused,
+            &cp.id,
+            "correctness",
+            "Cite inspected evidence",
+        )
+        .unwrap();
+    assert_eq!(
+        engine
+            .store
+            .pending_continuation(&paused, false)
+            .unwrap()
+            .unwrap()
+            .schema_version,
+        6
+    );
+    // Withdrawal is not needed: the next inference legitimately receives this guidance.
+    let mut reopened = Engine::open(root.path()).unwrap();
+    let calls = script(
+        &mut reopened,
+        vec![
+            Ok("action: artifact\nname: report.md\ncontent: Retained read evidence"),
+            Ok("action: finish"),
+        ],
+    );
+    fs::write(child.join("policy.md"), "CHANGED_POLICY").unwrap();
+    assert!(reopened.resume_saved(&s.id).await.is_err());
+    assert!(calls.lock().unwrap().requests.is_empty());
+    fs::write(child.join("policy.md"), "CHILD_INCLUDE_POLICY").unwrap();
+    reopened.resume_saved(&s.id).await.unwrap();
+    let done = reopened.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    assert_eq!(calls.lock().unwrap().requests.len(), 2);
+    assert_eq!(
+        reopened
+            .store
+            .history(&done)
+            .unwrap()
+            .iter()
+            .filter(|e| e.2 == "parallel.child-tool-requested")
+            .count(),
+        1
+    );
+    assert!(reopened
+        .store
+        .artifacts(&done, "review")
+        .unwrap()
+        .iter()
+        .any(|a| a.name == "correctness.md" && a.content == "Retained read evidence"));
+}
+#[test]
+fn reusable_child_rejects_broader_profiles_graphs_and_ambiguous_overrides() {
+    let (root, _, _) = fixture();
+    let child = reusable_child(root.path(), false);
+    let path = child.join("gather.md");
+    let valid = fs::read_to_string(&path).unwrap();
+    for mutation in [
+        "tools: [write]",
+        "tools: [read, shell]",
+        "command: echo forbidden",
+        "inputs:\n  required: [external.md]",
+        "verification:\n  type: human",
+        "outputs:\n  required: [one.md, two.md]",
+        "transitions:\n  success: gather",
+        "kind: human",
+    ] {
+        // Explicit fields override defaults; duplicate the required header only for fields absent there.
+        let source = if mutation.starts_with("outputs:") {
+            valid.replace("outputs:\n  required: [report.md]", mutation)
+        } else if mutation.starts_with("kind:") {
+            valid.replace("kind: agent", mutation)
+        } else {
+            valid.replacen("id: gather", &format!("id: gather\n{mutation}"), 1)
+        };
+        fs::write(&path, source).unwrap();
+        assert!(
+            crate::config::load_workflow(root.path(), "demo").is_err(),
+            "accepted {mutation}"
+        );
+    }
+    fs::write(&path, valid).unwrap();
+    let parent = root.path().join("workflows/demo/review.md");
+    let source = fs::read_to_string(&parent).unwrap();
+    fs::write(
+        &parent,
+        source.replace(
+            "workflow: inspect",
+            "workflow: inspect\n      tools: [read]",
+        ),
+    )
+    .unwrap();
+    assert!(crate::config::load_workflow(root.path(), "demo")
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("cannot override tools"));
+    fs::write(
+        &parent,
+        source.replace("workflow: inspect", "workflow: demo"),
+    )
+    .unwrap();
+    assert!(format!(
+        "{:#}",
+        crate::config::load_workflow(root.path(), "demo")
+            .err()
+            .unwrap()
+    )
+    .contains("cycle or nesting"));
+}

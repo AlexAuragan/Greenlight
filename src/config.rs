@@ -501,6 +501,9 @@ pub(crate) fn load_workflow_inner(
             if review_child && review.tasks.iter().any(|task| task.agent.is_some()) {
                 bail!("Review-only workflow imports cannot contain executable child agents");
             }
+            for task in &mut review.tasks {
+                crate::child_agent::resolve(root, &ancestry, task)?;
+            }
             for import in review.children.clone() {
                 let child = load_workflow_inner(root, &import.workflow, &ancestry, true)?;
                 let child_step = child

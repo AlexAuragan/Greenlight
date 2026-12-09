@@ -107,7 +107,7 @@ impl Review {
         Ok(())
     }
 }
-fn safe_path(path: &str) -> bool {
+pub(crate) fn safe_path(path: &str) -> bool {
     !path.is_empty()
         && !Path::new(path).is_absolute()
         && !path.chars().any(char::is_control)
@@ -255,7 +255,7 @@ impl Engine {
         let mut provider = self.provider.clone();
         provider.retry_cancel = local.clone();
         provider.live = None;
-        let started_event=self.store.event(s,Some(step),"parallel.review-started",&json!({"job":job.id,"output":job.output,"model":job.model,"owner":owner.token,"attempt":owner.attempt,"run":run,"profile":if job.agent.is_some() { "read-agent" } else { "frozen-report" }}).to_string())?;
+        let started_event=self.store.event(s,Some(step),"parallel.review-started",&json!({"job":job.id,"output":job.output,"model":job.model,"owner":owner.token,"attempt":owner.attempt,"run":run,"source":job.agent.as_ref().and_then(|state| state.source.as_ref()),"profile":if job.agent.is_some() { "read-agent" } else { "frozen-report" }}).to_string())?;
         // Each live child has its own revocable scope and private process grants.
         let (parent_context, _parent_guard) = self.store.approval_context(s, step)?;
         let (context, _child_guard) = parent_context.fork(Some(&job.id))?;
@@ -519,16 +519,16 @@ impl Engine {
                 };
                 let messages = vec![
                     json!({"role":"system","content":if task.agent.is_some() { crate::child_agent::SYSTEM } else { SYSTEM }}),
-                    json!({"role":"user","content":json!({"review_job":task.id,"output":task.output,"goal":s.goal,"step":step.id,"task":task.prompt,"group_prompt":prompt,"project_instructions":instructions,"instructions":extra,"files":files,"artifacts":artifacts}).to_string()}),
+                    json!({"role":"user","content":json!({"review_job":task.id,"output":task.output,"child_workflow":task.agent.as_ref().and_then(|agent| agent.resolved.as_ref()),"goal":s.goal,"step":step.id,"task":task.prompt,"group_prompt":prompt,"project_instructions":instructions,"instructions":extra,"files":files,"artifacts":artifacts}).to_string()}),
                 ];
                 if serde_json::to_vec(&messages)?.len() > self.cfg.session.max_conversation_bytes {
                     bail!("Review {} exceeds the conversation byte limit", task.id);
                 }
                 jobs.push(Job {
-                    agent: task
-                        .agent
-                        .as_ref()
-                        .map(|_| crate::child_agent::State::default()),
+                    agent: task.agent.as_ref().map(|agent| crate::child_agent::State {
+                        source: agent.resolved.clone(),
+                        ..Default::default()
+                    }),
                     id: task.id.clone(),
                     output: task.output.clone(),
                     model: task.model.clone().unwrap_or_else(|| {
@@ -689,6 +689,12 @@ impl Snapshot {
         );
         if report {
             if let Some(job) = self.jobs().get(selected) {
+                if let Some(source) = job.agent.as_ref().and_then(|state| state.source.as_ref()) {
+                    out.push_str(&format!(
+                        "Definition: {} · step {} · {} → {}\n\n",
+                        source.workflow, source.step, source.output, job.output
+                    ));
+                }
                 out.push_str(&format!(
                     "{} · {}\nModel: {}\nOutput: {}\n\n{}",
                     job.id,
@@ -827,7 +833,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if !matches!(cp.schema_version, 3..=5)
+        if !matches!(cp.schema_version, 3..=6)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE

@@ -1,5 +1,9 @@
 # Code review
 
+## GL-021 reusable child-definition review — 2026-12-09
+
+Static resolution belongs to `child_agent`, using the existing workflow loader, cycle/depth checks and anchored include rendering. It validates one read-agent step and records definition identity/output provenance without expanding parent steps or cloning an Engine. The runtime adapter and scheduler are unchanged. Each instance maps its definition's single local artifact into its own declared parent output; an arbitrary name cannot write another child's result. Resolved instructions/model participate in the existing fingerprint. Source metadata persists in schema-6 child state; inline schema-5 state remains compatible, and guidance preserves the newer schema. Broader executable graphs/tool profiles remain explicit exclusions in the canonical checklist. Three new scripted/real-read regressions pass with the existing suite: 663 ordinary tests, twelve opt-in tests ignored.
+
 ## GL-021 executable read-agent review — 2026-12-09
 
 Implemented on `feat/reviewer-guidance`, pending merge. The concrete child runtime reuses the parent supervisor/lease and shared physical-dispatch ledger. `child_agent` owns the fixed profile/action contract and per-child persisted pending-response/draft state. `ChildReader` exposes only native read with the parent's anchored directory, original read policy and a fresh child-scoped approval endpoint; it cannot expose the parent's Engine or process grants. Read workers are joined before scope/ownership release. Child state/result events and checkpoints commit together with rollback of in-memory changes; sibling state is reloaded when replacing one child. Completed reads survive ordinary continuation; an unfinished saved read can repeat only after explicit continuation with fresh authorization. Finish-time guidance clears the pending finish and preserves protocol-shaped assistant history, so a saved finish cannot skip revised inference.

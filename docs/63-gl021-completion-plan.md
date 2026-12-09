@@ -2,7 +2,7 @@
 
 Status checked 2026-12-09. This consolidates the work already implemented and the remaining scope; it does not change runtime behavior or approve a scope reduction.
 
-The original backlog at `6b0db87` said: **“Parallel/subworkflow orchestration with explicit session ownership and approval routing.”** It had no concrete acceptance criteria. Subsequent implementation notes expanded the remaining work to include general tool-using children, child steering, recovery and isolated parallel editing. GL-021 is therefore an epic spanning several features. The approval foundations are now implemented; the largest missing piece is the actual tool-running child runtime.
+The original backlog at `6b0db87` said: **“Parallel/subworkflow orchestration with explicit session ownership and approval routing.”** It had no concrete acceptance criteria. Subsequent implementation notes expanded the remaining work to include general tool-using children, child steering, recovery and isolated parallel editing. GL-021 is therefore an epic spanning several features. The approval foundations are now implemented; the remaining runtime work is broader child graphs/tool profiles and isolated editing, beyond the implemented read-agent runtime.
 
 ## Completed work
 
@@ -26,6 +26,7 @@ Implemented, pending merge: [declared read agents](64-executable-read-agents.md)
 
 - [x] Deliver the first real-tool/returned-artifact/parent-consumption milestone in B + C.
 - [x] Exercise two read-agent children with independent conversations and permission waits.
+- [x] Support reusable single-agent child workflow references, child-relative prompt includes, explicit local-to-parent report mapping, model precedence and retained definition provenance. Multi-step executable graphs remain open.
 - [ ] Generalize this single-agent read profile to the remaining declared child workflow/step combinations and complete the packages below. Their unchecked boxes continue to describe the full acceptance requirement; this milestone does not close GL-021.
 
 ## Remaining work under the current expanded scope
@@ -101,7 +102,7 @@ This is in the **current expanded backlog**, although the original one-line GL-0
 
 1. Review/merge the already-built follow-ups; settle A.
 2. **Implemented, pending merge:** B + C now deliver one declared read-agent child making a real permitted tool call and returning an artifact consumed by its parent.
-3. Two read-agent children are covered. Next, complete the generalized child contract/runtime and D + E against this concrete execution path.
+3. Two read-agent children and reusable single-step definitions are covered. The next runtime milestone is sequential steps inside one child, including durable inter-step report flow; then complete the remaining generalized contract/runtime and D + E.
 4. Complete F if it remains in GL-021.
 5. Complete G and close the agreed scope.
 

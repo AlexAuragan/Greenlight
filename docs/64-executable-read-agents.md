@@ -32,7 +32,51 @@ Investigate before planning changes.
 
 The next ordinary parent `agent` step can require `investigation.md` and `risks.md` using `inputs.required` and `inputs.from: [{source: previous}]`. Outputs are published together only after every required child returns. A stopped/failed child keeps the parent blocked; an incomplete draft is never published as a completed report.
 
-The supervisor's `tools: []` remains required. It does not interpret actions itself. The child declaration grants only its fixed native-read profile, constrained by the parent's configured read policy. Other tool profiles, empty/duplicate lists and executable agents inside `review.children`/`review_workflow` imports are rejected before inference. General multi-step child workflow declarations remain future work.
+The supervisor's `tools: []` remains required. It does not interpret actions itself. The child declaration grants only its fixed native-read profile, constrained by the parent's configured read policy. Other tool profiles, empty/duplicate lists and executable agents inside `review.children`/`review_workflow` imports are rejected before inference. Reusable single-step definitions are supported as described below; multi-step declarations remain future work.
+
+## Reusable child workflow definitions
+
+A task may reference a separately maintained executable definition instead of declaring inline tools:
+
+```yaml
+# Inside review.tasks in the parent
+- id: investigate
+  prompt: Investigate the current goal and cite inspected evidence.
+  output: investigation.md
+  agent:
+    workflow: inspect-project
+```
+
+```yaml
+# workflows/inspect-project/workflow.yaml
+id: inspect-project
+title: Project inspection
+start: gather
+steps: [gather]
+defaults:
+  tools: [read]
+  verification:
+    type: none
+```
+
+```yaml
+# workflows/inspect-project/gather.md front matter
+---
+id: gather
+kind: agent
+outputs:
+  required: [report.md]
+---
+Read relevant project files. Return report.md with findings and uncertainty.
+```
+
+This first reusable profile requires **one agent step**, `tools: [read]`, `verification: type: none` and exactly one safe artifact output. Independent input selectors, commands, transitions, deviations and other tools/verification kinds are rejected before inference. A workflow reference cannot also override `agent.tools`. Multi-step child graphs and nested executable references remain unsupported; reference resolution also obeys the loader's cycle/depth bounds.
+
+The child receives the supervisor's selected artifacts and project instructions. Its definition's prompt includes resolve relative to the child folder, and the parent's task prompt is appended. Model precedence is task override, child step/workflow defaults, then the existing parent verification-role fallback. Resolution does not expand the child into parent steps or copy the parent's Engine: execution still uses the independent child state and constrained read adapter.
+
+The local export `report.md` maps only to this task's parent export `investigation.md`. The child can use either its local declared name or the supplied mapped name; arbitrary names remain rejected. Two instances may reuse the same local filename without overwriting each other. Definition workflow/step/local output are frozen in each child's saved state and visible in the report inspector/history. The conversation packet includes both source provenance and mapped output. A schema **6** checkpoint preserves that provenance and refuses older execution semantics; inline read-agent frames remain schema 5, and schemas 1–5 remain readable for their original cases. Guidance cannot downgrade the schema.
+
+The original fingerprint still includes resolved child instructions/model and workspace evidence. Changing a child definition or included policy refuses saved continuation rather than silently combining the old conversation with a new definition. Reopening retains completed reads and sibling reports; no fresh inference is needed to reconstruct the definition's original provenance.
 
 ## Child protocol and authority
 
