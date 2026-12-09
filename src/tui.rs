@@ -893,37 +893,48 @@ impl App {
         self.poll_copy();
         self.poll_manager();
         let Some(runner) = &self.runner else { return };
+        if self.approval.as_ref().is_some_and(|p| !p.live.is_pending()) {
+            self.approval = None;
+            self.approval_hidden = false;
+            self.checkpoint = checkpoint::State::default();
+            self.detail_scroll = self.approval_return_scroll;
+            self.shell.actions_focus = false;
+        }
         if self.approval.is_none() {
-            match runner.prompts.try_recv() {
-                Ok(question) => {
-                    self.activity_filtering = false;
-                    self.artifact_browser = None;
-                    self.help = false;
-                    self.searching = false;
-                    self.shell.sessions = false;
-                    self.focus = self.main_focus();
-                    self.session_query.clear();
-                    self.new_session = None;
-                    if let Some(id) = runner.session_id.as_ref() {
-                        if let Some(index) = self.sessions.iter().position(|s| &s.id == id) {
-                            self.session_index = index;
-                            if self.workspace_session.as_deref() != Some(id) {
-                                self.workspace = None;
-                                self.context_detail = None;
-                            }
-                        }
-                        self.requested_session = Some(id.clone());
-                    }
-                    self.shell.request_epoch += 1;
-                    self.shell.actions_focus = false;
-                    self.checkpoint = checkpoint::State::default();
-                    self.approval_hidden = false;
-                    self.approval_return_scroll = self.detail_scroll;
-                    self.shell.more = false;
-                    self.approval = Some(question);
-                    self.detail_scroll = 0;
+            let question = loop {
+                match runner.prompts.try_recv() {
+                    Ok(question) if question.live.is_pending() => break Some(question),
+                    Ok(_) => continue,
+                    Err(TryRecvError::Disconnected | TryRecvError::Empty) => break None,
                 }
-                Err(TryRecvError::Disconnected | TryRecvError::Empty) => {}
+            };
+            if let Some(question) = question {
+                self.activity_filtering = false;
+                self.artifact_browser = None;
+                self.help = false;
+                self.searching = false;
+                self.shell.sessions = false;
+                self.focus = self.main_focus();
+                self.session_query.clear();
+                self.new_session = None;
+                if let Some(id) = runner.session_id.as_ref() {
+                    if let Some(index) = self.sessions.iter().position(|s| &s.id == id) {
+                        self.session_index = index;
+                        if self.workspace_session.as_deref() != Some(id) {
+                            self.workspace = None;
+                            self.context_detail = None;
+                        }
+                    }
+                    self.requested_session = Some(id.clone());
+                }
+                self.shell.request_epoch += 1;
+                self.shell.actions_focus = false;
+                self.checkpoint = checkpoint::State::default();
+                self.approval_hidden = false;
+                self.approval_return_scroll = self.detail_scroll;
+                self.shell.more = false;
+                self.approval = Some(question);
+                self.detail_scroll = 0;
             }
         }
         let stopped = runner

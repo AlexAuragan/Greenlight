@@ -91,7 +91,7 @@ fn confirmation_is_visible_at_80x24_and_rejects_enter_repeat_and_global_shortcut
         answers,
         finished,
     });
-    app.approval=Some(ApprovalPrompt { request_id: uuid::Uuid::new_v4(), review: None, command: None,content:"ALL native writes in ALL projects\nFuture matching requests may skip prompts.\n[y] save / [n] cancel".into(),mode:ApprovalMode::ConfirmPersistent});
+    app.approval=Some(ApprovalPrompt { live:Default::default(), request_id: uuid::Uuid::new_v4(), review: None, command: None,content:"ALL native writes in ALL projects\nFuture matching requests may skip prompts.\n[y] save / [n] cancel".into(),mode:ApprovalMode::ConfirmPersistent});
     let request_id = app.approval.as_ref().unwrap().request_id;
     let rendered = screen(&app);
     assert!(rendered.contains("Confirm persistent grant"));
@@ -267,6 +267,7 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
     let (answers, old_answers) = mpsc::channel();
     let (ft, finished) = mpsc::channel();
     pt.send(ApprovalPrompt {
+        live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
@@ -521,6 +522,7 @@ fn approval_prompt_returns_to_its_owning_session_after_sidebar_navigation() {
     });
     sender
         .send(ApprovalPrompt {
+            live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,
             command: None,
@@ -709,4 +711,64 @@ fn provider_retry_keeps_exact_messages_attempt_and_branch_without_replaying_a_to
             .len(),
         3
     );
+}
+
+#[test]
+fn approval_fifo_keeps_the_current_prompt_and_skips_cancelled_requests() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let (pt, prompts) = mpsc::channel();
+    let (answers, received) = mpsc::channel();
+    let router = crate::approval_router::Router::new(received);
+    let (_ft, finished) = mpsc::channel();
+    let mut app = App::new(None);
+    app.runner = Some(Runner {
+        tool_rerun: false,
+        live: None,
+        cancel_retry: None,
+        session_id: None,
+        prompts,
+        answers,
+        finished,
+    });
+    let mut pending = Vec::new();
+    let mut ids = Vec::new();
+    for name in ["FIRST_COMMAND", "CANCELLED_QUEUED_COMMAND", "LAST_COMMAND"] {
+        let id = uuid::Uuid::new_v4();
+        let request = router.register(id, ApprovalMode::Tool).unwrap();
+        pt.send(ApprovalPrompt {
+            live: request.live.clone(),
+            request_id: id,
+            review: None,
+            command: Some(name.into()),
+            content: name.into(),
+            mode: ApprovalMode::Tool,
+        })
+        .unwrap();
+        pending.push(request);
+        ids.push(id);
+    }
+    app.tick();
+    assert_eq!(app.approval.as_ref().unwrap().request_id, ids[0]);
+    app.dismiss_permission();
+    app.tick();
+    assert_eq!(app.approval.as_ref().unwrap().request_id, ids[0]);
+    assert!(app.approval_hidden);
+    drop(pending.remove(1)); // Cancel an item still queued in the foreground channel.
+    drop(pending.remove(0)); // Cancel the visible/hidden current item.
+    assert!(!app.approval_visible());
+    assert!(app.deliver_approval('y').is_err());
+    key(&mut app, &store, root.path(), KeyCode::Char('n'));
+    assert!(app.new_session.is_none());
+    assert!(pending[0].receiver.try_recv().is_err());
+    assert_eq!(app.approval.as_ref().unwrap().request_id, ids[2]);
+    assert!(app.permission_popup_visible());
+    assert!(screen(&app).contains("LAST_COMMAND"));
+    app.deliver_approval('n').unwrap();
+    let reply = pending[0]
+        .receiver
+        .recv_timeout(Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(reply.request_id, ids[2]);
+    assert_eq!(reply.answer, "n");
 }

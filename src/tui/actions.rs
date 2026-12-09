@@ -548,6 +548,7 @@ mod tests {
         let store = Store::open(root.path()).unwrap();
         let mut app = App::new(None);
         app.approval = Some(ApprovalPrompt {
+            live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,
             content: "fixture".into(),

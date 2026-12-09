@@ -832,6 +832,7 @@ fn grouped_reader_closes_on_branch_change_and_approval_layers_keep_input() {
     key(&mut app, root.path(), &store, KeyCode::Char('3'));
     key(&mut app, root.path(), &store, KeyCode::Char('g'));
     app.approval = Some(crate::tools::ApprovalPrompt {
+        live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,

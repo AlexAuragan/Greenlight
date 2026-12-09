@@ -1260,7 +1260,7 @@ fn permission_popup_is_modal_dismissible_and_keeps_the_worker_waiting() {
         answers,
         finished,
     });
-    app.approval=Some(ApprovalPrompt{request_id:uuid::Uuid::new_v4(),review:None,command:Some("find . -maxdepth 2 -type f".into()),mode:ApprovalMode::Persistent,content:"[approval required: shell]\nfind . -maxdepth 2 -type f\nScope: this exact command\n[y] once / [a] process / [p] project / [g] global / [n] deny".into()});
+    app.approval=Some(ApprovalPrompt { live:Default::default(),request_id:uuid::Uuid::new_v4(),review:None,command:Some("find . -maxdepth 2 -type f".into()),mode:ApprovalMode::Persistent,content:"[approval required: shell]\nfind . -maxdepth 2 -type f\nScope: this exact command\n[y] once / [a] process / [p] project / [g] global / [n] deny".into()});
     for (w, h) in [(80, 24), (120, 36)] {
         let output = text(&screen(&mut app, w, h, "permission-popup"));
         assert!(output.contains("Permission required"));
@@ -1356,6 +1356,7 @@ fn provider_retry_popup_explains_the_next_action_without_tool_grant_choices() {
     });
     let failure = crate::provider_failure::Failure::http(429, &serde_json::json!({}), None);
     app.approval = Some(ApprovalPrompt {
+        live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,

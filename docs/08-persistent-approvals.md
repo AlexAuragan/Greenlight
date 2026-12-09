@@ -57,6 +57,21 @@ A delayed or duplicated answer for an earlier command cannot approve a later com
 
 This applies to tool permission, persistent-grant confirmation, human review and provider retry. The TUI binds its reply to the displayed prompt rather than reconstructing identity from command/model text. UUIDs are private transport metadata; users still see the existing command, scope and decision choices. Terminal input keeps its existing behavior, and permission policies, saved-grant coverage and input-version approval checks remain in force.
 
-Unanswered prompt IDs/replies are not persisted or replayed. A new prompt after resume has a fresh identity. This is the single foreground worker's request/reply binding; it does not create a concurrent child approval router, delegate execution ownership or authorize tool-capable children. Persisting richer answered-decision provenance, including UI action/key source, remains GL-026 work.
+Unanswered prompt IDs/replies are not persisted or replayed. A new prompt after resume has a fresh identity. Identity binding alone does not provide concurrent reply routing. The mailbox follow-up below adds that transport foundation; it still does not bind executable child context/ownership, delegate execution ownership or authorize tool-capable children. Persisting richer answered-decision provenance, including UI action/key source, remains GL-026 work.
 
 Regressions cover a late/duplicate reply while a second command waits, an unavailable decision option, an old reply attempting to confirm a persistent grant, cancellation with an approval reply queued, and actual TUI delivery of the displayed request ID. Existing approval, provider retry, human gate, ownership and permission-failure tests use the same typed transport.
+
+
+## Concurrent reply mailboxes — 2026-12-09
+
+Implemented on `feat/reviewer-guidance`, pending merge, as the next GL-021 prerequisite. Cloned TUI prompt endpoints share a reply broker, while each pending request owns a private response mailbox. The broker routes by the request UUID and validates that request's allowed decision options. A worker cannot consume or discard a sibling's answer. This clones only approval transport, not Tools, Engine, filesystem capabilities or an execution lease.
+
+The registry allows at most sixteen outstanding requests. Each mailbox holds one valid reply; duplicates never block routing to another mailbox. Invalid options and unknown/expired identities are discarded before they can fill a mailbox. The waiting worker still rechecks its request identity, mode and cancellation signal before accepting a reply.
+
+A registration guard expires the prompt and unregisters its mailbox when the wait ends or is cancelled. Closing the frontend response channel closes all mailboxes and expires their prompts. Dropping the last endpoint also expires outstanding registrations. The broker has no execution capabilities and exits when its response channel closes or no endpoints remain; it holds no SQLite/project lock while waiting for UI replies.
+
+The frontend retains its current prompt and receives subsequent requests in channel order. Esc hides a pending permission without deciding or replacing it with a sibling. A cancelled visible or queued request expires without a denial: the next tick removes it and skips expired queued items. A key arriving while the stored prompt is already expired is discarded as the UI advances, so it cannot become a decision for the next popup or a workspace shortcut. Existing mouse request epochs guard stale clicks. Only one decision popup is shown at a time; each answer is still bound to the displayed request.
+
+Current executable workflows retain one parent owner and foreground execution path. These mailboxes are tested with simultaneous prompt endpoints, but no tool-capable child workflow is enabled here. Child origin/attempt/owner metadata, parent cancellation propagation and the eventual executable-child UI/authority adapter must be wired explicitly before using this transport for workflow children. Terminal stdin is not a concurrent prompt transport. Unanswered registrations remain memory-only and are not restored after a restart. Richer persisted decision provenance remains GL-026 work.
+
+Regressions cover reverse-order replies, invalid-option isolation, the sixteen-request bound and released capacity, frontend disconnect/last-endpoint cleanup, independent cancellation of simultaneous endpoints, and real TUI FIFO/dismissal/expiry behavior. No provider traffic or sandbox execution is needed.

@@ -113,6 +113,7 @@ pub struct HumanReview {
 }
 #[derive(Clone, Debug)]
 pub struct ApprovalPrompt {
+    pub live: crate::approval_router::Liveness,
     pub request_id: uuid::Uuid,
     pub review: Option<HumanReview>,
     pub content: String,
@@ -137,11 +138,12 @@ impl ApprovalPrompt {
 }
 
 /// All human decisions flow through the same harness permission logic.
+#[derive(Clone)]
 pub enum PromptDriver {
     Terminal,
     Tui {
         requests: Sender<ApprovalPrompt>,
-        answers: Receiver<ApprovalReply>,
+        replies: crate::approval_router::Router,
         stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     },
 }
@@ -175,12 +177,14 @@ impl PromptDriver {
             }
             Self::Tui {
                 requests,
-                answers,
+                replies,
                 stop,
             } => {
                 let request_id = uuid::Uuid::new_v4();
+                let pending = replies.register(request_id, mode)?;
                 requests
                     .send(ApprovalPrompt {
+                        live: pending.live.clone(),
                         request_id,
                         review,
                         content: prompt.to_string(),
@@ -192,7 +196,10 @@ impl PromptDriver {
                     if stop.load(std::sync::atomic::Ordering::SeqCst) {
                         bail!("Execution stopped by user while waiting; no approval decision was recorded.");
                     }
-                    match answers.recv_timeout(std::time::Duration::from_millis(50)) {
+                    match pending
+                        .receiver
+                        .recv_timeout(std::time::Duration::from_millis(50))
+                    {
                         Ok(reply) => {
                             if stop.load(std::sync::atomic::Ordering::SeqCst) {
                                 bail!("Execution stopped by user while waiting; no approval decision was recorded.");
@@ -253,7 +260,7 @@ impl Tools {
     pub fn use_tui(&mut self, requests: Sender<ApprovalPrompt>, answers: Receiver<ApprovalReply>) {
         self.prompt_driver = PromptDriver::Tui {
             requests,
-            answers,
+            replies: crate::approval_router::Router::new(answers),
             stop: self.stop.clone(),
         };
     }
@@ -961,7 +968,7 @@ mod tests {
         let (done, finished) = mpsc::channel();
         let driver = PromptDriver::Tui {
             requests,
-            answers: received,
+            replies: crate::approval_router::Router::new(received),
             stop: Default::default(),
         };
         let worker = std::thread::spawn(move || {
@@ -989,6 +996,42 @@ mod tests {
             ("y".into(), "n".into())
         );
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn concurrent_prompt_endpoints_cancel_independently_and_cannot_consume_sibling_replies() {
+        use std::{sync::mpsc, time::Duration};
+        let (requests, prompts) = mpsc::channel();
+        let (answers, received) = mpsc::channel();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let first = PromptDriver::Tui {
+            requests,
+            replies: crate::approval_router::Router::new(received),
+            stop: cancel.clone(),
+        };
+        let mut second = first.clone();
+        if let PromptDriver::Tui { stop, .. } = &mut second {
+            *stop = Default::default();
+        }
+        let a = std::thread::spawn(move || {
+            first.ask_with_command("Child A", ApprovalMode::Tool, Some("child-a"))
+        });
+        let b = std::thread::spawn(move || {
+            second.ask_with_command("Child B", ApprovalMode::Tool, Some("child-b"))
+        });
+        let mut questions = [
+            prompts.recv_timeout(Duration::from_secs(5)).unwrap(),
+            prompts.recv_timeout(Duration::from_secs(5)).unwrap(),
+        ];
+        questions.sort_by(|a, b| a.command.cmp(&b.command));
+        cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(a.join().unwrap().is_err());
+        assert!(!questions[0].live.is_pending());
+        assert!(questions[1].live.is_pending());
+        answers.send(questions[0].reply("y")).unwrap();
+        answers.send(questions[1].reply("n")).unwrap();
+        assert_eq!(b.join().unwrap().unwrap(), "n");
+        assert!(!questions[1].live.is_pending());
     }
 
     #[test]

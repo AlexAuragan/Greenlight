@@ -2029,6 +2029,7 @@ mod tests {
             finished,
         });
         app.approval = Some(ApprovalPrompt {
+            live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,
             command: Some("ls".into()),
@@ -2118,6 +2119,7 @@ mod tests {
             finished,
         });
         app.approval = Some(ApprovalPrompt {
+            live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,
             command: None,

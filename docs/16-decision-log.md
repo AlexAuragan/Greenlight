@@ -187,3 +187,8 @@ Record explicit reviewer-addressed user instructions under the parent attempt, n
 ## 2026-12-09 — Bind TUI decisions to individual live requests
 
 Replace bare answer strings with a typed reply carrying the displayed prompt's fresh request UUID. Validate identity and allowed mode options in the worker, including a separate UUID for persistent-grant confirmation; ignore stale answers and recheck cancellation after reception. Keep IDs/replies in memory, preserve existing permission/input checks and terminal behavior, and leave unanswered decisions unreplayable. This prepares GL-021 without claiming concurrent child routing or broader execution authority. Richer persisted decision provenance remains GL-026 work. See [the approval transport contract](08-persistent-approvals.md#request-bound-tui-replies--2026-12-09).
+
+
+## 2026-12-09 — Give each pending TUI request a private reply mailbox
+
+A shared response receiver cannot safely serve concurrent waiters: one worker could consume and discard another's addressed decision. Route replies through a bounded registry into private one-reply mailboxes, preserving per-request mode and cancellation checks. Registration guards expire prompts and remove routes; frontend closure expires all outstanding requests. Keep the existing FIFO foreground channel and one popup, skipping expired requests without recording a denial, and discard a key belonging to an expired stored prompt. Clone only the prompt transport, not mutable execution capabilities. Workflow-child origin/ownership/cancellation wiring remains a separate GL-021 requirement. See [the mailbox contract](08-persistent-approvals.md#concurrent-reply-mailboxes--2026-12-09).

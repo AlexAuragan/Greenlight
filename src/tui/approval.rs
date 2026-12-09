@@ -3,7 +3,7 @@ use super::*;
 
 impl App {
     pub(super) fn approval_visible(&self) -> bool {
-        self.approval.is_some() && !self.approval_hidden
+        self.approval.as_ref().is_some_and(|p| p.live.is_pending()) && !self.approval_hidden
     }
     pub(super) fn permission_popup_visible(&self) -> bool {
         self.approval_visible()
@@ -317,6 +317,7 @@ mod tests {
             "",
         ));
         let prompt = ApprovalPrompt {
+            live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,
             command: None,
@@ -333,7 +334,7 @@ mod tests {
     fn exact_multiline_command_is_emphasized_separately_from_scope() {
         use ratatui::{backend::TestBackend, Terminal};
         let command = "cat something.txt | ./harmful_script.sh\nprintf 'Scope: not a grant'";
-        let prompt=ApprovalPrompt { request_id: uuid::Uuid::new_v4(), review: None,
+        let prompt=ApprovalPrompt { live:Default::default(), request_id: uuid::Uuid::new_v4(), review: None,
             command:Some(command.into()),mode:ApprovalMode::Persistent,
             content:format!("[approval required: shell]\n{command}\nShell is isolated: read-only project, no network, private HOME.\nScope: this exact command (including arguments and operators).\n[y] once / [n] deny"),
         };
@@ -362,6 +363,7 @@ mod tests {
     #[test]
     fn command_rendering_uses_typed_metadata_and_exposes_terminal_controls() {
         let prompt = ApprovalPrompt {
+            live: Default::default(),
             request_id: uuid::Uuid::new_v4(),
             review: None,
             command: Some("printf '\u{1b}[2J'".into()),

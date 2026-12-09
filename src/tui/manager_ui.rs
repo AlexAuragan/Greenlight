@@ -491,6 +491,7 @@ mod tests {
             app.refresh(&store).unwrap();
             if approval {
                 app.approval = Some(ApprovalPrompt {
+                    live: Default::default(),
                     request_id: uuid::Uuid::new_v4(),
                     review: None,
                     command: None,

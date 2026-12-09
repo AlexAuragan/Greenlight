@@ -3,6 +3,11 @@ use super::*;
 
 impl App {
     pub(super) fn on_key(&mut self, key: KeyEvent, root: &Path, store: &Store) -> Result<bool> {
+        // A key drawn for an expired prompt must not act on its successor/workspace.
+        if self.approval.as_ref().is_some_and(|p| !p.live.is_pending()) {
+            self.tick();
+            return Ok(false);
+        }
         self.remember_reading();
         let overlay = self.reading_overlay();
         self.reading.modal = overlay;

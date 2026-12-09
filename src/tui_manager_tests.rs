@@ -107,6 +107,7 @@ fn manager_job_runs_beside_owner_preserves_text_and_cannot_answer_approvals() {
     let input = request.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(input["text"], original);
     app.approval = Some(ApprovalPrompt {
+        live: Default::default(),
         request_id: uuid::Uuid::new_v4(),
         review: None,
         command: None,
