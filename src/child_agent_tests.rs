@@ -2340,3 +2340,6 @@ async fn child_question_can_accept_reply_while_parent_runs_other_children_withou
     assert_eq!(engine.store.session(&s.id).unwrap().status, "completed");
     assert_eq!(calls.lock().unwrap().requests.len(), 6);
 }
+
+#[path = "child_conversation_tests.rs"]
+mod conversation;

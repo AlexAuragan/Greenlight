@@ -236,6 +236,24 @@ Question-bearing and answered-question frames use schema **9**; reply provenance
 
 The dedicated `child_question` inbox/acknowledgement logic is separate from permission prompts. Human yes/no gates still require the TUI; freeform child questions support TUI and CLI. Questions do not consume the eight-message general-guidance quota, and productive turns have no arbitrary count cap. Resource and shared inference budgets remain in force.
 
+### Inspect one child's full recorded conversation
+
+In **More → Reviewers**, select a child and use **[v] Child conversation**. The report/question reader also offers the same action. It opens a captured, read-only view with the child's current step/model, complete saved messages and tool results, earlier completed step conversations/reports, human decision references, pending raw responses, current drafts, retained reports and recorded diagnostics. The list puts the current child step before long model/output names so it stays visible in narrow terminals.
+
+The reader also shows attributable model request/response and provider failure/retry records. Requests belong to this child only when both the exact prepared context's `review_job` and the model-call ledger's attempt agree. Scope is bound to the selected session, branch and attempt; reused child names in later attempts cannot mix their transcripts. Returned model text is labelled as such: it does not prove a tool ran. Host tool result messages and scoped events provide the execution evidence. Human steps are labelled as host gates, without invented model requests or assistant answers.
+
+Queued replies/guidance have a separate **NOT YET DELIVERED** section, derived from actual acknowledgement events. They are not inserted into the saved conversation merely because someone queued them. Inbox records after a pause's end marker are included in that attempt; a later attempt remains excluded. Provider diagnostics are the retained, capture-sanitized values. Missing payloads are labelled unavailable; a separately retained report is not silently substituted for a missing provider response. Private reasoning and in-flight tokens are not reconstructed.
+
+The view freezes at its captured event boundary. Ordinary repaint/refresh does not reload traces or move the text while you read. **[R] Refresh child conversation** captures newer evidence for the same child/attempt. If the group changed, the old reader stays intact and becomes historical; go Back, then Refresh reviewers to select the new group. Copy/editor use the exact opened body. Opening, refreshing and copying make no provider request or workflow change.
+
+Equivalent CLI inspection:
+
+```sh
+greenlight reviewers SESSION --job CHILD --conversation
+```
+
+`--conversation` requires an explicit `--job`; it never silently chooses another child. This is a full bounded rendering using `limits.export_bytes`: excess output is refused, rather than returning an unmarked partial transcript. The existing session-wide dump remains useful for legacy or uncorrelated records. No checkpoint schema or execution permission changes are introduced by this reader.
+
 ## Child protocol and authority
 
 The model emits one child action per response: native read, `ask_user` as described above, artifact, or finish:

@@ -6,6 +6,7 @@ use crate::usage::{Call, Report, TokenCount, TokenTotals};
 pub(super) enum Page {
     Reviewers,
     ReviewerReport,
+    ChildConversation,
     GroupedEdits,
     Run,
     Technical,
@@ -20,6 +21,7 @@ pub(super) enum Page {
 pub(super) struct Details {
     pub reviewers: Option<crate::parallel_review::Snapshot>,
     pub reviewer_index: usize,
+    pub child_conversation: Option<String>,
     pub groups: Option<crate::edit_groups::Review>,
     pub group_index: usize,
     pub groups_by_step: bool,
@@ -42,6 +44,7 @@ impl Details {
     pub fn close(&mut self) {
         self.page = None;
         self.reviewers = None;
+        self.child_conversation = None;
         self.reviewer_index = 0;
         self.groups = None;
         self.group_rendered = None;
@@ -64,6 +67,7 @@ impl Details {
                 if let Some(snapshot) = &self.reviewers {
                     if snapshot.jobs().get(self.reviewer_index).is_some() {
                         actions.push(OpenReviewer);
+                        actions.push(ChildConversation);
                     }
                     if snapshot.current
                         && snapshot
@@ -100,8 +104,13 @@ impl Details {
                 }
                 actions
             }
-            Some(Page::ReviewerReport) => {
+            Some(Page::ReviewerReport) | Some(Page::ChildConversation) => {
                 let mut actions = vec![DetailsBack, Copy, Editor];
+                if self.page == Some(Page::ChildConversation) {
+                    actions.push(RefreshChildConversation);
+                } else {
+                    actions.push(ChildConversation);
+                }
                 if self.reviewers.as_ref().is_some_and(|snapshot| {
                     snapshot.current
                         && snapshot
@@ -390,6 +399,11 @@ impl App {
     pub(super) fn back_run_details(&mut self, store: &Store) {
         if let Some((page, scroll)) = self.details.back.pop() {
             self.details.page = Some(page);
+            if page == Page::ChildConversation {
+                if let Some(text) = &self.details.child_conversation {
+                    self.details.text = text.clone();
+                }
+            }
             self.detail_scroll = scroll;
             self.refresh_run_details(store);
         } else {
@@ -447,6 +461,23 @@ impl App {
                 .as_ref()
                 .and_then(|r| r.calls.first())
                 .map(|c| c.id.clone());
+        }
+        if page == Page::ChildConversation {
+            if self.details.child_conversation.is_none() {
+                let text = self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .context("Child snapshot unavailable")
+                    .and_then(|snapshot| {
+                        store.child_conversation(&session, snapshot, self.details.reviewer_index)
+                    })
+                    .unwrap_or_else(|error| format!("Child conversation unavailable: {error:#}"));
+                self.details.text = text.clone();
+                self.details.child_conversation = Some(text);
+                self.details.revision = self.details.revision.wrapping_add(1);
+            }
+            return;
         }
         if matches!(page, Page::Reviewers | Page::ReviewerReport) {
             if page == Page::Reviewers {
@@ -556,7 +587,7 @@ impl App {
             Page::Usage => self.details.report.as_ref().map(usage_text).unwrap_or_else(||"Usage unavailable\n\nAccounting could not be read. Missing data is not zero usage or cost.".into()),
             Page::Accounting => self.details.report.as_ref().map(Report::display).unwrap_or_else(||"Usage accounting unavailable".into()),
             Page::Request => self.details.selected_call().map(request_text).unwrap_or_else(||"Selected request unavailable\n\nThe recorded request could not be found. No other request has been substituted.".into()),
-            Page::Reviewers | Page::ReviewerReport => unreachable!("review pages handled above"),
+            Page::Reviewers | Page::ReviewerReport | Page::ChildConversation => unreachable!("review pages handled above"),
             Page::Requests => {
                 let mut text = "Recorded requests · all session branches\n\n".to_string();
                 if let Some(r) = &self.details.report {
@@ -660,7 +691,16 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                     ]),
                     Line::styled(
                         super::view::fit(
-                            &format!("{} · {}", job.model, job.output),
+                            &format!(
+                                "{}{} · {}",
+                                job.agent
+                                    .as_ref()
+                                    .and_then(|state| state.source.as_ref())
+                                    .map(|source| format!("step {} · ", source.step))
+                                    .unwrap_or_default(),
+                                job.model,
+                                job.output
+                            ),
                             rows[1].width.saturating_sub(2) as usize,
                         ),
                         Style::default().fg(theme::MUTED),
@@ -1356,5 +1396,82 @@ mod diagnostic_tests {
         assert!(app.details.text.contains("support-id-123"));
         assert!(app.details.text.contains("original-call"));
         assert!(app.details.actions().contains(&shell::Action::Copy));
+    }
+    #[test]
+    fn child_conversation_reader_refreshes_explicitly_and_never_switches_attempts() {
+        let (root, store, s, mut app, received, _owner) = crate::tui::checkpoint::tests::fixture();
+        let attempt = store.active_attempt(&s, &s.current_step).unwrap().0;
+        let mut cp = crate::continuation::Checkpoint {
+            schema_version: 4,
+            id: "reader-capture".into(),
+            session: s.id.clone(),
+            branch: s.active_branch.clone(),
+            step: s.current_step.clone(),
+            attempt: Some(attempt),
+            purpose: crate::parallel_review::PURPOSE.into(),
+            model: "fixture".into(),
+            messages: vec![],
+            interaction: None,
+            frame: crate::continuation::Frame::ParallelReview {
+                baseline: "synthetic".into(),
+                jobs: vec![crate::parallel_review::Job {
+                    id: "reader".into(),
+                    output: "report.md".into(),
+                    model: "fixture".into(),
+                    messages: vec![
+                        serde_json::json!({"role":"assistant","content":"FROZEN_READER_MARKER"}),
+                    ],
+                    agent: None,
+                    report: Some("Model-authored report".into()),
+                }],
+            },
+            checks: vec![],
+            fingerprint: "synthetic".into(),
+            cooldown_until: None,
+        };
+        store.save_continuation(&s, &cp).unwrap();
+        app.approval = None;
+        app.open_run_details(Page::Reviewers, &store);
+        assert!(app
+            .details
+            .actions()
+            .contains(&shell::Action::ChildConversation));
+        app.activate(shell::Action::ChildConversation, root.path(), &store)
+            .unwrap();
+        assert_eq!(app.details.page, Some(Page::ChildConversation));
+        assert!(app.details.text.contains("FROZEN_READER_MARKER"));
+        let frozen = app.details.text.clone();
+        store
+            .event(
+                &s,
+                Some(&s.current_step),
+                "parallel.review-paused",
+                &serde_json::json!({"job":"reader","error":"NEW_DIAGNOSTIC_MARKER"}).to_string(),
+            )
+            .unwrap();
+        app.refresh_run_details(&store);
+        assert_eq!(app.details.text, frozen);
+        app.activate(shell::Action::RefreshChildConversation, root.path(), &store)
+            .unwrap();
+        assert!(app.details.text.contains("NEW_DIAGNOSTIC_MARKER"));
+        assert_eq!(app.export_snapshot().unwrap().text, app.details.text);
+        let old = app.details.text.clone();
+        cp.attempt = Some(
+            store
+                .begin_attempt(&s, &s.current_step, "new group", "fixture")
+                .unwrap(),
+        );
+        cp.id = "another-attempt".into();
+        if let crate::continuation::Frame::ParallelReview { jobs, .. } = &mut cp.frame {
+            jobs[0].messages =
+                vec![serde_json::json!({"role":"assistant","content":"NEW_ATTEMPT_BODY"})];
+        }
+        store.save_continuation(&s, &cp).unwrap();
+        app.activate(shell::Action::RefreshChildConversation, root.path(), &store)
+            .unwrap();
+        assert_eq!(app.details.text, old);
+        assert!(!app.details.reviewers.as_ref().unwrap().current);
+        assert!(app.notice.contains("group changed"));
+        assert!(received.try_recv().is_err());
     }
 }

@@ -1,5 +1,10 @@
 # Validation
 
+## GL-021 selected-child conversation reader — 2026-12-09
+
+Implemented on `feat/reviewer-guidance`, pending merge. Seven acceptance tests cover actual native tool results and sibling isolation; captured versus freshly queued input/acknowledgements; retained provider diagnostics and missing response payloads; completed agent/human-step history; cross-scope and output-budget refusal without partial full output; later attempts reusing the same child name, including a missing old end marker; and explicit TUI refresh/Copy with refusal to switch attempts. **694 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. The built CLI exposes the conversation reader and rejects `--conversation` without an explicit `--job`. Only scripted completions and synthetic local files are used. See [reader semantics and CLI](64-executable-read-agents.md#inspect-one-childs-full-recorded-conversation).
+
+
 ## GL-021 child questions and literal replies — 2026-12-09
 
 Implemented on `feat/reviewer-guidance`, pending merge. Seven new acceptance cases cover saved questions and literal multiline replies after reopening; no dispatch for unanswered questions; independent child replies and stale/wrong scope refusal; follow-up question identity; atomic reply application rollback; source-drift refusal; replies queued while the parent runs other children; and TUI question-reader/composer routing with stale draft retention and no slash-command interpretation. The shared prompt-example test validates the child-only question grammar without broadening root-agent actions. **687 ordinary tests pass**, twelve opt-in tests ignored; strict all-target Clippy, formatting and locked offline build pass. The built CLI validates the documented read-agent profile and exposes the bounded reply-file command without provider traffic. Scripted providers make no paid requests. See [interaction and CLI contract](64-executable-read-agents.md#model-triggered-questions-and-literal-replies).

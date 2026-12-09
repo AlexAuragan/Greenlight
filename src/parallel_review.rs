@@ -952,6 +952,7 @@ impl Engine {
 }
 
 pub struct Snapshot {
+    pub captured_through: i64,
     pub checkpoint: crate::continuation::Checkpoint,
     pub states: Vec<String>,
     pub errors: Vec<Option<String>>,
@@ -1286,6 +1287,7 @@ impl crate::store::Store {
         }
         tx.commit()?;
         Ok(Some(Snapshot {
+            captured_through: history.last().map_or(0, |event| event.0),
             checkpoint: cp,
             states,
             errors,

@@ -606,10 +606,22 @@ impl App {
             return Ok(false);
         }
         if self.details.page.is_some() && !self.approval_visible() && self.diagnostic.is_none() {
-            if self.details.page == Some(details::Page::ReviewerReport)
-                && key.code == KeyCode::Char('r')
+            if matches!(
+                self.details.page,
+                Some(details::Page::ReviewerReport | details::Page::ChildConversation)
+            ) && key.code == KeyCode::Char('r')
             {
                 return self.activate(shell::Action::ReplyChild, root, store);
+            }
+            if self.details.page == Some(details::Page::ChildConversation)
+                && key.code == KeyCode::Char('R')
+            {
+                return self.activate(shell::Action::RefreshChildConversation, root, store);
+            }
+            if self.details.page == Some(details::Page::ReviewerReport)
+                && key.code == KeyCode::Char('v')
+            {
+                return self.activate(shell::Action::ChildConversation, root, store);
             }
             if self.details.page == Some(details::Page::Reviewers) {
                 match key.code {
@@ -632,6 +644,9 @@ impl App {
                     }
                     KeyCode::Char('x') => {
                         return self.activate(shell::Action::StopReviewer, root, store);
+                    }
+                    KeyCode::Char('v') => {
+                        return self.activate(shell::Action::ChildConversation, root, store)
                     }
                     KeyCode::Char('r') => {
                         return self.activate(shell::Action::ReplyChild, root, store)

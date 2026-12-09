@@ -138,6 +138,7 @@ The GL-021 cleanup on `feat/reviewer-guidance` separates human-decision transpor
 | `child_agent` | Fixed read-agent profile, explicit action validation and per-child pending-response/draft checkpoints; no Engine or execution authority of its own. |
 | `child_gate` | Immutable child review snapshots and shared TUI/backend version checks; local reports retain their identity without being published as parent artifacts. |
 | `child_question` | Durable question-bound reply inbox and owner-only conversation acknowledgement; user text grants no tool authority. |
+| `child_conversation` | Bounded read-only child transcript projection, exact request/attempt attribution and frozen TUI/CLI inspection. |
 | `tools::ChildReader` | Narrow native-read adapter using the parent's anchored directory/policy and a child-scoped prompt endpoint, with private process grants. |
 | `reviewer_guidance` | Durable guidance inbox admission and lookup. Ordinary report completion belongs to the supervisor. |
 | `continuation` | Common saved-frame validation and checkpoint persistence. Existing frame/event formats remain compatible. |

@@ -888,6 +888,56 @@ impl App {
                     self.open_run_details(details::Page::ReviewerReport, store);
                 }
             }
+            ChildConversation => {
+                if self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.jobs().get(self.details.reviewer_index))
+                    .is_some()
+                {
+                    self.details.child_conversation = None;
+                    self.open_run_details(details::Page::ChildConversation, store);
+                }
+            }
+            RefreshChildConversation => {
+                let selected = self.session().context("No selected session")?;
+                let old = self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .context("No child snapshot")?;
+                let id = old
+                    .jobs()
+                    .get(self.details.reviewer_index)
+                    .context("No selected child")?
+                    .id
+                    .clone();
+                let next = store
+                    .reviewer_snapshot(selected)?
+                    .context("No child group")?;
+                if old.checkpoint.session != next.checkpoint.session
+                    || old.checkpoint.branch != next.checkpoint.branch
+                    || old.checkpoint.attempt.is_none()
+                    || old.checkpoint.attempt != next.checkpoint.attempt
+                    || old.checkpoint.step != next.checkpoint.step
+                {
+                    if let Some(old) = &mut self.details.reviewers {
+                        old.current = false;
+                    }
+                    self.notice = "Child group changed; the opened conversation is retained. Go Back, then Refresh reviewers to select the new group.".into();
+                    return Ok(false);
+                }
+                let index = next
+                    .jobs()
+                    .iter()
+                    .position(|job| job.id == id)
+                    .context("Child is no longer in this group")?;
+                self.details.reviewers = Some(next);
+                self.details.reviewer_index = index;
+                self.details.child_conversation = None;
+                self.refresh_run_details(store);
+            }
             GuideReviewer | ReplyChild => {
                 let snapshot = self
                     .details

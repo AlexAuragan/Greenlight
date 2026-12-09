@@ -30,6 +30,7 @@ Implemented, pending merge: [declared read agents](64-executable-read-agents.md)
 - [x] Execute bounded sequential read-agent steps within a child, with declared local input selection, independent conversations/models, atomic saved transitions, per-step approval scopes, guidance and later-step continuation. Only the final report is exported to the parent.
 - [x] Support static human gates inside child chains, with exact snapshot review, scoped concurrent decisions, atomic approval/transition, decline/Stop/fresh continuation and downstream decision provenance. An attached TUI is currently required.
 - [x] Support model-triggered child questions, literal question-bound replies, durable pause/reopen/acknowledgement, explicit CLI replies and visible scoped TUI reply controls. Idle TUI replies continue the selected child; replies during active work queue for explicit continuation.
+- [x] Add a read-only selected-child conversation view in TUI/CLI, with complete saved step/tool messages, scoped raw provider returns/diagnostics, explicit queued-input labels and frozen refresh boundaries.
 - [ ] Generalize this read-agent chain profile to the remaining declared child workflow/step combinations and complete the packages below. Their unchecked boxes continue to describe the full acceptance requirement; this milestone does not close GL-021.
 
 ## Remaining work under the current expanded scope
@@ -65,7 +66,7 @@ These are fixed work packages. A newly discovered prerequisite belongs under one
 
 ### GL21-D — Make child interaction usable in the TUI and CLI
 
-- [ ] Show each child's current step and running/waiting/blocked/failed/completed state, plus selected model/tool output and exact diagnostics.
+- [x] Show each child's current step/status plus selected saved model/tool output and recorded diagnostics for the implemented read-agent/human/question profiles. [Conversation reader](64-executable-read-agents.md#inspect-one-childs-full-recorded-conversation); live token streaming remains optional.
 - [ ] Provide explicit parent/child message recipients and safe-boundary guidance for tool-running children. Keep in-flight requests immutable and retain undelivered guidance visibly.
 - [ ] Wire child inspection, stop and explicit continuation/retry into actual child execution. Preserve scoped drafts, sibling progress and branch/run bindings.
 - [ ] Present child-specific permission and user-question waits clearly, with truthful contextual actions. Expose equivalent inspection/control through the CLI.

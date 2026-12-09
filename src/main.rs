@@ -12,6 +12,7 @@ mod artifact_review;
 mod changes;
 mod check_dependencies;
 mod child_agent;
+mod child_conversation;
 mod child_gate;
 mod child_question;
 mod config;
@@ -344,6 +345,8 @@ enum Commands {
         session: String,
         #[arg(long)]
         job: Option<String>,
+        #[arg(long, requires = "job")]
+        conversation: bool,
     },
     /// Request cancellation of one live reviewer without stopping its sibling
     StopReviewer { session: String, job: String },
@@ -1010,7 +1013,11 @@ async fn main() -> Result<()> {
                     .display()
             );
         }
-        Commands::Reviewers { session, job } => {
+        Commands::Reviewers {
+            session,
+            job,
+            conversation,
+        } => {
             let store = store::Store::open(&root)?;
             let snapshot = store
                 .reviewer_snapshot(&store.session(&session)?)?
@@ -1026,7 +1033,14 @@ async fn main() -> Result<()> {
                 })
                 .transpose()?
                 .unwrap_or(0);
-            print!("{}", snapshot.display(selected, job.is_some()));
+            if conversation {
+                print!(
+                    "{}",
+                    store.child_conversation(&store.session(&session)?, &snapshot, selected)?
+                );
+            } else {
+                print!("{}", snapshot.display(selected, job.is_some()));
+            }
         }
         Commands::StopReviewer { session, job } => {
             let store = store::Store::open(&root)?;
