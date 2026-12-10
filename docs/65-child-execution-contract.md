@@ -83,7 +83,7 @@ A confirmed nonzero command exit is retained and blocks the child; explicit cont
 
 Guidance targets the whole selected child and grants no tools. Agent guidance applies at safe boundaries. Static commands remain unchanged. Review requests freeze at group preparation; later guidance stays recorded and reaches the consumer agent without rewriting those requests or regenerating retained reviews. Completed human gates approve their pinned input versions, not later outputs.
 
-## Explicit source-only workspace preparation
+## Private child workspaces and inline writers
 
 For an idle, current, unfinished executable child, a user can now prepare and inspect a retained private source copy:
 
@@ -95,9 +95,30 @@ greenlight child-workspace-discard SESSION WORKSPACE_ID --yes
 
 The prepare command is explicit approval to capture the permitted source set. It acquires project/session control, validates the saved checkpoint before and after bounded capture, and records the session, branch, parent step, attempt, child, checkpoint, source/configuration fingerprint and preparing control token. The control token is provenance, not reusable authority. Each copy has a fresh identity and its own files; original Git, private settings/state, credentials and generated dependencies follow shared snapshot exclusions. A host history event authenticates the private manifest's digest. Tampered/unpublished receipts, cross-session/branch references, invalid IDs and stale source are refused.
 
-This increment is source-only staging: preparing a copy does not retarget a child's reads or enable a write tool, process execution or live import. Existing continuation behavior remains unchanged. Inspection reports whether the retained copy still matches its baseline; manual changes in the copy are not verified or imported. Runtime selection of the copy and the narrow write adapter remain GL21-F work.
+Preparation alone is source-only staging. To declare an inline writer in a parent task, use:
 
-Failed captures discard only their own inactive unpublished temporary copy. A crash or uncertain publication can leave an orphan; no automatic orphan cleanup or inferred execution authorization is provided. Published copies are retained for review across reopening. Explicit discard requires idle project/session control and confirmed sandbox cleanup, records a tombstone before removing the copy, and preserves provenance in history. If removal fails, the workspace remains invalidated and the command reports the retained-files error. No process may currently attach to these source-only copies; the future writer executor must add its own workspace-use binding before that changes.
+```yaml
+agent:
+  tools: [read, write]
+```
+
+This bounded writer profile pauses before its first inference request until the user prepares and explicitly binds its copy:
+
+```sh
+greenlight child-workspace-bind SESSION CHILD WORKSPACE_ID
+greenlight continue-reviewer SESSION CHILD
+greenlight child-workspace-diff SESSION WORKSPACE_ID
+```
+
+Prepare and bind each child's copy in that order; binding advances the saved checkpoint identity, so copies prepared against an older checkpoint cannot be newly bound. The original attempt, messages and siblings are preserved. Binding requires an unstarted inline writer and an unchanged authenticated copy. Read-only children cannot gain writes through binding, and reusable/nested writer definitions are not supported in this increment. Preparation/binding/diff review currently use the CLI; TUI child permission/Stop/Continue/conversation controls remain available.
+
+Bound native reads and writes address only that child's private source directory. The parent's existing read/write policy still applies, through fresh scoped grants and cancellable/joined permission waits. Supported proposals are additions/edits of regular non-executable UTF-8 files up to 100KB with existing parent directories. The model response/conversation limits may impose smaller effective bounds. Deletion, chmod/executable-file edits, binary edits, directory creation, private/outside/sibling paths, symlinks, shell/check execution and delegation are refused. Adding or editing a script's text cannot execute it; no project code is run by this profile. `artifact` still stores only the declared report.
+
+A separate retained baseline supplies review diffs. The checkpoint binds the workspace ID, source directory device/inode and digest of its progress manifest. The adapter checks copy contents/modes, excluded-path additions and progress before inference/tool actions and after provider returns; writes recheck after permission. A write advances private file/progress state before its conversation checkpoint commits. A crash or failed checkpoint in between produces a head/preimage mismatch and stops before further inference or replay; no exactly-once or automatic rollback claim is made. Inspect uncertain files and start a fresh attempt/workspace. Reopening after a confirmed write reuses it and retains sibling progress.
+
+`child-workspace-show` distinguishes unbound staging from bound proposals. `child-workspace-diff` displays current copy changes against the authenticated baseline, including any manual edits; it escapes terminal controls and is a display diff, not an export for applying directly. Deletion/binary/executable/oversized changes are labelled unsupported. No changes are imported, no checks are implied, and child completion establishes no measured improvement. Guarded live imports and conflict selection remain GL21-F work.
+
+Failed captures discard only their own inactive unpublished temporary copy. A crash or uncertain publication can leave an orphan; no automatic orphan cleanup or inferred execution authorization is provided. Published copies are retained for review across reopening. Explicit discard requires idle project/session control and confirmed sandbox cleanup, records a tombstone before removing the copy, and preserves provenance in history. If removal fails, the workspace remains invalidated and the command reports the retained-files error. No child subprocess may attach to these copies. Native adapter use is covered by the parent project/session lease and joined blocking tasks, so discard cannot run concurrently with a live writer. Unknown cleanup retains/quarantines ownership as before.
 
 ## Interaction and current CLI limits
 
@@ -113,10 +134,10 @@ Parent goal, project instructions, selected artifacts and explicitly supplied pa
 
 Source checks happen at execution boundaries; read-only children do not have an atomic whole-project source snapshot. Concurrent manual changes can block continuation/publication. No current child profile may mutate live project source or import proposed edits. Source restore, command cache effects and branch pointers are separate facts.
 
-For GL21-F, any future writing child must use its own bounded approved source snapshot/workspace with private-state/credential exclusions. Proposals and verification evidence stay reviewable without touching live source. Only the parent may import user-selected changes through guarded native journal operations, checking live preimages and preserving unrelated user edits. Conflicting proposals and uncertain cleanup must block the affected import; whole-workspace atomic rollback is not promised. These are frozen constraints for F, **not an implementation or scope cut**. Workspace formats, writable adapters and import/conflict UI remain to implement.
+Inline writing children use separate bounded approved copies as described above; every live-project writer remains the parent. User-selected live imports through the native journal, rechecking live preimages, preserving unrelated user edits, explaining competing proposals and handling partial import failures remain the next F packages. Whole-workspace atomic rollback is not promised.
 
 ## Acceptance and remaining work
 
 The [actual example files](../examples/gl021/README.md) drive `child_contract_tests`, with real project reads, reversed independent permission/human decisions, independent review requests, a durable literal question reply, guidance, source-drift refusal, reopening without repeated work and final parent consumption. The separate profile suites cover Stop, provider failures, shared budgets, stale/private scope and command intent/result failures. All scripted providers use no paid inference.
 
-The [completion plan](63-gl021-completion-plan.md) remains authoritative. Isolated writing/workspace-drift/import/conflict/cleanup work, and final review/merge remain open. Current command lifecycle acceptance now includes abrupt parent exit, real process cleanup, a missing-completion-evidence quarantine fixture, explicit recovery without execution and refusal of uncertain replay. The initial Bubblewrap UID-map failure came from Codex's outer command sandbox. The real child start/selected-Stop and privacy-isolation smokes now pass outside that outer sandbox with Greenlight isolation still enabled; no host fallback was used. Full durable approval-coverage reporting remains the separately tracked GL-026 rather than a new gate silently added here.
+The [completion plan](63-gl021-completion-plan.md) remains authoritative. Guarded import/conflict handling, import/workspace adversarial acceptance, writer UI integration and final review/merge remain open. Private inline writing and CLI diff review are delivered. Current command lifecycle acceptance now includes abrupt parent exit, real process cleanup, a missing-completion-evidence quarantine fixture, explicit recovery without execution and refusal of uncertain replay. The initial Bubblewrap UID-map failure came from Codex's outer command sandbox. The real child start/selected-Stop and privacy-isolation smokes now pass outside that outer sandbox with Greenlight isolation still enabled; no host fallback was used. Full durable approval-coverage reporting remains the separately tracked GL-026 rather than a new gate silently added here.

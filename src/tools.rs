@@ -742,13 +742,15 @@ impl Tools {
     }
 }
 
-/// A child receives only this adapter, never the parent's mutable Tools.
+/// Per-child capability adapter: live project read, or explicitly bound private read/write.
+/// A child never receives the parent's mutable Tools.
 /// Process grants belong to this child; persistent read policy remains authoritative.
-pub(crate) struct ChildReader {
+pub(crate) struct ChildTools {
+    editor: Option<crate::child_editor::Editor>,
     tools: Tools,
     context: crate::approval_context::Context,
 }
-impl ChildReader {
+impl ChildTools {
     pub(crate) fn new(
         parent: &Tools,
         session: &str,
@@ -763,7 +765,48 @@ impl ChildReader {
         policies.write = "deny".into();
         policies.web = "deny".into();
         let tools = Tools::scoped_child(parent, session, &context, stop, policies)?;
-        Ok(Self { tools, context })
+        Ok(Self {
+            tools,
+            context,
+            editor: None,
+        })
+    }
+    pub(crate) fn bind_editor(
+        &mut self,
+        editor: crate::child_editor::Editor,
+        root: PathBuf,
+        write_policy: String,
+    ) -> Result<()> {
+        self.tools.directory = editor.source()?;
+        self.tools.root = root;
+        self.tools.policies.write = write_policy;
+        self.editor = Some(editor);
+        Ok(())
+    }
+    pub(crate) fn validate_workspace(&self) -> Result<()> {
+        if let Some(editor) = &self.editor {
+            editor.validate(&self.tools.stop)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn workspace_binding(&self) -> Option<crate::child_editor::Binding> {
+        self.editor.as_ref().map(|editor| editor.binding.clone())
+    }
+    pub(crate) fn call(&mut self, action: &AgentAction) -> Result<String> {
+        if !self.context.is_live() || self.tools.stop.load(std::sync::atomic::Ordering::SeqCst) {
+            bail!("Child context expired or execution stopped");
+        }
+        if let Some(editor) = &self.editor {
+            editor.validate(&self.tools.stop)?;
+        }
+        if action.action == "tool" && action.tool.as_deref() == Some("write") {
+            let editor = self
+                .editor
+                .as_mut()
+                .context("Child has no private write capability")?;
+            return editor.write(&mut self.tools, action, &self.context);
+        }
+        self.read(action)
     }
     pub(crate) fn take_decisions(&mut self) -> Vec<String> {
         std::mem::take(&mut self.tools.decisions)

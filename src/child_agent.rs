@@ -1,4 +1,4 @@
-//! Read-only executable children: independent agent steps and one mapped final report.
+//! Declared executable children: independent agent steps and one mapped final report.
 //! Scheduling/ownership stays with the parent supervisor; this state owns no Engine.
 use crate::{continuation::Frame, engine::Engine, parallel_review::Job, store::Session};
 use anyhow::{bail, Context, Result};
@@ -25,8 +25,8 @@ impl Spec {
             }
             return Ok(());
         }
-        if self.tools != ["read"] {
-            bail!("Executable child agents currently require exactly tools: [read]; shell, writes, checks and delegation are unsupported");
+        if self.tools != ["read"] && self.tools != ["read", "write"] {
+            bail!("Inline child agents require tools: [read] or [read, write]; writers require an explicitly bound private workspace; shell, checks and delegation are unsupported");
         }
         Ok(())
     }
@@ -111,6 +111,10 @@ struct AskUser {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub writer: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<crate::child_editor::Binding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<Question>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -136,6 +140,9 @@ impl State {
             .map_or(StageKind::Agent, |stage| stage.kind)
     }
     pub(crate) fn system(&self) -> &'static str {
+        if self.writer {
+            return WRITER_SYSTEM;
+        }
         match self.kind() {
             StageKind::ToolFreeAgent => TOOL_FREE_SYSTEM,
             StageKind::Command => crate::child_command::CONTEXT,
@@ -152,10 +159,11 @@ impl State {
     }
 }
 pub(crate) const SYSTEM: &str = include_str!("../docs/prompts/read-child-v1.md");
+pub(crate) const WRITER_SYSTEM: &str = include_str!("../docs/prompts/writer-child-v1.md");
 pub(crate) const TOOL_FREE_SYSTEM: &str = include_str!("../docs/prompts/tool-free-child-v1.md");
 
 pub(crate) enum Action {
-    Read(crate::tools::AgentAction),
+    Tool(crate::tools::AgentAction),
     AskUser(String),
     Artifact(String),
     Finish,
@@ -177,7 +185,7 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
         .map_or(output, |source| source.output.as_str());
     let action = crate::tools::parse_action(raw)?;
     match action.action.as_str() {
-        "tool" if state.kind() == StageKind::Agent && action.tool.as_deref() == Some("read") => Ok(Action::Read(action)),
+        "tool" if state.kind() == StageKind::Agent && (action.tool.as_deref() == Some("read") || (state.writer && action.tool.as_deref() == Some("write"))) => Ok(Action::Tool(action)),
         "artifact" if action.name.as_deref() == Some(output)
             || state.source.as_ref().is_some_and(|source| action.name.as_deref() == Some(&source.output)
                 || source.steps.get(state.completed.len()).and_then(|stage|stage.definition.as_ref()).is_some_and(|definition|action.name.as_deref()==Some(&definition.output))) => {
@@ -185,7 +193,7 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
         }
         "finish" if state.draft.is_some() => Ok(Action::Finish),
         "finish" => bail!("Register the declared report {output} before finishing"),
-        _ => bail!("Child permits {}, ask_user with input: QUESTION, artifact named {output}, and finish; this rejected action was not executed", if state.kind() == StageKind::ToolFreeAgent { "no tools" } else { "only tool: read" }),
+        _ => bail!("Child permits {}, ask_user with input: QUESTION, artifact named {output}, and finish; this rejected action was not executed", if state.writer { "private workspace tool: read or write" } else if state.kind() == StageKind::ToolFreeAgent { "no tools" } else { "only tool: read" }),
     }
 }
 /// Prepare a new independent conversation, retaining confirmed earlier steps.

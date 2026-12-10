@@ -309,7 +309,8 @@ fn child_profiles_reject_unsupported_authority_and_review_only_imports() {
         let error = crate::config::load_workflow(root.path(), "demo")
             .err()
             .unwrap();
-        assert!(format!("{error:#}").contains("exactly tools: [read]"));
+        assert!(format!("{error:#}")
+            .contains("Inline child agents require tools: [read] or [read, write]"));
     }
     fs::write(&path, valid).unwrap();
     component(
@@ -2379,3 +2380,6 @@ mod contract;
 
 #[path = "child_workspace_tests.rs"]
 mod workspaces;
+
+#[path = "child_writer_tests.rs"]
+mod writers;

@@ -11,6 +11,7 @@ mod terminal;
 pub use router::{Liveness, Router};
 #[cfg(all(test, unix))]
 pub(crate) use terminal::tests::{run_noninteractive_process, run_pty_process};
+pub(crate) use terminal::visible as visible_terminal_text;
 
 /// Explicit request metadata prevents the TUI from guessing which grants
 /// are allowed by parsing model/tool-controlled prompt text.

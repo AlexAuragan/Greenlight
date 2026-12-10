@@ -2,7 +2,7 @@
 
 Status checked 2026-12-09. The delivered bounded profiles now have a [versioned execution contract](65-child-execution-contract.md) and a [runnable end-to-end example](../examples/gl021/README.md). Checked boxes mean implemented on the pending branch, not merged or completion of GL-021. This consolidates the work already implemented and the remaining scope; it does not change runtime behavior or approve a scope reduction.
 
-The original backlog at `6b0db87` said: **“Parallel/subworkflow orchestration with explicit session ownership and approval routing.”** It had no concrete acceptance criteria. Subsequent implementation notes expanded the remaining work to include general tool-using children, child steering, recovery and isolated parallel editing. GL-021 is therefore an epic spanning several features. The declared bounded child profiles, contract and current-profile lifecycle acceptance are now implemented. Remaining work is isolated writing/workspace drift/imports/conflicts/cleanup, adversarial writer acceptance and final review/merge.
+The original backlog at `6b0db87` said: **“Parallel/subworkflow orchestration with explicit session ownership and approval routing.”** It had no concrete acceptance criteria. Subsequent implementation notes expanded the remaining work to include general tool-using children, child steering, recovery and isolated parallel editing. GL-021 is therefore an epic spanning several features. The declared bounded child profiles, contract and current-profile lifecycle acceptance are now implemented. Private inline writer copies and CLI proposal review are implemented. Remaining work is guarded imports/conflicts/partial failures, their adversarial acceptance, UI integration and final review/merge.
 
 ## Completed work
 
@@ -48,7 +48,7 @@ These are fixed work packages. A newly discovered prerequisite belongs under one
 - [x] Specify static child-workflow declarations, allowed step kinds, input/output mapping and configuration validation. Keep read-only review imports distinct from true runtime child execution.
 - [x] Fix parent/child identities, concurrency/depth bounds, shared budget behavior and required-child completion/failure rules. Preserve one parent project lease, existing session budgets and explicit workflow retry policies; add no arbitrary model-response count cutoff.
 - [x] Declare child source/artifact access and tool profiles. A child cannot broaden parent policy, inherit unrestricted mutable capabilities or grant itself authority through model text.
-- [x] Document workspace and editing policy. Current children cannot write live source; future writing children require isolated workspaces and parent-owned guarded imports. This freezes F constraints without claiming its implementation.
+- [x] Document workspace and editing policy. Inline writers can edit explicitly approved private copies; no child can write live source. Parent-owned guarded imports remain the next F package.
 
 **Acceptance:** one short configuration example and lifecycle/state diagram describe start, wait, failure, cancellation, continuation, completion and output publication. Existing approval/context primitives are reused. **Delivered:** [contract v1](65-child-execution-contract.md), including capability/identity/bounds tables, lifecycle diagram and workspace policy, plus the tested opt-in example.
 
@@ -70,7 +70,7 @@ These are fixed work packages. A newly discovered prerequisite belongs under one
 
 **Acceptance:** two children can wait for different permissions; deciding one never authorizes or denies the other. Cancelling one expires only its request. Ending the parent invalidates both and releases ownership only after cleanup is confirmed.
 
-Adapter/request isolation and lifecycle acceptance are delivered for the current read-only/tool-free/static-command profiles. Real command start/selected-Stop and abrupt parent-exit cleanup pass. The crash case preserves the child intent and sibling report, verifies recovery/claims remain blocked by missing cleanup evidence, then refuses uncertain replay after explicit recovery. The missing-evidence lease is an injected fixture after real process cleanup; supervisor timeout/quarantine and ownership-retention tests exercise the common lower layer. Future writer/workspace cleanup acceptance stays in F/G2. Stronger durable approval-coverage reporting remains GL-026.
+Adapter/request isolation and lifecycle acceptance are delivered for the current read-only/tool-free/static-command profiles. Real command start/selected-Stop and abrupt parent-exit cleanup pass. The crash case preserves the child intent and sibling report, verifies recovery/claims remain blocked by missing cleanup evidence, then refuses uncertain replay after explicit recovery. The missing-evidence lease is an injected fixture after real process cleanup; supervisor timeout/quarantine and ownership-retention tests exercise the common lower layer. Native writer permission/Stop and uncertain write-boundary acceptance is delivered; remaining import/conflict/cleanup acceptance stays in F/G2. Stronger durable approval-coverage reporting remains GL-026.
 
 ### GL21-D — Make child interaction usable in the TUI and CLI
 
@@ -92,18 +92,18 @@ D is delivered for the current profiles: CLI inspection, Stop/Continue, guidance
 
 **Acceptance:** stop/reopen/retry scenarios preserve a completed sibling, reuse a confirmed tool result, refuse a changed input and never report an incomplete required child as successful. Provider requests already processed remotely may still have uncertain billing; no exactly-once remote-execution promise.
 
-Read-only configuration/input/source drift, provider/budget/question recovery and child-command parent-exit/uncertain-intent recovery are covered. The remaining E3 item is workspace/permitted-edit drift handling for F. Real process cleanup is observed after abrupt subprocess exit; injected missing evidence must continue to quarantine recovery. Remote inference remains potentially processed/billed without a complete response; no exactly-once promise is added. Writing/import recovery remains part of F/G2.
+Read-only configuration/input/source drift, provider/budget/question recovery and child-command parent-exit/uncertain-intent recovery are covered. Private inline writers now detect copied-source/mode/progress/directory-identity drift and refuse unknown write-boundary replay. E3 remains open for guarded-import preimages and competing proposal handling in F3/F4. Real process cleanup is observed after abrupt subprocess exit; injected missing evidence must continue to quarantine recovery. Remote inference remains potentially processed/billed without a complete response; no exactly-once promise is added. Writing/import recovery remains part of F/G2.
 
 ### GL21-F — Isolated parallel editing and guarded imports
 
 This is in the **current expanded backlog**, although the original one-line GL-021 did not explicitly require parallel writers. Moving it to a separate feature is a recommendation below, not an adopted scope change.
 
-- [ ] Give writing children separate approved source snapshots/workspaces with bounded capture, private-state/credential exclusions and clear provenance. Reuse existing [isolated verification](54-isolated-verification.md) machinery where appropriate; do not assume it is already a general child executor.
-- [ ] Retain each child's edits and relevant verification evidence for review without mutating the live project. State supported add/edit/delete/file-type behavior and reject unsupported changes explicitly.
+- [x] Give writing children separate approved source snapshots/workspaces with bounded capture, private-state/credential exclusions and clear provenance. Reuse existing [isolated verification](54-isolated-verification.md) machinery where appropriate; do not assume it is already a general child executor.
+- [x] Retain each child's edits and relevant verification evidence for review without mutating the live project. State supported add/edit/delete/file-type behavior and reject unsupported changes explicitly.
 - [ ] Import user-selected changes through the parent's guarded native journal, rechecking live preimages and recording the originating child/run. Preserve unrelated user edits.
 - [ ] Detect conflicting proposals and external drift. Explain the conflict and support user selection/manual resolution; automatic three-way merging is not required. Report partial import/cancellation failures accurately and clean up only confirmed-inactive workspaces.
 
-Snapshot foundation and explicit source-only allocation are delivered, pending merge. `source_snapshot` supplies the shared bounded scanner; destination writes use anchored handles and exclusive creation. The user-facing prepare/show/discard commands now bind private copies to a current unfinished executable child's session/branch/step/attempt/checkpoint/fingerprint, authenticate receipts against history, retain copies across reopening, refuse stale source/tampered/cross-scope metadata, and gate discard on idle ownership and confirmed sandbox cleanup. They do not retarget the running child or grant execution/write/import authority. F1 stays unchecked until a declared writing profile actually selects and uses those copies with workspace-use lifecycle binding. **Next bounded milestone:** integrate the copy selection and narrow write-capable adapter, retaining diffs/proposals without live writes; review/import/conflict controls remain subsequent F work. See the [source-only workspace contract](65-child-execution-contract.md#explicit-source-only-workspace-preparation).
+F1/F2 are delivered for the declared inline `tools: [read, write]` profile: each child pauses without inference until explicit CLI prepare/bind, then reads/edits its own authenticated copy through a narrow adapter. Add/edit supports non-executable regular UTF-8 files (100KB and existing parent directories); unsupported types/actions are refused. A retained baseline and display-only escaped CLI diff keep proposals reviewable. The parent lease, revocable child context, fresh grants and joined approval wait cover use/cleanup; checkpoint-pinned progress heads and directory identity detect manual/cross-scope/uncertain state before inference or replay. Confirmed edits and sibling reports survive reopen; no live writes/checks occur. Reusable/nested writers and TUI prepare/bind/diff controls are not yet exposed. **Next bounded milestone:** import user-selected uncontested text proposals through the parent's guarded native journal, checking live preimages and recording workspace/child/attempt origin. Then complete competing-proposal selection, partial-failure/cleanup acceptance and UI integration. See the [workspace/writer contract](65-child-execution-contract.md#private-child-workspaces-and-inline-writers).
 
 **Acceptance:** two writing children edit independent copies. A user can review/import an uncontested file; competing edits or a later user edit are refused safely. Imports remain guarded per-file operations, with no new atomic whole-workspace rollback claim. Child/model completion and measured verification remain separate facts.
 
@@ -121,16 +121,14 @@ Snapshot foundation and explicit source-only allocation are delivered, pending m
 1. **Delivered, pending merge:** bounded child runtime, scoped adapters/requests, nested definitions, all declared stage profiles, contract v1 and the runnable acceptance example. See A/B and the checked portions of C/D/E/G.
 2. **Delivered, pending merge:** C3/E4 lifecycle/uncertainty acceptance for the current profiles, including real child parent-exit cleanup and quarantine/recovery refusal. G3's command and selected-Stop smoke is complete; Codex's outer command sandbox caused the earlier UID-map failure.
 3. **Delivered, pending merge:** D4 live CLI decisions for interactive Unix terminals, with real pseudo-terminal acceptance for child reads, human gates and command approval.
-4. **Next:** implement F's isolated writers/proposal review/guarded imports/conflicts, including E3/G2's related workspace drift, cleanup and malicious-scope acceptance. F remains in GL-021; no scope cut has been adopted.
+4. **Next:** implement F3 guarded imports, then F4 competing proposals/partial failures and their E3/G2 acceptance plus writer UI integration. F1/F2 private inline writers and CLI proposal diffs are delivered. F remains in GL-021; no scope cut has been adopted.
 5. Review the complete agreed implementation, finish G and merge. The remaining merge checkbox still requires an explicit merge request; this documentation does not perform it.
 
 Approval IDs, mailboxes and revocable contexts are available now. Further approval infrastructure should be justified by a concrete failing executable-child scenario in B/C.
 
-## Recommended scope cut, requiring an explicit planning decision
+## Scope decision
 
-To give GL-021 a nearer finish line, I recommend **A–E + G for tool-using subworkflows with read-only parallel children**, with the parent remaining the sole live-project writer. Children can return reports/patch proposals for the parent to apply. Move F's parallel writing/isolation/import work into a separately tracked feature. Until that is agreed, F remains part of the current expanded checklist above.
-
-This split preserves useful tool-running orchestration and approval/ownership guarantees while giving parallel code editing its own acceptance criteria. It does not mark the existing report-only implementation as the complete feature.
+The earlier recommendation to separate isolated writing into another feature was not adopted. F1/F2 are now delivered within GL-021; guarded imports/conflicts, their acceptance and final integration remain in scope. No scope cut is assumed.
 
 ## Optional extensions, not new completion gates
 

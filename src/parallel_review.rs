@@ -1,5 +1,5 @@
 //! Bounded report fan-out under the parent's exclusive project lease.
-//! Report-only reviewers receive frozen evidence; declared read agents use a constrained adapter.
+//! Report-only reviewers receive frozen evidence; declared read/private-write agents use a constrained adapter.
 use crate::{
     config::{LoadedWorkflow, Step},
     continuation::Frame,
@@ -359,7 +359,29 @@ impl Engine {
         let mut provider = self.provider.clone();
         provider.retry_cancel = local.clone();
         provider.live = None;
-        let started_event=self.store.event(s,Some(step),"parallel.review-started",&json!({"job":job.id,"output":job.output,"model":job.model,"owner":owner.token,"attempt":owner.attempt,"run":run,"source":job.agent.as_ref().and_then(|state| state.source.as_ref()),"profile":match job.agent.as_ref().map(|state| state.kind()) { None => "frozen-report", Some(crate::child_agent::StageKind::Agent) => "read-agent", Some(crate::child_agent::StageKind::ToolFreeAgent) => "tool-free-agent", Some(crate::child_agent::StageKind::Human) => "human", Some(crate::child_agent::StageKind::Command) => "command", Some(crate::child_agent::StageKind::Review) => "review group" }}).to_string())?;
+        let profile = match job.agent.as_ref() {
+            Some(state) if state.writer => "private-writer",
+            Some(state) => match state.kind() {
+                crate::child_agent::StageKind::Agent => "read-agent",
+                crate::child_agent::StageKind::ToolFreeAgent => "tool-free-agent",
+                crate::child_agent::StageKind::Human => "human",
+                crate::child_agent::StageKind::Command => "command",
+                crate::child_agent::StageKind::Review => "review group",
+            },
+            None => "frozen-report",
+        };
+        let started_event = self.store.event(
+            s,
+            Some(step),
+            "parallel.review-started",
+            &json!({
+                "job":job.id, "output":job.output, "model":job.model,
+                "owner":owner.token, "attempt":owner.attempt, "run":run,
+                "source":job.agent.as_ref().and_then(|state|state.source.as_ref()),
+                "profile":profile,
+            })
+            .to_string(),
+        )?;
         // Each live child has its own revocable scope and private process grants.
         let (parent_context, _parent_guard) = self.store.approval_context(s, step)?;
         let (task_context, _child_guard) = parent_context.fork(Some(&job.id))?;
@@ -374,17 +396,19 @@ impl Engine {
         } else {
             (task_context.clone(), None)
         };
-        let mut reader = if job
+        if job
+            .agent
+            .as_ref()
+            .is_some_and(|state| state.writer && state.workspace.is_none())
+        {
+            bail!("Writer {} needs a private copy: child-workspace-prepare {} {}, then child-workspace-bind SESSION CHILD WORKSPACE_ID; no model request was sent", job.id, s.id, job.id);
+        }
+        let mut child_tools = if job
             .agent
             .as_ref()
             .is_some_and(|state| state.kind() == crate::child_agent::StageKind::Agent)
         {
-            Some(crate::tools::ChildReader::new(
-                &self.tools,
-                &s.id,
-                context.clone(),
-                local.clone(),
-            )?)
+            Some(self.child_adapter(s, &job, context.clone(), local.clone())?)
         } else {
             None
         };
@@ -395,6 +419,9 @@ impl Engine {
             .and_then(|state| state.source.as_ref())
             .map(|source| source.step.clone());
         loop {
+            if let Some(adapter) = &child_tools {
+                adapter.validate_workspace()?;
+            }
             let next_step = job
                 .agent
                 .as_ref()
@@ -407,14 +434,9 @@ impl Engine {
                 let (next_context, guard) = task_context.fork(Some(&source.step))?;
                 context = next_context;
                 stage_guard = Some(guard);
-                reader =
+                child_tools =
                     if job.agent.as_ref().unwrap().kind() == crate::child_agent::StageKind::Agent {
-                        Some(crate::tools::ChildReader::new(
-                            &self.tools,
-                            &s.id,
-                            context.clone(),
-                            local.clone(),
-                        )?)
+                        Some(self.child_adapter(s, &job, context.clone(), local.clone())?)
                     } else {
                         None
                     };
@@ -594,6 +616,9 @@ impl Engine {
                     crate::provider_failure::Kind::Cancelled
                 ));
             }
+            if let Some(adapter) = &child_tools {
+                adapter.validate_workspace()?;
+            }
             if report.len() > self.cfg.session.max_artifact_bytes {
                 bail!(
                     "Child {} exceeded the artifact byte limit; result not accepted",
@@ -653,13 +678,14 @@ impl Engine {
                     )?;
                     return Ok(ReviewOutcome::WaitingForReply);
                 }
-                Ok(crate::child_agent::Action::Read(action)) => {
+                Ok(crate::child_agent::Action::Tool(action)) => {
                     self.store.event(s, Some(step), "parallel.child-tool-requested", &json!({"job":job.id,"run":run,"scope":context.origin().scope_id.to_string(),"child_step":job.agent.as_ref().and_then(|state| state.source.as_ref()).map(|source| &source.step),"action":action}).to_string())?;
-                    let mut adapter = reader.take().context("Missing child reader")?;
+                    let tool = action.tool.clone().unwrap_or_default();
+                    let mut adapter = child_tools.take().context("Missing child adapter")?;
                     // Approval input waits off the async scheduler. Always join it,
                     // including cancellation, before releasing the parent lease.
                     let mut task = tokio::task::spawn_blocking(move || {
-                        let result = adapter.read(&action);
+                        let result = adapter.call(&action);
                         (adapter, result)
                     });
                     let returned = tokio::select! {
@@ -681,15 +707,21 @@ impl Engine {
                             &format!("child {} · {decision}", job.id),
                         )?;
                     }
-                    reader = Some(adapter);
+                    if let Some(binding) = adapter.workspace_binding() {
+                        job.agent.as_mut().unwrap().workspace = Some(binding);
+                    }
+                    child_tools = Some(adapter);
                     if local.load(Ordering::SeqCst) || !context.is_live() {
                         bail!(crate::provider_failure::Failure::local(
                             crate::provider_failure::Kind::Cancelled
                         ));
                     }
                     match returned.1 {
-                        Ok(text) => format!("read returned:\n{text}"),
-                        Err(error) => format!("read failed: {error:#}"),
+                        Ok(text) => format!("{tool} returned:\n{text}"),
+                        Err(error) if error.is::<crate::child_editor::Uncertain>() => {
+                            return Err(error)
+                        }
+                        Err(error) => format!("{tool} failed: {error:#}"),
                     }
                 }
                 Ok(crate::child_agent::Action::Artifact(content)) => {
@@ -756,7 +788,7 @@ impl Engine {
                 parent_model,
                 &job,
                 "parallel.child-turn",
-                json!({"job":job.id,"run":run,"result":result}),
+                json!({"job":job.id,"run":run,"result":result,"workspace":job.agent.as_ref().and_then(|state|state.workspace.as_ref())}),
             )?;
             if let Some(reason) = repairs.record(valid) {
                 bail!("{reason}");
@@ -880,6 +912,7 @@ impl Engine {
                     String::new()
                 };
                 let agent = task.agent.as_ref().map(|spec| crate::child_agent::State {
+                    writer: spec.tools == ["read", "write"],
                     source: spec.resolved.clone(),
                     ..Default::default()
                 });
@@ -1109,6 +1142,7 @@ impl Snapshot {
             if let Some(job) = self.jobs().get(selected) {
                 if let Some(state) = &job.agent {
                     out.push_str(match state.kind() {
+                        crate::child_agent::StageKind::Agent if state.writer => "Current profile: private copy read/write proposals; no live imports\n\n",
                         crate::child_agent::StageKind::Agent => "Current profile: native project read only\n\n",
                         crate::child_agent::StageKind::ToolFreeAgent => "Current profile: no tools · supplied evidence and user replies only\n\n",
                         crate::child_agent::StageKind::Command => "Current profile: declared sandbox command · no model tools\n\n",
@@ -1355,7 +1389,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if !matches!(cp.schema_version, 3..=13)
+        if !matches!(cp.schema_version, 3..=14)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE

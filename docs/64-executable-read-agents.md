@@ -1,6 +1,8 @@
 # Executable child workflows — GL-021 bounded runtime
 
-Implemented on `feat/reviewer-guidance`, pending merge. The concise [execution contract](65-child-execution-contract.md) and [runnable audit example](../examples/gl021/README.md) cover the complete delivered profile. Declared read/tool-free agents, static commands, human gates, child review groups and sequential nested references are supported; isolated parallel editing remains open. Existing review-only imports remain review-only.
+Implemented on `feat/reviewer-guidance`, pending merge. The concise [execution contract](65-child-execution-contract.md) and [runnable audit example](../examples/gl021/README.md) cover the complete delivered profile. Declared read/tool-free agents, static commands, human gates, child review groups and sequential nested references are supported; private inline writers also support explicitly bound source copies; guarded live imports/conflict handling remain open. Existing review-only imports remain review-only.
+
+Private inline writers use `agent: {tools: [read, write]}` and explicit workspace preparation/binding before inference. Their tools address only the selected private copy; live source is unchanged. Read-only and reusable child profiles below retain their original capabilities. See the [writer declaration, commands, limits and recovery contract](65-child-execution-contract.md#private-child-workspaces-and-inline-writers); writer checkpoints use schema **14**.
 
 ## Declare a child
 
@@ -484,7 +486,7 @@ summary: Investigation returned to parent.
 
 `path: .` and the existing directory `input` filter support discovery. Reads use the same anchored filesystem, project-root/private-path checks, UTF-8/size bounds and permissions as foreground native reads. The child cannot write project files, execute shell/checks, access the network, register another output or delegate. Policy denials and file errors return as tool results. Invalid actions receive repair feedback and the existing bounded format-repair policy; productive tool turns have no arbitrary turn-count cutoff. All physical inference requests use the parent's existing usage ledger and shared session budgets.
 
-The child runtime receives a narrow `ChildReader` adapter, not an Engine or the parent's mutable Tools. Its process grants belong to that child instance. TUI permission prompts carry parent session/branch/step/attempt, child name and a fresh scope/request identity. Two children can wait concurrently; replying or stopping one cannot settle the other. Interactive Unix CLI supports `ask` through a single foreground reader with revocable child contexts; queued/active waits remain cancellable and partial/typeahead input is flushed between decisions. A noninteractive CLI still requires explicit read `allow`/`deny` policy. TUI `ask` retains addressed per-request mailboxes.
+The child runtime receives a narrow `ChildTools` adapter, not an Engine or the parent's mutable Tools. Its process grants belong to that child instance. TUI permission prompts carry parent session/branch/step/attempt, child name and a fresh scope/request identity. Two children can wait concurrently; replying or stopping one cannot settle the other. Interactive Unix CLI supports `ask` through a single foreground reader with revocable child contexts; queued/active waits remain cancellable and partial/typeahead input is flushed between decisions. A noninteractive CLI still requires explicit read `allow`/`deny` policy. TUI `ask` retains addressed per-request mailboxes.
 
 ## Lifecycle and continuation
 

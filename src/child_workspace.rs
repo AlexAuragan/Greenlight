@@ -207,7 +207,23 @@ pub fn inspect(store: &Store, s: &Session, id: &str) -> Result<String> {
         Ok(_) => "changed since capture; no changes imported or verified".into(),
         Err(error) => format!("cannot inspect safely: {:?}", format!("{error:#}")),
     };
-    Ok(format!("Child workspace {} · source-only\nChild: {} · step: {}\nSession: {} · branch: {}\nAttempt: {} · checkpoint: {}\nInputs: {} files · {} exclusions\nCopy: {condition}\nSource directory: {:?}\nNo model/tool was run in this copy. Preparation grants no execution, write or live-import authority.\n", receipt.id, receipt.child, receipt.step, receipt.session, receipt.branch, receipt.attempt, receipt.checkpoint, receipt.inputs.len(), receipt.excluded.len(), store.directory.join("child-workspaces").join(&receipt.directory).join("source")))
+    let bound = store.history(s)?.iter().any(|event| {
+        event.2 == "parallel.child-workspace-bound"
+            && serde_json::from_str::<serde_json::Value>(&event.3)
+                .ok()
+                .is_some_and(|value| value["workspace"] == id)
+    });
+    let profile = if bound {
+        "bound private proposals"
+    } else {
+        "source-only staging"
+    };
+    let authority = if bound {
+        "Native child tools may have changed this copy; inspect its conversation and child-workspace-diff. No live imports or checks are implied."
+    } else {
+        "Preparation grants no execution, write or live-import authority; no child tools have used this unbound copy."
+    };
+    Ok(format!("Child workspace {} · {profile}\nChild: {} · step: {}\nSession: {} · branch: {}\nAttempt: {} · checkpoint: {}\nInputs: {} files · {} exclusions\nCopy: {condition}\nSource directory: {:?}\n{authority}\n", receipt.id, receipt.child, receipt.step, receipt.session, receipt.branch, receipt.attempt, receipt.checkpoint, receipt.inputs.len(), receipt.excluded.len(), store.directory.join("child-workspaces").join(&receipt.directory).join("source")))
 }
 
 pub fn discard(store: &Store, s: &Session, id: &str) -> Result<()> {

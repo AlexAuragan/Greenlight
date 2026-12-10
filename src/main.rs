@@ -14,6 +14,7 @@ mod check_dependencies;
 mod child_agent;
 mod child_command;
 mod child_conversation;
+mod child_editor;
 mod child_gate;
 mod child_question;
 mod child_review;
@@ -355,6 +356,14 @@ enum Commands {
     },
     /// Approve a private source-only copy for one paused executable child (no execution)
     ChildWorkspacePrepare { session: String, child: String },
+    /// Bind an approved copy to a declared inline read/write child before its first request
+    ChildWorkspaceBind {
+        session: String,
+        child: String,
+        workspace: String,
+    },
+    /// Read current proposed text differences in a bound child copy (no live imports)
+    ChildWorkspaceDiff { session: String, workspace: String },
     /// Inspect a published private child copy and its captured provenance
     ChildWorkspaceShow { session: String, workspace: String },
     /// Discard one inactive source-only child copy, retaining its provenance in history
@@ -1068,6 +1077,22 @@ async fn main() -> Result<()> {
                     &engine.store.session(&session)?,
                     &receipt.id
                 )?
+            );
+        }
+        Commands::ChildWorkspaceBind {
+            session,
+            child,
+            workspace,
+        } => {
+            let engine = engine::Engine::open(&root)?;
+            engine.bind_child_workspace(&session, &child, &workspace)?;
+            println!("Workspace bound. Continue the child with: greenlight continue-reviewer {session} {child}");
+        }
+        Commands::ChildWorkspaceDiff { session, workspace } => {
+            let store = store::Store::open(&root)?;
+            print!(
+                "{}",
+                child_editor::diff(&store, &store.session(&session)?, &workspace)?
             );
         }
         Commands::ChildWorkspaceShow { session, workspace } => {

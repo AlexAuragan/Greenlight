@@ -35,7 +35,7 @@ pub(super) fn ask(
     bail!("CLI live decisions are unsupported on this platform; use the TUI")
 }
 
-fn visible(text: &str) -> String {
+pub(crate) fn visible(text: &str) -> String {
     text.chars().map(|c| {
         if (c.is_control() && c != '\n') || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}') {
             c.escape_default().to_string()
