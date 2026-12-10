@@ -2376,3 +2376,6 @@ mod reviews;
 
 #[path = "child_contract_tests.rs"]
 mod contract;
+
+#[path = "child_workspace_tests.rs"]
+mod workspaces;

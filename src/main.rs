@@ -18,6 +18,7 @@ mod child_gate;
 mod child_question;
 mod child_review;
 mod child_workflow;
+mod child_workspace;
 mod config;
 mod continuation;
 mod conversation_dump;
@@ -351,6 +352,17 @@ enum Commands {
         job: Option<String>,
         #[arg(long, requires = "job")]
         conversation: bool,
+    },
+    /// Approve a private source-only copy for one paused executable child (no execution)
+    ChildWorkspacePrepare { session: String, child: String },
+    /// Inspect a published private child copy and its captured provenance
+    ChildWorkspaceShow { session: String, workspace: String },
+    /// Discard one inactive source-only child copy, retaining its provenance in history
+    ChildWorkspaceDiscard {
+        session: String,
+        workspace: String,
+        #[arg(long)]
+        yes: bool,
     },
     /// Request cancellation of one live reviewer without stopping its sibling
     StopReviewer { session: String, job: String },
@@ -1045,6 +1057,37 @@ async fn main() -> Result<()> {
             } else {
                 print!("{}", snapshot.display(selected, job.is_some()));
             }
+        }
+        Commands::ChildWorkspacePrepare { session, child } => {
+            let engine = engine::Engine::open(&root)?;
+            let receipt = engine.prepare_child_workspace(&session, &child)?;
+            println!(
+                "{}",
+                child_workspace::inspect(
+                    &engine.store,
+                    &engine.store.session(&session)?,
+                    &receipt.id
+                )?
+            );
+        }
+        Commands::ChildWorkspaceShow { session, workspace } => {
+            let store = store::Store::open(&root)?;
+            print!(
+                "{}",
+                child_workspace::inspect(&store, &store.session(&session)?, &workspace)?
+            );
+        }
+        Commands::ChildWorkspaceDiscard {
+            session,
+            workspace,
+            yes,
+        } => {
+            if !yes {
+                bail!("Discard removes this private copy, including manual edits; pass --yes to confirm");
+            }
+            let store = store::Store::open(&root)?;
+            child_workspace::discard(&store, &store.session(&session)?, &workspace)?;
+            println!("Workspace discarded; provenance retained in session history.");
         }
         Commands::StopReviewer { session, job } => {
             let store = store::Store::open(&root)?;

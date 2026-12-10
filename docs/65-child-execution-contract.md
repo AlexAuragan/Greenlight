@@ -83,6 +83,22 @@ A confirmed nonzero command exit is retained and blocks the child; explicit cont
 
 Guidance targets the whole selected child and grants no tools. Agent guidance applies at safe boundaries. Static commands remain unchanged. Review requests freeze at group preparation; later guidance stays recorded and reaches the consumer agent without rewriting those requests or regenerating retained reviews. Completed human gates approve their pinned input versions, not later outputs.
 
+## Explicit source-only workspace preparation
+
+For an idle, current, unfinished executable child, a user can now prepare and inspect a retained private source copy:
+
+```sh
+greenlight child-workspace-prepare SESSION CHILD
+greenlight child-workspace-show SESSION WORKSPACE_ID
+greenlight child-workspace-discard SESSION WORKSPACE_ID --yes
+```
+
+The prepare command is explicit approval to capture the permitted source set. It acquires project/session control, validates the saved checkpoint before and after bounded capture, and records the session, branch, parent step, attempt, child, checkpoint, source/configuration fingerprint and preparing control token. The control token is provenance, not reusable authority. Each copy has a fresh identity and its own files; original Git, private settings/state, credentials and generated dependencies follow shared snapshot exclusions. A host history event authenticates the private manifest's digest. Tampered/unpublished receipts, cross-session/branch references, invalid IDs and stale source are refused.
+
+This increment is source-only staging: preparing a copy does not retarget a child's reads or enable a write tool, process execution or live import. Existing continuation behavior remains unchanged. Inspection reports whether the retained copy still matches its baseline; manual changes in the copy are not verified or imported. Runtime selection of the copy and the narrow write adapter remain GL21-F work.
+
+Failed captures discard only their own inactive unpublished temporary copy. A crash or uncertain publication can leave an orphan; no automatic orphan cleanup or inferred execution authorization is provided. Published copies are retained for review across reopening. Explicit discard requires idle project/session control and confirmed sandbox cleanup, records a tombstone before removing the copy, and preserves provenance in history. If removal fails, the workspace remains invalidated and the command reports the retained-files error. No process may currently attach to these source-only copies; the future writer executor must add its own workspace-use binding before that changes.
+
 ## Interaction and current CLI limits
 
 The child inspector shows current step/status/profile and saved reports/errors. `[v] Child conversation` opens a frozen capture of saved conversations, host stages, reviewer requests, tool results and correlated provider records; `[R]` explicitly refreshes it. Missing records are labelled unavailable, never invented as reasoning or successful execution.
