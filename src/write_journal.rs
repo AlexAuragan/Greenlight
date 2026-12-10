@@ -10,6 +10,24 @@ use std::fs;
 use std::{io::Write, path::Path};
 use uuid::Uuid;
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChildImportOrigin {
+    pub selection: String,
+    pub workspace: String,
+    pub child: String,
+    pub attempt: String,
+    pub workspace_run: String,
+    pub head: String,
+}
+pub(crate) struct NativeEdit<'a> {
+    pub path: &'a str,
+    pub before: Option<&'a str>,
+    pub after: &'a str,
+    pub origin: Option<&'a ChildImportOrigin>,
+    pub require_non_executable: bool,
+}
+
 struct Intent {
     id: String,
     session: String,
@@ -54,6 +72,7 @@ impl Store {
         path: &str,
         before: Option<&str>,
         after: &str,
+        origin: Option<&ChildImportOrigin>,
     ) -> Result<String> {
         self.ensure_no_pending_writes()?;
         let id = Uuid::new_v4().to_string();
@@ -64,6 +83,14 @@ impl Store {
             params![id, s.id, s.active_branch, step, path, before, after],
         )?;
         self.event(s, Some(step), "file.write-intent", &format!("{id}: {path}"))?;
+        if let Some(origin) = origin {
+            self.event(
+                s,
+                Some(step),
+                "file.write-origin",
+                &serde_json::json!({"intent":id,"path":path,"origin":origin}).to_string(),
+            )?;
+        }
         tx.commit()?;
         Ok(id)
     }
@@ -128,16 +155,65 @@ impl Store {
         after: &str,
     ) -> Result<()> {
         self.owned_native_write(s, |lease| {
+            self.apply_native_edit_owned(
+                root,
+                s,
+                step,
+                NativeEdit {
+                    path: relative,
+                    before,
+                    after,
+                    origin: None,
+                    require_non_executable: false,
+                },
+                lease,
+            )
+        })
+    }
+
+    pub(crate) fn apply_native_edit_owned(
+        &self,
+        root: &Path,
+        s: &Session,
+        step: &str,
+        edit: NativeEdit<'_>,
+        lease: &crate::project_execution::ProjectLease,
+    ) -> Result<()> {
+        let NativeEdit {
+            path: relative,
+            before,
+            after,
+            origin,
+            require_non_executable,
+        } = edit;
         self.check_project(lease, s)?;
         let _lock = self.native_write_lock()?;
         self.ensure_no_pending_writes()?;
         checked_path(root, relative)?;
         let directory = crate::anchored_fs::Dir::open(root)?;
         let target = directory.target(Path::new(relative))?;
-        if snapshot_target(&target, relative)?.as_deref() != before {
-            bail!("file changed before native write; edit not applied");
-        }
-        let id = self.prepare_write(s, step, relative, before, after)?;
+        let check_preimage = |stage: &str| -> Result<()> {
+            if snapshot_target(&target, relative)?.as_deref() != before {
+                bail!("file changed {stage} native write; edit not applied");
+            }
+            if require_non_executable {
+                use std::os::unix::fs::PermissionsExt;
+                match target.open() {
+                    Ok(file) if file.metadata()?.permissions().mode() & 0o111 != 0 => {
+                        bail!("Live executable-mode drift; import refused");
+                    }
+                    Ok(_) => {}
+                    Err(error)
+                        if error
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(())
+        };
+        check_preimage("before")?;
+        let id = self.prepare_write(s, step, relative, before, after, origin)?;
         let intent = Intent {
             id,
             session: s.id.clone(),
@@ -158,9 +234,7 @@ impl Store {
             }
             file.write_all(after.as_bytes())?;
             file.sync_all()?;
-            if snapshot_target(&target, relative)?.as_deref() != before {
-                bail!("file changed during native write; edit not applied");
-            }
+            check_preimage("during")?;
             target.check_parent(&directory, Path::new(relative))?;
             temp.rename_to(&target)?;
             target.check_file(&file)?;
@@ -172,7 +246,6 @@ impl Store {
         }
         self.finish_write(&intent, true)
             .context("file changed but journal completion failed; run greenlight recover-writes")
-        })
     }
 
     pub fn recover_writes(&self, root: &Path) -> Result<Vec<String>> {
@@ -264,6 +337,7 @@ mod tests {
                     "file.txt",
                     Some("original"),
                     "replacement",
+                    None,
                 )
                 .unwrap();
             if std::env::var_os("GREENLIGHT_WRITE_CRASH_APPLIED").is_some() {
@@ -334,7 +408,7 @@ mod tests {
                     let store = Store::open(root.path()).unwrap();
                     session = store.create("demo", "goal", "edit").unwrap();
                     store
-                        .prepare_write(&session, "edit", "file.txt", original, "replacement")
+                        .prepare_write(&session, "edit", "file.txt", original, "replacement", None)
                         .unwrap();
                     // Simulate process death on either side of atomic replacement.
                     if applied {
@@ -386,6 +460,7 @@ mod tests {
                 "file.txt",
                 Some("original"),
                 "replacement",
+                None,
             )
             .unwrap();
         fs::write(root.path().join("file.txt"), "manual").unwrap();
@@ -519,7 +594,7 @@ mod tests {
         let store = Store::open(root.path()).unwrap();
         let session = store.create("demo", "goal", "edit").unwrap();
         store
-            .prepare_write(&session, "edit", "file.txt", None, "new")
+            .prepare_write(&session, "edit", "file.txt", None, "new", None)
             .unwrap();
         fs::write(root.path().join("manual.txt"), "new").unwrap();
         std::os::unix::fs::symlink("manual.txt", root.path().join("file.txt")).unwrap();

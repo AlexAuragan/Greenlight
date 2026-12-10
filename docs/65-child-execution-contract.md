@@ -116,9 +116,39 @@ Bound native reads and writes address only that child's private source directory
 
 A separate retained baseline supplies review diffs. The checkpoint binds the workspace ID, source directory device/inode and digest of its progress manifest. The adapter checks copy contents/modes, excluded-path additions and progress before inference/tool actions and after provider returns; writes recheck after permission. A write advances private file/progress state before its conversation checkpoint commits. A crash or failed checkpoint in between produces a head/preimage mismatch and stops before further inference or replay; no exactly-once or automatic rollback claim is made. Inspect uncertain files and start a fresh attempt/workspace. Reopening after a confirmed write reuses it and retains sibling progress.
 
-`child-workspace-show` distinguishes unbound staging from bound proposals. `child-workspace-diff` displays current copy changes against the authenticated baseline, including any manual edits; it escapes terminal controls and is a display diff, not an export for applying directly. Deletion/binary/executable/oversized changes are labelled unsupported. No changes are imported, no checks are implied, and child completion establishes no measured improvement. Guarded live imports and conflict selection remain GL21-F work.
+`child-workspace-show` distinguishes unbound staging from bound proposals. `child-workspace-diff` displays current copy changes against the authenticated baseline, including any manual edits; it escapes terminal controls and is a display diff, not an export for applying directly. Deletion/binary/executable/oversized changes are labelled unsupported. No changes are imported, no checks are implied, and child completion establishes no measured improvement. Guarded CLI imports and conflict selection are described below; TUI workspace actions remain to integrate.
 
 Failed captures discard only their own inactive unpublished temporary copy. A crash or uncertain publication can leave an orphan; no automatic orphan cleanup or inferred execution authorization is provided. Published copies are retained for review across reopening. Explicit discard requires idle project/session control and confirmed sandbox cleanup, records a tombstone before removing the copy, and preserves provenance in history. If removal fails, the workspace remains invalidated and the command reports the retained-files error. No child subprocess may attach to these copies. Native adapter use is covered by the parent project/session lease and joined blocking tasks, so discard cannot run concurrently with a live writer. Unknown cleanup retains/quarantines ownership as before.
+
+## Guarded live imports and competing proposals
+
+Only the user can import private proposals; no model tool or workflow-completion action performs an import. Prepare/bind/Continue and review diffs first, then compare the retained group's confirmed proposals:
+
+```sh
+greenlight child-workspace-diff SESSION WORKSPACE_ID
+greenlight child-workspace-conflicts SESSION WORKSPACE_ID
+# Copy the confirmed proposal head printed by conflicts:
+greenlight child-workspace-import SESSION WORKSPACE_ID --head HEAD --file path/to/file
+# Repeat --file to select additional files (1..32 distinct literal paths).
+```
+
+Import requires an idle project/session, confirmed sandbox cleanup, an authenticated workspace selected by the latest saved state of its original child group, a matching attempt/configuration fingerprint and the exact `--head`. It rechecks copy contents/modes, immutable baseline, source-directory identity and checkpoint-pinned progress. Manual/unpublished/uncertain copies are reviewable with diff but cannot bypass that confirmation. A changed head requires another review. Retained earlier groups remain importable after the pipeline advances to a later group/attempt; same-branch identity and live preimages still apply. Conflicts are compared among siblings of the selected recorded group. The per-workspace aggregate proposal evidence budget is 4 MiB; source/UTF-8/file-type limits still apply.
+
+The full file selection is checked before its first mutation. Each selected file must be a supported pending addition/edit whose live text preimage and non-executable status still match the retained baseline. Newly created live files, symlinks, executable-mode drift and later user edits refuse the selection. Unrelated live files/edits remain untouched; imports do not demand an unchanged whole project. Native write rechecks preimages and executable constraints at its durable intent and replacement boundaries.
+
+Different confirmed proposals for a selected path are reported with their children/workspace IDs. Byte-identical proposals against the same preimage are not conflicts. To choose the selected workspace over competing proposals, review their diffs and explicitly add `--choose-conflicts`; this never bypasses live drift, an unknown peer state or a stale head. An explicitly discarded peer copy is withdrawn; a missing/tampered/uncertain peer is not silently ignored. Choosing a different proposal after one was already imported still fails its old live preimage. Use manual resolution/new attempts rather than automatically overwriting the first choice. No three-way merge is performed.
+
+Each file uses the parent's existing native journal, so ordinary Edits/diff/guarded restore controls apply. The native write intent and its `file.write-origin` association commit together before mutation. The association retains the workspace, child, original attempt, confirmed workspace head/run and import selection ID. `workspace_run` identifies the confirmed run that produced the selected snapshot head; the child's conversation retains earlier writes too. No extra inference or verification is performed, and imports require fresh validation. Pending child continuations can be invalidated by the resulting live-source change.
+
+Inspect results, including after any error:
+
+```sh
+greenlight child-import-status SESSION WORKSPACE_ID
+```
+
+Status reads a consistent journal snapshot and distinguishes completed, cancelled, pending and unattempted files for each selection. A selection without its final summary is labelled incomplete/summary-unavailable; per-file intents remain authoritative. Files commit independently. If a later file fails or cancellation is observed before the next file, earlier completed files stay imported; there is no batch rollback. A current file may have changed before its journal completion failed. Use `recover-writes` to reconcile pending intents, then inspect status before explicitly selecting remaining files. Reconciliation preserves the originating child association. Completed paths cannot be imported again from the same workspace, even if a summary failed or a user later restores their old contents; use a fresh attempt/workspace when a new application is intended. Copies stay retained until explicit guarded discard.
+
+These prepare/bind/diff/conflict/import/status/discard actions are CLI controls for now. TUI review/import controls and final integration review remain open; the native Edits tab already records successful live imports.
 
 ## Interaction and current CLI limits
 
@@ -134,10 +164,10 @@ Parent goal, project instructions, selected artifacts and explicitly supplied pa
 
 Source checks happen at execution boundaries; read-only children do not have an atomic whole-project source snapshot. Concurrent manual changes can block continuation/publication. No current child profile may mutate live project source or import proposed edits. Source restore, command cache effects and branch pointers are separate facts.
 
-Inline writing children use separate bounded approved copies as described above; every live-project writer remains the parent. User-selected live imports through the native journal, rechecking live preimages, preserving unrelated user edits, explaining competing proposals and handling partial import failures remain the next F packages. Whole-workspace atomic rollback is not promised.
+Inline writing children use separate bounded approved copies as described above; every live-project writer remains the parent. User-selected live imports now use the native journal, rechecking live preimages, preserving unrelated user edits, explaining competing proposals and accounting for partial failures as described above. Whole-workspace atomic rollback is not promised.
 
 ## Acceptance and remaining work
 
 The [actual example files](../examples/gl021/README.md) drive `child_contract_tests`, with real project reads, reversed independent permission/human decisions, independent review requests, a durable literal question reply, guidance, source-drift refusal, reopening without repeated work and final parent consumption. The separate profile suites cover Stop, provider failures, shared budgets, stale/private scope and command intent/result failures. All scripted providers use no paid inference.
 
-The [completion plan](63-gl021-completion-plan.md) remains authoritative. Guarded import/conflict handling, import/workspace adversarial acceptance, writer UI integration and final review/merge remain open. Private inline writing and CLI diff review are delivered. Current command lifecycle acceptance now includes abrupt parent exit, real process cleanup, a missing-completion-evidence quarantine fixture, explicit recovery without execution and refusal of uncertain replay. The initial Bubblewrap UID-map failure came from Codex's outer command sandbox. The real child start/selected-Stop and privacy-isolation smokes now pass outside that outer sandbox with Greenlight isolation still enabled; no host fallback was used. Full durable approval-coverage reporting remains the separately tracked GL-026 rather than a new gate silently added here.
+The [completion plan](63-gl021-completion-plan.md) remains authoritative. Guarded CLI import/conflict handling and current-profile adversarial import acceptance are delivered. Writer UI integration and final review/merge remain open. Private inline writing and CLI diff review are delivered. Current command lifecycle acceptance now includes abrupt parent exit, real process cleanup, a missing-completion-evidence quarantine fixture, explicit recovery without execution and refusal of uncertain replay. The initial Bubblewrap UID-map failure came from Codex's outer command sandbox. The real child start/selected-Stop and privacy-isolation smokes now pass outside that outer sandbox with Greenlight isolation still enabled; no host fallback was used. Full durable approval-coverage reporting remains the separately tracked GL-026 rather than a new gate silently added here.

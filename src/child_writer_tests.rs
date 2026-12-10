@@ -432,3 +432,6 @@ async fn stopping_writer_during_permission_expires_the_reply_and_joins_without_a
     assert_eq!(engine.store.session(&s.id).unwrap().status, "blocked");
     assert!(engine.store.project_status().unwrap().is_none());
 }
+
+#[path = "child_import_tests.rs"]
+mod imports;

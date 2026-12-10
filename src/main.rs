@@ -16,6 +16,7 @@ mod child_command;
 mod child_conversation;
 mod child_editor;
 mod child_gate;
+mod child_import;
 mod child_question;
 mod child_review;
 mod child_workflow;
@@ -362,6 +363,24 @@ enum Commands {
         child: String,
         workspace: String,
     },
+    /// Inspect conflicting child proposals before selecting a live import
+    ChildWorkspaceConflicts { session: String, workspace: String },
+    /// Import explicitly selected proposals through the parent's guarded native journal
+    ChildWorkspaceImport {
+        session: String,
+        workspace: String,
+        /// Exact confirmed head printed by child-workspace-conflicts
+        #[arg(long)]
+        head: String,
+        /// Literal proposal path; repeat --file for each selected file
+        #[arg(long = "file", required = true)]
+        files: Vec<String>,
+        /// Choose this copy over peers; never overrides live-file drift
+        #[arg(long)]
+        choose_conflicts: bool,
+    },
+    /// Inspect durable native import outcomes, including partial/pending writes
+    ChildImportStatus { session: String, workspace: String },
     /// Read current proposed text differences in a bound child copy (no live imports)
     ChildWorkspaceDiff { session: String, workspace: String },
     /// Inspect a published private child copy and its captured provenance
@@ -1087,6 +1106,39 @@ async fn main() -> Result<()> {
             let engine = engine::Engine::open(&root)?;
             engine.bind_child_workspace(&session, &child, &workspace)?;
             println!("Workspace bound. Continue the child with: greenlight continue-reviewer {session} {child}");
+        }
+        Commands::ChildWorkspaceConflicts { session, workspace } => {
+            let store = store::Store::open(&root)?;
+            print!(
+                "{}",
+                child_import::conflicts(&store, &store.session(&session)?, &workspace)?
+            );
+        }
+        Commands::ChildWorkspaceImport {
+            session,
+            workspace,
+            head,
+            files,
+            choose_conflicts,
+        } => {
+            let engine = engine::Engine::open(&root)?;
+            println!(
+                "{}",
+                engine.import_child_workspace(
+                    &session,
+                    &workspace,
+                    &files,
+                    choose_conflicts,
+                    &head
+                )?
+            );
+        }
+        Commands::ChildImportStatus { session, workspace } => {
+            let store = store::Store::open(&root)?;
+            print!(
+                "{}",
+                child_import::status(&store, &store.session(&session)?, &workspace)?
+            );
         }
         Commands::ChildWorkspaceDiff { session, workspace } => {
             let store = store::Store::open(&root)?;

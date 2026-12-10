@@ -339,3 +339,113 @@ pub fn diff(store: &Store, s: &Session, id: &str) -> Result<String> {
     }
     Ok(crate::approval_prompt::visible_terminal_text(&output))
 }
+
+pub(crate) struct ProposedEdit {
+    pub path: String,
+    pub before: Option<String>,
+    pub after: String,
+}
+pub(crate) struct Proposals {
+    pub receipt: child_workspace::Receipt,
+    pub binding: Binding,
+    pub workspace_run: Option<String>,
+    pub edits: Vec<ProposedEdit>,
+}
+/// Only confirmed checkpoint-pinned proposals are eligible for live import.
+/// The separate display diff intentionally also permits reviewing manual edits.
+pub(crate) fn proposals(store: &Store, s: &Session, job: &Job) -> Result<Proposals> {
+    let state = job.agent.as_ref().context("Child is not executable")?;
+    if !state.writer {
+        bail!("Import requires a declared writer with confirmed workspace progress");
+    }
+    let binding = state
+        .workspace
+        .as_ref()
+        .context("Writer has no bound copy")?
+        .clone();
+    let receipt = child_workspace::load(store, s, &binding.id)?;
+    if receipt.child != job.id {
+        bail!("Workspace belongs to another child");
+    }
+    let holder = store
+        .directory_fd
+        .open_dir(&Path::new("child-workspaces").join(&receipt.directory))?;
+    let editor = Editor {
+        holder,
+        binding: binding.clone(),
+    };
+    editor.validate(&AtomicBool::new(false))?;
+    let baseline = editor.holder.open_dir(Path::new("baseline"))?;
+    let (original, excluded) = source_snapshot::capture(&baseline, None, &AtomicBool::new(false))?;
+    if original != receipt.inputs || !excluded.is_empty() {
+        bail!("Retained baseline changed; import refused");
+    }
+    let bytes = editor.holder.read(Path::new("progress.json"), MAX_STATE)?;
+    if hash(&bytes) != binding.head {
+        bail!(Uncertain);
+    }
+    let current: Progress = serde_json::from_slice(&bytes)?;
+    let source = editor.source()?;
+    let paths: BTreeSet<_> = original.keys().chain(current.inputs.keys()).collect();
+    let mut budget = crate::resource_limits::Budget::new(4 * 1024 * 1024);
+    let mut edits = Vec::new();
+    for path in paths {
+        if original.get(path) == current.inputs.get(path) {
+            continue;
+        }
+        if !source_snapshot::allowed(Path::new(path))
+            || original.get(path).is_some_and(|i| i.executable)
+            || current.inputs.get(path).is_none_or(|i| i.executable)
+        {
+            bail!(
+                "Unsupported deleted/executable/private proposal {:?}; import refused",
+                path
+            );
+        }
+        let before = original
+            .get(path)
+            .map(|input| -> Result<String> {
+                let text = baseline.read_string(Path::new(path), 100_000)?;
+                if hash(text.as_bytes()) != input.hash {
+                    bail!("Baseline changed during proposal capture");
+                }
+                Ok(text)
+            })
+            .transpose()?;
+        let after = source.read_string(Path::new(path), 100_000)?;
+        if hash(after.as_bytes()) != current.inputs[path].hash {
+            bail!(Uncertain);
+        }
+        budget.charge(path.len() + before.as_ref().map_or(0, |v| v.len()) + after.len())?;
+        edits.push(ProposedEdit {
+            path: path.clone(),
+            before,
+            after,
+        });
+    }
+    editor.validate(&AtomicBool::new(false))?;
+    let workspace_run = store
+        .history(s)?
+        .iter()
+        .rev()
+        .filter(|e| e.2 == "parallel.child-turn")
+        .filter_map(|e| serde_json::from_str::<serde_json::Value>(&e.3).ok())
+        .find(|value| {
+            value["job"] == job.id
+                && value["workspace"]["id"] == binding.id
+                && value["workspace"]["head"] == binding.head
+                && value["result"]
+                    .as_str()
+                    .is_some_and(|v| v.starts_with("write returned:\nPrivate proposal saved:"))
+        })
+        .and_then(|value| value["run"].as_str().map(str::to_owned));
+    if !edits.is_empty() && workspace_run.is_none() {
+        bail!("No confirmed writer run attests this proposal head");
+    }
+    Ok(Proposals {
+        receipt,
+        binding,
+        workspace_run,
+        edits,
+    })
+}
