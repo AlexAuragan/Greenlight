@@ -55,6 +55,7 @@ mod sandbox_job;
 mod sandbox_validation;
 mod session_execution;
 mod session_picker;
+mod source_snapshot;
 mod store;
 mod summarizer;
 mod tool_rerun;

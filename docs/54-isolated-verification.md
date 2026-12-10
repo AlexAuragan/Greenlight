@@ -88,6 +88,8 @@ Multi-file import is not transactional rollback. Each applied file is journaled 
 
 ## Inputs, runtimes and retention
 
+The capture implementation lives in the shared `source_snapshot` module so later isolated child workspaces can use the same source boundaries. Copy destinations are anchored directory handles; parent symlinks are refused and existing leaf files are never overwritten during capture. Callers must provide an inactive disposable destination and discard partial copies after failure; the scanner does not itself approve execution, persist child provenance or establish owned-process cleanup.
+
 A check captures the permitted working tree, not Git's tracked-file set. Its own snapshot budget permits 20,000 visited entries, depth 32, 4 MiB per file, 64 MiB of bodies and 4 MiB of path names. Exceeding a limit refuses preparation; no needed body is silently dropped to fit. The source is rechecked after capture. The manifest records hashes, executable flags and exclusions.
 
 Private/sensitive/generated paths follow existing project-discovery and sandbox rules: `.git`, Greenlight settings/state, `.env` files, credential paths, `target`, `node_modules`, virtualenvs and similar caches are excluded and listed. Allowed symlinks/special files and non-UTF-8 paths refuse capture rather than being followed. These exclusions are not a universal secret scanner; secrets embedded in otherwise permitted source remain visible to executed code.
@@ -98,7 +100,7 @@ System Python and job-local virtualenvs can use `/cache`; host virtualenvs with 
 
 Copies/cache live under private `.greenlight/state/verification-runs/workspace-RUN_ID-*`; successful completed workspaces are removed. Receipts and generated edit bodies remain private state. If cleanup is unconfirmed—or an execution future is dropped while its invocation remains active—the workspace and cache are retained together. GL-033 quarantines further execution/recovery until cleanup is confirmed. Retained abandoned workspace directories need manual cleanup after safe recovery; there is no blind background garbage collection of potentially active jobs.
 
-Separately approved dependency provisioning, downloaded artifact provenance, CPU/PID/disk quotas, original Git integration, and successful live-isolation/performance measurements on a supported host remain follow-up work. This cloud environment rejects UID-map setup, so it validates explicit unavailability/cleanup and trusted snapshot/import fixtures; successful isolation tests remain ignored here.
+Separately approved dependency provisioning, downloaded artifact provenance, CPU/PID/disk quotas, original Git integration, and successful live-isolation/performance measurements on a supported host remain follow-up work. The standard suite leaves supported-host isolation tests opt-in. The synthetic-Git/formatter smoke also passes on the Cloud computer outside Codex's outer command sandbox, with Greenlight Bubblewrap enabled; see the dated validation evidence.
 
 ## Phase timing evidence
 

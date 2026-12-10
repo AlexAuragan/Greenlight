@@ -1,21 +1,18 @@
 //! Offline checks operate on private source copies. Live imports use the native
 //! journal and recheck every captured input; command approval never grants them.
+use crate::source_snapshot::{allowed, capture, Input, MAX_FILE};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
 };
 
-const MAX_FILE: u64 = 4 * 1024 * 1024;
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_ENTRIES: usize = 20_000;
 const MAX_EDITS: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,17 +99,6 @@ pub(crate) fn is_generated_diff(name: &str) -> bool {
 }
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
-}
-fn allowed(path: &Path) -> bool {
-    crate::file_discovery::path_in_scope(path)
-        && !path
-            .components()
-            .any(|part| crate::sandbox::is_sensitive(&part.as_os_str().to_string_lossy()))
-}
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Input {
-    pub hash: String,
-    pub executable: bool,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Edit {
@@ -208,116 +194,6 @@ impl Receipt {
     }
 }
 
-// Capture whole permitted inputs with its own larger budget. No symlinks,
-// devices, silent over-budget omissions, original Git or dependency directories.
-fn capture(
-    source: &crate::anchored_fs::Dir,
-    destination: Option<&Path>,
-    stop: &AtomicBool,
-) -> Result<(BTreeMap<String, Input>, Vec<String>)> {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    let mut pending = vec![(PathBuf::new(), 0)];
-    let mut inputs = BTreeMap::new();
-    let mut excluded = Vec::new();
-    let mut entries = 0;
-    let mut path_bytes = 0;
-    let mut bytes = 0;
-    while let Some((path, depth)) = pending.pop() {
-        if stop.load(Ordering::SeqCst) {
-            bail!("Verification preparation cancelled; check not launched");
-        }
-        if depth > 32 {
-            bail!("Verification snapshot exceeds depth 32");
-        }
-        let directory = source.open_dir(&path)?;
-        for entry in directory.entries()? {
-            if stop.load(Ordering::SeqCst) {
-                bail!("Verification preparation cancelled; check not launched");
-            }
-            entries += 1;
-            if entries > MAX_ENTRIES {
-                bail!("Verification snapshot exceeds 20000 entries; nothing was silently omitted");
-            }
-            let entry = entry?;
-            let relative = path.join(entry.name);
-            let name = relative
-                .to_str()
-                .context("Verification requires UTF-8 source paths")?
-                .to_owned();
-            path_bytes += name.len();
-            if path_bytes > 4 * 1024 * 1024 {
-                bail!("Verification path manifest exceeds 4 MiB; narrow the project");
-            }
-            if !allowed(&relative) {
-                excluded.push(name);
-                continue;
-            }
-            if entry.directory {
-                if let Some(dest) = destination {
-                    std::fs::create_dir_all(dest.join(&relative))?;
-                }
-                pending.push((relative, depth + 1));
-            } else if entry.regular {
-                let mut file = source.open_file(&relative)?;
-                let before = file.metadata()?;
-                if before.len() > MAX_FILE {
-                    bail!("Verification input {name} exceeds 4 MiB; no check launched");
-                }
-                let mut content = Vec::new();
-                (&mut file).take(MAX_FILE + 1).read_to_end(&mut content)?;
-                let after = file.metadata()?;
-                if content.len() as u64 > MAX_FILE
-                    || before.len() != after.len()
-                    || before.ctime() != after.ctime()
-                    || before.ctime_nsec() != after.ctime_nsec()
-                    || before.mtime() != after.mtime()
-                    || before.mtime_nsec() != after.mtime_nsec()
-                    || after.len() != content.len() as u64
-                {
-                    bail!("Verification input {name} changed during capture; retry explicitly");
-                }
-                bytes += content.len() as u64;
-                if bytes > MAX_BYTES {
-                    bail!("Verification snapshot exceeds 64 MiB; no check launched");
-                }
-                let executable = before.mode() & 0o111 != 0;
-                if let Some(dest) = destination {
-                    let path = dest.join(&relative);
-                    std::fs::create_dir_all(path.parent().unwrap())?;
-                    let mut out = std::fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&path)?;
-                    out.write_all(&content)?;
-                    out.set_permissions(std::fs::Permissions::from_mode(if executable {
-                        0o700
-                    } else {
-                        0o600
-                    }))?;
-                }
-                inputs.insert(
-                    name,
-                    Input {
-                        hash: hash(&content),
-                        executable,
-                    },
-                );
-            } else {
-                bail!("Verification input {name} is a symlink/special file; provision a supported input instead");
-            }
-        }
-    }
-    excluded.sort();
-    Ok((inputs, excluded))
-}
-fn same(a: &BTreeMap<String, Input>, b: &BTreeMap<String, Input>) -> bool {
-    a.len() == b.len()
-        && a.iter().all(|(path, input)| {
-            b.get(path).is_some_and(|other| {
-                other.hash == input.hash && other.executable == input.executable
-            })
-        })
-}
 fn run_directory(store: &crate::store::Store) -> Result<crate::anchored_fs::Dir> {
     store
         .directory_fd
@@ -553,9 +429,9 @@ pub async fn run(request: Request<'_>, authorize: impl FnOnce() -> Result<()>) -
         "Sandbox requirements available; capturing permitted source inputs",
     )?;
     let started = std::time::Instant::now();
-    let (inputs, excluded) = capture(&source, Some(&view.path().join("source")), stop)?;
+    let (inputs, excluded) = capture(&source, Some(&copy), stop)?;
     let baseline = capture(&source, None, stop)?.0;
-    if !same(&inputs, &baseline) {
+    if inputs != baseline {
         bail!("Verification inputs changed during preparation; check not launched");
     }
     receipt.phase_ms.insert(
@@ -725,7 +601,7 @@ fn record_changes(
         }
     };
     receipt.live_inputs_match = capture(source, None, &AtomicBool::new(false))
-        .map(|(current, _)| same(&receipt.inputs, &current))
+        .map(|(current, _)| receipt.inputs == current)
         .unwrap_or(false);
     let paths = receipt
         .inputs
@@ -856,7 +732,7 @@ pub fn import(
         );
     }
     let current = capture(&directory, None, &AtomicBool::new(false))?.0;
-    if !same(&expected, &current) {
+    if expected != current {
         bail!("Live input drift since this check; import refused. Run a fresh check.");
     }
     if paths.iter().collect::<BTreeSet<_>>().len() != paths.len() {
@@ -912,8 +788,12 @@ mod tests {
         let store = crate::store::Store::open(root.path()).unwrap();
         let session = store.create("demo", "fixture", "verify").unwrap();
         let source = crate::anchored_fs::Dir::open(root.path()).unwrap();
-        let (inputs, excluded) =
-            capture(&source, Some(copy.path()), &AtomicBool::new(false)).unwrap();
+        let (inputs, excluded) = capture(
+            &source,
+            Some(&crate::anchored_fs::Dir::open(copy.path()).unwrap()),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         let recipe = Recipe {
             command: "fixture-only".into(),
             requires: vec![],
@@ -1159,50 +1039,6 @@ mod tests {
         store.finish_execution(&session.id, &owner, None).unwrap();
     }
 
-    #[test]
-    fn snapshots_filter_private_generated_paths_and_reject_symlinks_or_oversize() {
-        use std::os::unix::fs::{symlink, PermissionsExt};
-        let root = tempfile::tempdir().unwrap();
-        let dest = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("script"), "#!/bin/sh\n").unwrap();
-        fs::set_permissions(
-            root.path().join("script"),
-            fs::Permissions::from_mode(0o755),
-        )
-        .unwrap();
-        for name in [".git", ".greenlight", "node_modules"] {
-            fs::create_dir(root.path().join(name)).unwrap();
-            fs::write(root.path().join(name).join("secret"), "hidden").unwrap();
-        }
-        fs::write(root.path().join(".env"), "hidden").unwrap();
-        let source = crate::anchored_fs::Dir::open(root.path()).unwrap();
-        let (manifest, excluded) =
-            capture(&source, Some(dest.path()), &AtomicBool::new(false)).unwrap();
-        assert_eq!(manifest.len(), 1);
-        assert!(manifest["script"].executable);
-        assert_eq!(excluded.len(), 4);
-        assert!(!dest.path().join(".git").exists());
-        assert!(
-            fs::metadata(dest.path().join("script"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o100
-                != 0
-        );
-        symlink("/etc/passwd", root.path().join("alias")).unwrap();
-        assert!(capture(&source, None, &AtomicBool::new(false))
-            .unwrap_err()
-            .to_string()
-            .contains("symlink"));
-        fs::remove_file(root.path().join("alias")).unwrap();
-        fs::File::create(root.path().join("large"))
-            .unwrap()
-            .set_len(MAX_FILE + 1)
-            .unwrap();
-        assert!(capture(&source, None, &AtomicBool::new(false)).is_err());
-        assert!(capture(&source, None, &AtomicBool::new(true)).is_err());
-    }
     #[test]
     fn changes_stay_in_copy_until_explicit_guarded_journal_import_and_support_selected_files() {
         let (root, copy, store, session, mut receipt) = fixture();

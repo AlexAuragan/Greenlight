@@ -103,6 +103,8 @@ This is in the **current expanded backlog**, although the original one-line GL-0
 - [ ] Import user-selected changes through the parent's guarded native journal, rechecking live preimages and recording the originating child/run. Preserve unrelated user edits.
 - [ ] Detect conflicting proposals and external drift. Explain the conflict and support user selection/manual resolution; automatic three-way merging is not required. Report partial import/cancellation failures accurately and clean up only confirmed-inactive workspaces.
 
+Snapshot foundation is delivered, pending merge: `source_snapshot` owns the existing bounded filter/hash/copy scan, now reused by isolated verification. Destination writes use anchored directory handles and exclusive creation; acceptance covers independent copies, unchanged live/sibling bytes, executable-mode drift and destination symlink/hardlink refusal. This is not a writing-child executor: F1 stays unchecked until approved child/run-bound workspace allocation, provenance and lifecycle are wired into the runtime. **Next bounded milestone:** allocate and persist scoped child workspaces/baselines, with stale-source checks and explicit cleanup ownership, before exposing a write-capable adapter. Writer proposals/review/import controls remain subsequent F work.
+
 **Acceptance:** two writing children edit independent copies. A user can review/import an uncontested file; competing edits or a later user edit are refused safely. Imports remain guarded per-file operations, with no new atomic whole-workspace rollback claim. Child/model completion and measured verification remain separate facts.
 
 ### GL21-G — End-to-end acceptance, review and merge
