@@ -70,3 +70,5 @@ Use these documents for current behavior. The [indexed backlog](../TODO.md) trac
 Files under [prompts](prompts/) are compiled runtime resources, not disposable planning documents. Changes there can alter model behavior and require the protocol/manager checks. Numbering gaps are intentional; surviving files retain stable paths.
 
 - [Local Ollama setup and compatibility](66-ollama.md) — keyless local models and the prepared GL-021 test kit.
+
+- [GL-037 UX/UI proposal](67-child-workspace-ux-plan.md) — proposed semantic activity, attention, message bubbles, copying and focus cleanup; not implemented.
