@@ -4,6 +4,17 @@ Updated 2026-12-11. This is the canonical open backlog; completed work is record
 
 P0/P1 feature work, installer, TUI redesign and recovery improvements merged into master on 2026-11-19. This does not mean no defects remain. Implement one feature at a time, preserve audit evidence and distinguish model claims from recorded verification.
 
+## Highest priority: child interaction usability
+
+- [ ] **GL-037** — Make pending child questions and their answers obvious and easy to use. **Next item, ahead of GL-022 and other backlog work.** Reported during the local Ollama GL-021 audit test (2026-12-11); capture the UX work here before implementation.
+  - Persistent in-app attention indicator/count identifies children waiting for an answer, including while siblings run. Surface the question and a direct, correctly scoped Reply action from the workspace; do not make users hunt through More → Reviewers. Distinguish unanswered questions from saved replies needing continuation; do not offer repeated generic Continue as the primary action for unanswered input. Keep decision/Help priority and stale session/branch/question protections. Desktop notifications remain optional GL-024 work.
+  - Render activity details from meaningful user-facing fields rather than raw JSON by default. Give child identity, event kind, question, tool/command, result, warning and error distinct semantic colors and hierarchy. Offer raw recorded evidence separately for diagnostics; preserve escaping and full copy/export fidelity.
+  - Rework the child/reviewer question reader: prominent question body, compact child/status header, clear Reply button, styled Markdown/code, and secondary provenance/IDs/profile information under Details. Avoid eight metadata lines before the actual question. Make child controls discoverable without navigating an overcrowded action menu.
+  - Make question text and requested commands easy to copy verbatim, ideally independently of metadata. Expose Copy clearly, allow terminal text selection through the existing mouse-capture toggle, and provide truthful clipboard success/failure plus an export fallback. Preserve literal multiline paste in Reply; never execute or send on paste. Existing C Copy/E Editor do not by themselves establish that command-only copying is usable.
+  - Clarify read-only capability and expectations in prompts/status: a read-only auditor must not ask for permission to fix files it cannot edit. Explain that users may answer “no additional checks” honestly; investigate repeated optional evidence questions without introducing an arbitrary model-turn cap or silently fabricating evidence.
+
+**Acceptance:** a user sees which child needs input, opens and copies its question/command, pastes an answer and continues without guessing shortcuts or inspecting JSON. Multiple child questions stay independently addressed, queued replies remain visible, and raw evidence stays accessible. Test narrow/wide layouts, semantic contrast, keyboard/mouse actions, clipboard failure and multiline paste. This is a queued UX package, not an implemented change.
+
 ## Supervised workflows and review
 
 No open items in this section; completed supervised-workflow features are merged into `master`.
