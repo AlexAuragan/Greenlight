@@ -1,5 +1,11 @@
 # Code review
 
+## Local Ollama integration — 2026-12-11
+
+Reuse the OpenAI-compatible provider transport instead of adding a second runtime. Typed `auth: none` is explicit, never loads environment credentials, omits Authorization for both chat and model listing and describes that state in the TUI. Keyless configuration rejects embedded URL auth and query/fragment components; it requires an explicit HTTP(S) endpoint rather than silently using DeepInfra defaults. Bearer authentication remains the default and its serialized representation is unchanged, preserving legacy saved-config fingerprints. Optional `reasoning_effort` is also omitted when absent, and passed through only on chat requests when configured. Streaming, diagnostics, usage uncertainty, backoff and cancellation remain shared. No native Ollama tools, model download, server reconfiguration or fabricated zero-cost accounting is introduced.
+
+The test project uses the user's 9b model and local endpoint without keys. Preparation creates only a new destination, carries no credentials from the repository and launches no inference. Source/tests and two alternative proposals make live/private separation and competing imports observable. The manual audit and writer runs use separate directories so intentional imports do not silently invalidate paused read-only attempts. Automated compatibility and CLI checks use loopback fixtures; real model compliance/context capacity remains part of the manual test on the user's host.
+
 ## GL-021 final integration review — 2026-12-11
 
 Reviewed the consolidated child boundary against packages A–G: static profile validation and namespaces, one parent lease, revocable addressed decisions, shared physical-request accounting, joined Stop/command cleanup, saved child transitions and atomic report publication, private source/progress identity, and per-file import preflight/journal recovery. The focused review found one user-facing inconsistency: the executable-child completion summary claimed no child tests had run even though declared command stages may run tests. It now directs the user to recorded command results and separate verification, with regression coverage in the command acceptance test. No execution-authority change was needed.

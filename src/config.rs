@@ -7,9 +7,26 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderAuth {
+    #[default]
+    Bearer,
+    None,
+}
+impl ProviderAuth {
+    fn is_default(&self) -> bool {
+        *self == Self::Bearer
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
+    #[serde(default, skip_serializing_if = "ProviderAuth::is_default")]
+    pub auth: ProviderAuth,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<String>,
     #[serde(default = "base_url")]
@@ -326,6 +343,28 @@ pub fn load_config(root: &Path) -> Result<Config> {
         if !["ask", "allow", "deny"].contains(&value.as_str()) {
             bail!("permission must be ask, allow or deny: {value}");
         }
+    }
+    if cfg.provider.auth == ProviderAuth::None {
+        let endpoint = reqwest::Url::parse(&cfg.provider.base_url)
+            .context("Keyless provider requires an explicit HTTP(S) base_url")?;
+        if !matches!(endpoint.scheme(), "http" | "https")
+            || endpoint.host_str().is_none()
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+            || cfg.provider.base_url.trim_end_matches('/') == base_url()
+        {
+            bail!("Keyless provider requires an explicit HTTP(S) base_url without credentials/query/fragment, such as http://localhost:11434/v1");
+        }
+    }
+    if cfg
+        .provider
+        .reasoning_effort
+        .as_ref()
+        .is_some_and(|v| v.trim().is_empty())
+    {
+        bail!("reasoning_effort must not be empty; omit it for the model default");
     }
     if cfg.provider.model.is_empty() {
         bail!("provider model must be configured");
@@ -853,6 +892,33 @@ mod resource_tests {
         )
         .unwrap();
         assert!(load_config(root.path()).is_err());
+    }
+    #[test]
+    fn keyless_provider_requires_explicit_endpoint_and_preserves_legacy_serialization() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("greenlight.yaml");
+        fs::write(&path, "provider:\n  model: fixture\n").unwrap();
+        let legacy = load_config(root.path()).unwrap();
+        assert_eq!(legacy.provider.auth, ProviderAuth::Bearer);
+        let serialized = serde_json::to_value(&legacy.provider).unwrap();
+        assert!(serialized.get("auth").is_none());
+        assert!(serialized.get("reasoning_effort").is_none());
+        for extra in [
+            "auth: none",
+            "auth: none\n  base_url: file:///tmp/model",
+            "auth: none\n  base_url: http://user:password@localhost:11434/v1",
+            "auth: none\n  base_url: http://localhost:11434/v1?key=value",
+            "auth: none\n  base_url: http://localhost:11434/v1#fragment",
+            "auth: none\n  base_url: http://localhost:11434/v1\n  reasoning_effort: ''",
+            "auth: unexpected",
+        ] {
+            fs::write(&path, format!("provider:\n  model: fixture\n  {extra}\n")).unwrap();
+            assert!(load_config(root.path()).is_err());
+        }
+        fs::write(&path, "provider:\n  model: qwen3.5:9b\n  auth: none\n  base_url: http://localhost:11434/v1\n  reasoning_effort: none\n").unwrap();
+        let local = load_config(root.path()).unwrap();
+        assert_eq!(local.provider.auth, ProviderAuth::None);
+        assert_eq!(local.provider.reasoning_effort.as_deref(), Some("none"));
     }
 }
 

@@ -1,0 +1,7 @@
+id: gl021-fix-discount
+title: Fix the checkout in independent private copies
+start: propose
+steps: [propose]
+defaults:
+  tools: []
+  verification: {type: none}

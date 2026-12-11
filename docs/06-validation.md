@@ -1,5 +1,11 @@
 # Validation
 
+## Keyless Ollama transport and manual GL-021 kit — 2026-12-11
+
+**765 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting, diff whitespace and locked offline build pass. New loopback HTTP coverage checks model listing, chat replies, SSE output/usage and missing-model diagnostics with Ollama-shaped responses. An environment sentinel key is present but keyless construction neither captures it nor sends Authorization. Optional reasoning effort is forwarded; existing default bearer serialization is unchanged. Configuration acceptance refuses missing/default endpoints, URL credentials/query/fragment, non-HTTP schemes, empty effort and unknown auth modes.
+
+The prepared disposable project uses `qwen3.5:9b`, local `/v1`, native read/write asks and denied shell/web. Both entry workflows validate with the built binary. The actual CLI lists a loopback model from the generated configuration without an auth header or inference; preparation refuses an existing destination without modifying it. The Python fixture has six test methods: initially one passes and five fail (four invalid-input subtests); an independent reference calculation passes all six. This verifies the fixture specification, not an LLM-produced fix. The walkthrough exercises gates/questions and independent private proposals/imports/drift in separate fresh directories. No live Ollama inference was performed: the user's localhost is not the cloud workspace. Run the supplied walkthrough on the host serving Ollama.
+
 ## GL-021 final integration acceptance — 2026-12-11
 
 **763 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting, diff whitespace, locked offline build and CLI help pass. The additional test executes the checked-in `gl021-propose` writer example with scripted responses: no requests before private binding, independent copies, unchanged live source after child completion, competing-proposal refusal, explicit chosen import, durable journal status and no import-time inference. The command acceptance test also guards against a false claim that no child tests ran when static command stages are present.

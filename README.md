@@ -2,7 +2,7 @@
 
 A **human-supervised, step-centric AI harness in Rust**. Each workflow is a directory containing a `workflow.yaml` and one Markdown-with-YAML-frontmatter file per step. Every step starts with fresh model context, explicitly selects artifacts, and cannot advance until its verification policy has passed.
 
-This is an **experimental harness**, not a production-ready agent. DeepInfra is the first provider. The CLI remains available, alongside a Ratatui conversation TUI that can resume blocked work, present approvals, and restart from earlier recorded steps. Linux with Bubblewrap is now required for shell execution. See `docs/10-shell-sandbox.md`.
+This is an **experimental harness**, not a production-ready agent. DeepInfra is the first provider; [local Ollama](docs/66-ollama.md) is supported through its OpenAI-compatible endpoint. The CLI remains available, alongside a Ratatui conversation TUI that can resume blocked work, present approvals, and restart from earlier recorded steps. Linux with Bubblewrap is now required for shell execution. See `docs/10-shell-sandbox.md`.
 
 ## Requirements
 
@@ -129,3 +129,16 @@ See the [documentation index](docs/README.md) for runtime contracts, current con
 Recorded verification evidence can be exported without rerunning checks: `greenlight verification-evidence SESSION_ID`, or **More → Export verification evidence** in the TUI. See [diff hunks and verification evidence](docs/50-diff-hunks-and-verification-evidence.md).
 
 Optional `model_roles` defaults select coding, verification, manager and summary models on the same provider. `budgets.session` guards new dispatches by request count, token reservations and estimated USD cost; inspect with `greenlight model-budget SESSION_ID`. These estimates are not provider invoice caps. See [model roles and session budgets](docs/52-model-roles-and-session-budgets.md).
+
+To try the child-workflow features safely with `qwen3.5:9b`, create a fresh disposable project:
+
+```sh
+python3 examples/gl021/prepare-test.py /tmp/greenlight-gl021-test
+cd /tmp/greenlight-gl021-test
+greenlight models
+greenlight
+```
+
+Use a new destination each time. The generated `MANUAL-TEST.md` explains approvals,
+questions, private proposals, competing imports and expected calculator test results.
+See the [full manual walkthrough](examples/gl021/MANUAL-TEST.md).

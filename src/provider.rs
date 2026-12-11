@@ -35,6 +35,7 @@ pub struct Script {
 /// Safe, ephemeral UI metadata; never includes the full key or URL credentials.
 #[derive(Clone, Debug)]
 pub(crate) struct ConnectionInfo {
+    auth: crate::config::ProviderAuth,
     pub endpoint: String,
     pub model: String,
     pub service_tier: Option<String>,
@@ -44,11 +45,12 @@ impl ConnectionInfo {
     pub fn current(cfg: &ProviderConfig) -> Self {
         Self::new(
             cfg,
-            crate::credentials::Credential::capture(&cfg.api_key_env).summary,
+            crate::credentials::Credential::for_provider(cfg).summary,
         )
     }
     fn new(cfg: &ProviderConfig, credential: crate::credentials::Summary) -> Self {
         Self {
+            auth: cfg.auth,
             endpoint: reqwest::Url::parse(&cfg.base_url)
                 .ok()
                 .filter(|url| matches!(url.scheme(), "https" | "http") && url.host_str().is_some())
@@ -60,6 +62,9 @@ impl ConnectionInfo {
         }
     }
     pub fn text(&self) -> String {
+        if self.auth == crate::config::ProviderAuth::None {
+            return format!("Endpoint origin: {}\nConfigured default model: {}\nAuthentication: no API key (auth: none)\nNo environment API key is loaded or sent.\nProvider settings are captured at startup; restart after changing them.", self.endpoint, self.model);
+        }
         format!("Endpoint origin: {}\nConfigured default model: {}\nRequested service tier: {}\nAPI-key variable: {}\nAPI key: {}\nCredential source: {}\n\nPrecedence: inherited environment > .greenlight/.env > project .env.\nAn existing empty variable also overrides files.\nCredentials are loaded at process startup; editing .env does not reload them.\nRestart Greenlight after changing keys. A paused retry retains its captured key.\nOnly the first/last five characters are shown; short keys stay fully hidden.",
             self.endpoint, self.model, self.service_tier.as_deref().unwrap_or("provider default"), self.credential.name, self.credential.masked, self.credential.source)
     }
@@ -170,7 +175,7 @@ impl Provider {
                 .retry(reqwest::retry::never())
                 .build()
                 .expect("HTTP client configuration is valid"),
-            credential: crate::credentials::Credential::capture(&cfg.api_key_env),
+            credential: crate::credentials::Credential::for_provider(&cfg),
             cfg,
             retry_cancel: Arc::new(AtomicBool::new(false)),
             live: None,
@@ -179,6 +184,9 @@ impl Provider {
         }
     }
     fn key(&self) -> Result<&str> {
+        if self.cfg.auth == crate::config::ProviderAuth::None {
+            return Ok("");
+        }
         self.credential
             .value()
             .ok_or_else(|| Failure::local(Kind::Credentials).into())
@@ -291,17 +299,24 @@ impl Provider {
         if let Some(tier) = &self.cfg.service_tier {
             data["service_tier"] = json!(tier);
         }
+        if let Some(effort) = &self.cfg.reasoning_effort {
+            data["reasoning_effort"] = json!(effort);
+        }
         if self.live.is_some() {
             data["stream_options"] = json!({"include_usage":true});
         }
-        let r = self
+        let mut request = self
             .client
             .post(format!(
                 "{}/chat/completions",
                 self.cfg.base_url.trim_end_matches('/')
             ))
-            .bearer_auth(self.key()?)
-            .json(&data)
+            .json(&data);
+        let key = self.key()?;
+        if !key.is_empty() {
+            request = request.bearer_auth(key);
+        }
+        let r = request
             .send()
             .await
             .map_err(|error| Failure::transport(&error))?;
@@ -387,20 +402,19 @@ impl Provider {
         result
     }
     async fn models_inner(&self) -> Result<Vec<String>> {
-        let r = self
-            .client
-            .get(format!(
-                "{}/models",
-                self.cfg.base_url.trim_end_matches('/')
-            ))
-            .bearer_auth(self.key()?)
-            .send()
-            .await
-            .map_err(|error| {
-                let mut failure = Failure::transport(&error);
-                failure.billing_uncertain = false;
-                failure
-            })?;
+        let mut request = self.client.get(format!(
+            "{}/models",
+            self.cfg.base_url.trim_end_matches('/')
+        ));
+        let key = self.key()?;
+        if !key.is_empty() {
+            request = request.bearer_auth(key);
+        }
+        let r = request.send().await.map_err(|error| {
+            let mut failure = Failure::transport(&error);
+            failure.billing_uncertain = false;
+            failure
+        })?;
         let status = r.status();
         let headers = r.headers().clone();
         let retry = crate::provider_failure::retry_after(
@@ -641,6 +655,73 @@ mod http_tests {
                 "do not request multiple completions per turn"
             );
             std::env::remove_var(key);
+        }
+    }
+
+    #[tokio::test]
+    async fn ollama_keyless_transport_supports_models_chat_stream_usage_and_errors_without_env_auth(
+    ) {
+        for mode in ["models", "chat", "stream", "error"] {
+            let body = match mode {
+                "models" => r#"{"data":[{"id":"qwen3.5:9b"}]}"#,
+                "chat" => r#"{"model":"qwen3.5:9b","choices":[{"message":{"content":"action: finish"}}],"usage":{"prompt_tokens":12,"completion_tokens":4}}"#,
+                "stream" => concat!(
+                    "data: {\"model\":\"qwen3.5:9b\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"action: finish\"},\"finish_reason\":null}]}\n\n",
+                    "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":4}}\n\n",
+                    "data: [DONE]\n\n"
+                ),
+                _ => r#"{"error":{"message":"model 'missing' not found","type":"api_error"}}"#,
+            };
+            let (original, name, server) = mock(
+                if mode == "error" { 404 } else { 200 },
+                body,
+                if mode == "stream" {
+                    "Content-Type: text/event-stream\r\n"
+                } else {
+                    "Content-Type: application/json\r\n"
+                },
+            );
+            // The named environment variable contains a real sentinel key. Explicit
+            // keyless construction must neither capture it nor send an auth header.
+            let mut cfg = original.cfg.clone();
+            cfg.auth = crate::config::ProviderAuth::None;
+            cfg.reasoning_effort = Some("none".into());
+            let mut provider = Provider::new(cfg);
+            provider.client = original.client.clone();
+            assert!(provider.credential.value().is_none());
+            assert!(provider.connection_info().text().contains("auth: none"));
+            if mode == "models" {
+                assert_eq!(provider.models().await.unwrap(), vec!["qwen3.5:9b"]);
+            } else {
+                if mode == "stream" {
+                    provider.live = Some(stream::Preview::default());
+                }
+                let result = provider
+                    .complete("qwen3.5:9b", &[json!({"role":"user","content":"test"})])
+                    .await
+                    .unwrap();
+                if mode == "error" {
+                    assert!(result.content.is_err());
+                    let diagnostic = result.failure.unwrap().diagnostic.unwrap();
+                    assert!(format!("{diagnostic:?}").contains("not found"));
+                } else {
+                    assert_eq!(result.content.unwrap(), "action: finish");
+                    let usage = result.raw_usage.unwrap();
+                    assert_eq!(usage["prompt_tokens"], 12);
+                    assert_eq!(usage["completion_tokens"], 4);
+                }
+            }
+            let request = String::from_utf8(server.join().unwrap()).unwrap();
+            assert!(!request.to_ascii_lowercase().contains("authorization:"));
+            assert!(!request.contains("fixture-key"));
+            if mode != "models" {
+                let payload: Value =
+                    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+                assert_eq!(payload["reasoning_effort"], "none");
+                assert_eq!(payload["model"], "qwen3.5:9b");
+                assert_eq!(payload["stream"], mode == "stream");
+            }
+            std::env::remove_var(name);
         }
     }
 }
