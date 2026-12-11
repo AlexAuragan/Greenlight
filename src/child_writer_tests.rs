@@ -435,3 +435,71 @@ async fn stopping_writer_during_permission_expires_the_reply_and_joins_without_a
 
 #[path = "child_import_tests.rs"]
 mod imports;
+
+#[tokio::test]
+async fn child_writer_example_runs_real_copies_and_guarded_imports_from_documented_files() {
+    let (root, mut engine, _) = fixture();
+    let folder = root.path().join("workflows/gl021-propose");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(
+        folder.join("workflow.yaml"),
+        include_str!("../examples/gl021/workflows/gl021-propose/workflow.yaml"),
+    )
+    .unwrap();
+    fs::write(
+        folder.join("review.md"),
+        include_str!("../examples/gl021/workflows/gl021-propose/review.md"),
+    )
+    .unwrap();
+    engine.tools.policies.write = "allow".into();
+    let s = engine
+        .store
+        .create(
+            "gl021-propose",
+            "Propose small source improvements",
+            "review",
+        )
+        .unwrap();
+    let calls = script(&mut engine, vec![]);
+    engine.run(&s.id, None, None).await.unwrap();
+    assert!(calls.lock().unwrap().requests.is_empty());
+    let mut copies = Vec::new();
+    for child in ["correctness", "risks"] {
+        let copy = engine.prepare_child_workspace(&s.id, child).unwrap();
+        engine.bind_child_workspace(&s.id, child, &copy.id).unwrap();
+        copies.push(copy);
+    }
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(proposal);
+    engine.resume_saved(&s.id).await.unwrap();
+    let s = engine.store.session(&s.id).unwrap();
+    assert_eq!(s.status, "completed");
+    assert_eq!(
+        fs::read_to_string(root.path().join("source.txt")).unwrap(),
+        "frozen source"
+    );
+    let review = crate::child_import::review(&engine.store, &s, &copies[0].id).unwrap();
+    let source = review
+        .files
+        .iter()
+        .find(|f| f.path == "source.txt")
+        .unwrap();
+    assert_eq!(source.peers[0].child, "risks");
+    let paths = vec!["source.txt".into()];
+    assert!(engine
+        .import_child_workspace(&s.id, &copies[0].id, &paths, false, &review.head)
+        .is_err());
+    engine
+        .import_child_workspace(&s.id, &copies[0].id, &paths, true, &review.head)
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(root.path().join("source.txt")).unwrap(),
+        "correctness_proposal"
+    );
+    assert!(
+        crate::child_import::status(&engine.store, &s, &copies[0].id)
+            .unwrap()
+            .contains("completed")
+    );
+    assert_eq!(calls.lock().unwrap().requests.len(), 10);
+}

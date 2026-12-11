@@ -1,0 +1,7 @@
+id: gl021-propose
+title: Private child proposal example
+start: review
+steps: [review]
+defaults:
+  tools: []
+  verification: {type: none}

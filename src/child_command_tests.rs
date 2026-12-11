@@ -108,6 +108,12 @@ async fn child_command_returns_host_output_and_provenance_without_model_dispatch
             .count(),
         1
     );
+    assert!(history.iter().any(|e| e
+        .3
+        .contains("inspect recorded command results and verification separately")));
+    assert!(!history
+        .iter()
+        .any(|e| e.3.contains("no tests executed by children")));
     assert!(!history.iter().any(|e| e.2 == "file.changed"));
 }
 #[tokio::test]

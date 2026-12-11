@@ -1048,7 +1048,7 @@ impl Engine {
         let summary = if agents == 0 {
             format!("{} model-authored review reports returned; no tools or tests executed by reviewers", jobs.len())
         } else {
-            format!("{} model-authored reports returned ({agents} executable children); tool profiles enforced, no tests executed by children", jobs.len())
+            format!("{} model-authored reports returned ({agents} executable children); tool profiles enforced; inspect recorded command results and verification separately", jobs.len())
         };
         let mut bodies = Vec::new();
         for job in &jobs {

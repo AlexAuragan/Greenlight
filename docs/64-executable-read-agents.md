@@ -1,6 +1,6 @@
 # Executable child workflows — GL-021 bounded runtime
 
-Implemented on `feat/reviewer-guidance`, pending merge. The concise [execution contract](65-child-execution-contract.md) and [runnable audit example](../examples/gl021/README.md) cover the complete delivered profile. Declared read/tool-free agents, static commands, human gates, child review groups and sequential nested references are supported; private inline writers also support explicitly bound source copies; guarded CLI imports/conflict selection are implemented; workspace TUI controls and final review remain open. Existing review-only imports remain review-only.
+Implemented on `feat/reviewer-guidance`, pending merge. The concise [execution contract](65-child-execution-contract.md) and [runnable audit example](../examples/gl021/README.md) cover the complete delivered profile. Declared read/tool-free agents, static commands, human gates, child review groups and sequential nested references are supported; private inline writers also support explicitly bound source copies; guarded CLI imports/conflict selection are implemented; workspace TUI controls are delivered; final review/merge is tracked in the completion plan. Existing review-only imports remain review-only.
 
 Private inline writers use `agent: {tools: [read, write]}` and explicit workspace preparation/binding before inference. Their tools address only the selected private copy; live source is unchanged. Read-only and reusable child profiles below retain their original capabilities. See the [writer declaration, commands, limits and recovery contract](65-child-execution-contract.md#private-child-workspaces-and-inline-writers); writer checkpoints use schema **14**. Explicit per-file live imports require a captured proposal head and preserve native journal/child provenance; see [guarded imports](65-child-execution-contract.md#guarded-live-imports-and-competing-proposals).
 
@@ -256,7 +256,7 @@ Any plan containing a command stage requires checkpoint **schema 11** from the o
 cargo test --locked --offline integration_child_command_real_sandbox -- --ignored --nocapture
 ```
 
-An initial run on 2026-12-09 inside Codex's outer command sandbox failed to set up Bubblewrap's UID map (`Read-only file system`). Re-running the smoke outside that outer sandbox on the same Cloud computer passed with **Greenlight's own Bubblewrap isolation still enabled**. The selected-Stop smoke also passed: a marker written inside the sandbox proved payload startup, Stop joined owned process cleanup, the sibling report survived and the unconfirmed command intent refused replay. The existing privacy-isolation smoke passed in that context too. No host fallback was used. Abrupt parent-exit acceptance also passes: the real sandbox process is reaped, an injected missing-completion lease blocks recovery/claims, and explicit recovery does not replay the uncertain command or a retained sibling. Writer/workspace recovery and isolated editing remain in the completion plan.
+An initial run on 2026-12-09 inside Codex's outer command sandbox failed to set up Bubblewrap's UID map (`Read-only file system`). Re-running the smoke outside that outer sandbox on the same Cloud computer passed with **Greenlight's own Bubblewrap isolation still enabled**. The selected-Stop smoke also passed: a marker written inside the sandbox proved payload startup, Stop joined owned process cleanup, the sibling report survived and the unconfirmed command intent refused replay. The existing privacy-isolation smoke passed in that context too. No host fallback was used. Abrupt parent-exit acceptance also passes: the real sandbox process is reaped, an injected missing-completion lease blocks recovery/claims, and explicit recovery does not replay the uncertain command or a retained sibling. Writer/workspace recovery and guarded imports are now covered by the dedicated writer/import suites and TUI acceptance.
 
 ### Tool-free planning and synthesis stages
 
@@ -337,7 +337,7 @@ Completing a non-final step saves its report/conversation and the next step's pr
 
 A chain uses checkpoint schema **7**. Earlier schemas retain their original semantics. Current workflow/step and completed-step count appear in the child inspector, and transition cards identify the completed and next steps. Child run identity stays stable across steps, while each step gets a new approval scope and private process grants. A first-step Allow for this process answer does not authorize later-step reads. Stop/reopen on a later permission wait retains earlier steps and asks afresh for the unfinished read.
 
-The configured conversation-byte budget bounds the whole retained child chain: frozen plan, completed conversations/reports, active conversation and guidance. The existing per-response/report limits and shared physical-request/session budgets still apply. No productive-turn count cap is added. Command/review steps, nested executable children, branching and writing children remain open work.
+The configured conversation-byte budget bounds the whole retained child chain: frozen plan, completed conversations/reports, active conversation and guidance. The existing per-response/report limits and shared physical-request/session budgets still apply. No productive-turn count cap is added. Static command/review stages, sequential nested references and inline private writers are delivered in the profiles described above. Arbitrary branching remains unsupported.
 
 ### Human gates inside a child
 
@@ -523,7 +523,7 @@ Activity cards identify child reads/progress. The existing Reviewers panel handl
 
 Synthetic provider tests exercise real native reads and parent artifact consumption; simultaneous addressed permissions with reverse answers; independent and parent cancellation; fresh authorization for a saved pending read; retained read/sibling reuse after reopening; shared-budget refusal/continuation; finish-time guidance; private/outside-path refusal and rejected write/shell/wrong-output actions. Existing native-read symlink tests and reviewer ownership/publication tests continue to apply. No paid inference or sandbox execution is needed by this profile.
 
-This completes the next visible milestone in the [canonical checklist](63-gl021-completion-plan.md), not packages A–G as a whole. Nested/branching executable child graphs, command/review/check profiles, richer child interaction/recovery coverage and isolated editing/imports remain open. No scope cut has been assumed.
+This section records the initial read-agent milestone. The [canonical checklist](63-gl021-completion-plan.md) now records all delivered bounded profiles, interaction/recovery acceptance and isolated editing/imports. Arbitrary graphs, reusable writers and child verification commands beyond the declared static command profile remain unsupported.
 
 ## Mixed recovery and publication failures
 
