@@ -1,8 +1,8 @@
 # Parallel review orchestration — GL-021 first slice
 
-Status: bounded read-only review groups merged into `master`, 2026-12-03; broader subworkflows and parallel editing remain open. This implements the recommended investigation/review-first scope. It does not lift GL-028's one-executor-per-project rule.
+Status: bounded read-only review groups merged into `master`, 2026-12-03; bounded executable subworkflows and private editing/imports merged on 2026-12-11; see the [child contract](65-child-execution-contract.md). This implements the recommended investigation/review-first scope. It does not lift GL-028's one-executor-per-project rule.
 
-Follow-up on `feat/reviewer-guidance`, pending merge: tasks may explicitly declare a separate [executable read-agent profile](64-executable-read-agents.md). The tool-free behavior described below remains the default; review-only imports still reject executable agents.
+Merged follow-up (2026-12-11): tasks may explicitly declare a separate [executable read-agent profile](64-executable-read-agents.md). The tool-free behavior described below remains the default; review-only imports still reject executable agents.
 
 ## Configure a review group
 
@@ -128,7 +128,7 @@ Addressed-stop validation: 621 ordinary tests pass, twelve opt-in tests ignored;
 
 ## Targeted reviewer guidance — 2026-12-09
 
-Implemented on `feat/reviewer-guidance`, pending merge. In More → **[B] Reviewers**, select an unfinished reviewer and choose **[g] Guide selected reviewer**. The on-demand composer names that reviewer as the recipient. **Queue guidance** records the instruction without starting a provider call. Drafts are scoped to session/branch and bound to the selected checkpoint, reviewer and attempt; a stale target refuses sending and retains the draft. Refresh reviewers and choose Guide again to explicitly refresh a same-attempt binding. Switching to another reviewer/attempt requires clearing an existing guidance draft first.
+Merged into `master`, 2026-12-11. In More → **[B] Reviewers**, select an unfinished reviewer and choose **[g] Guide selected reviewer**. The on-demand composer names that reviewer as the recipient. **Queue guidance** records the instruction without starting a provider call. Drafts are scoped to session/branch and bound to the selected checkpoint, reviewer and attempt; a stale target refuses sending and retains the draft. Refresh reviewers and choose Guide again to explicitly refresh a same-attempt binding. Switching to another reviewer/attempt requires clearing an existing guidance draft first.
 
 CLI equivalent:
 

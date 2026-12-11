@@ -112,7 +112,7 @@ Start with the [documentation index](docs/README.md), [current TUI controls](doc
 
 ## Roadmap / TODO
 
-The indexed [open backlog](TODO.md) is the single source of remaining work, ordered by recovery/correctness, supervised workflows, then scale and integrations. P0/P1 implementation is complete on the feature branch; review and merge remain separate. Completed milestones are recoverable from Git and the [decision log](docs/16-decision-log.md).
+The indexed [open backlog](TODO.md) is the single source of remaining work, ordered by recovery/correctness, supervised workflows, then scale and integrations. P0/P1 and the bounded GL-021 child runtime are merged into master. Completed milestones are recoverable from Git and the [decision log](docs/16-decision-log.md).
 
 Current evidence: [validation](docs/06-validation.md). Repeatable checks: [smoke tests](docs/17-smoke-test.md). The [code review](docs/code-review.md) explains the latest cleanup and outstanding findings.
 

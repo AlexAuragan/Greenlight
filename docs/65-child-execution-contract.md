@@ -1,6 +1,6 @@
 # Executable child contract — GL-021, version 1
 
-Implemented on `feat/reviewer-guidance`, pending merge. This is the contract for the delivered bounded profiles, backed by [runnable workflow files](../examples/gl021/README.md) and scripted acceptance. It does not declare GL-021 complete, remove isolated editing/imports from its scope, or substitute a smoke test for the remaining cleanup/writer acceptance. Configuration/action details remain in [the executable-child guide](64-executable-read-agents.md).
+Merged into `master`, 2026-12-11. This is the contract for the delivered bounded profiles, backed by [runnable workflow files](../examples/gl021/README.md) and scripted acceptance. GL-021 is complete for these bounded profiles; isolated editing/imports and lifecycle acceptance are included. Configuration/action details remain in [the executable-child guide](64-executable-read-agents.md).
 
 ## Declarations and outputs
 
@@ -174,8 +174,8 @@ Source checks happen at execution boundaries; read-only children do not have an 
 
 Inline writing children use separate bounded approved copies as described above; every live-project writer remains the parent. User-selected live imports now use the native journal, rechecking live preimages, preserving unrelated user edits, explaining competing proposals and accounting for partial failures as described above. Whole-workspace atomic rollback is not promised.
 
-## Acceptance and remaining work
+## Acceptance and completion
 
 The [actual example files](../examples/gl021/README.md) drive `child_contract_tests`, with real project reads, reversed independent permission/human decisions, independent review requests, a durable literal question reply, guidance, source-drift refusal, reopening without repeated work and final parent consumption. The separate profile suites cover Stop, provider failures, shared budgets, stale/private scope and command intent/result failures. All scripted providers use no paid inference.
 
-The [completion plan](63-gl021-completion-plan.md) remains authoritative. Guarded CLI import/conflict handling and current-profile adversarial import acceptance are delivered. TUI workspace controls are delivered; final review/merge remain open. Private inline writing and CLI diff review are delivered. Current command lifecycle acceptance now includes abrupt parent exit, real process cleanup, a missing-completion-evidence quarantine fixture, explicit recovery without execution and refusal of uncertain replay. The initial Bubblewrap UID-map failure came from Codex's outer command sandbox. The real child start/selected-Stop and privacy-isolation smokes now pass outside that outer sandbox with Greenlight isolation still enabled; no host fallback was used. Full durable approval-coverage reporting remains the separately tracked GL-026 rather than a new gate silently added here.
+The [completion plan](63-gl021-completion-plan.md) remains authoritative. Guarded CLI import/conflict handling and current-profile adversarial import acceptance are delivered. TUI workspace controls and final review/merge are complete. Private inline writing and CLI diff review are delivered. Current command lifecycle acceptance now includes abrupt parent exit, real process cleanup, a missing-completion-evidence quarantine fixture, explicit recovery without execution and refusal of uncertain replay. The initial Bubblewrap UID-map failure came from Codex's outer command sandbox. The real child start/selected-Stop and privacy-isolation smokes now pass outside that outer sandbox with Greenlight isolation still enabled; no host fallback was used. Full durable approval-coverage reporting remains the separately tracked GL-026 rather than a new gate silently added here.
