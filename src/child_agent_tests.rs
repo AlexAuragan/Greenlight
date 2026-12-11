@@ -2383,3 +2383,48 @@ mod workspaces;
 
 #[path = "child_writer_tests.rs"]
 mod writers;
+
+#[tokio::test]
+async fn child_format_repair_keeps_failed_output_and_exact_error_without_repeating_system_prompt() {
+    const FAILED: &str =
+        "```yaml\naction: artifact\nname: correctness.md\ncontent: rejected draft\n";
+    fn repair(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] == SYSTEM {
+            return Ok("SIBLING_REPORT".into());
+        }
+        match messages.len() {
+            2 => Ok(FAILED.into()),
+            4 => {
+                assert_eq!(messages[2]["content"], FAILED);
+                let feedback = messages[3]["content"].as_str().unwrap();
+                assert!(feedback.contains("missing closing YAML fence"));
+                assert!(feedback.contains("exactly one valid YAML action"));
+                assert!(!feedback.contains(crate::child_agent::SYSTEM));
+                assert!(feedback.len() < 600);
+                Ok("action: artifact\nname: correctness.md\ncontent: Repaired report".into())
+            }
+            6 => Ok("action: finish".into()),
+            _ => panic!("Unexpected messages"),
+        }
+    }
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(repair);
+    engine.run(&s.id, None, None).await.unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let history = engine.store.history(&done).unwrap();
+    assert!(history.iter().any(|e| e.2 == "parallel.child-response"
+        && serde_json::from_str::<Value>(&e.3).unwrap()["response"] == FAILED));
+    assert!(history
+        .iter()
+        .any(|e| e.2 == "parallel.child-turn" && e.3.contains("missing closing YAML fence")));
+    assert!(history.iter().any(|e| e.2 == "parallel.child-turn"
+        && serde_json::from_str::<Value>(&e.3).unwrap()["validation_error"]
+            == "missing closing YAML fence"));
+    assert!(!history
+        .iter()
+        .any(|e| e.2 == "parallel.child-tool-requested"));
+    assert_eq!(calls.lock().unwrap().requests.len(), 4);
+}

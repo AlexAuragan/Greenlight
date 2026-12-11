@@ -199,6 +199,23 @@ impl App {
                 }
             }
         }
+        if self.composer_active()
+            && self.replying_to_child()
+            && !self.shell.more
+            && self.decision_layer() == actions::DecisionLayer::Workspace
+        {
+            match key.code {
+                KeyCode::PageUp => {
+                    self.scroll_detail(-8);
+                    return Ok(false);
+                }
+                KeyCode::PageDown => {
+                    self.scroll_detail(8);
+                    return Ok(false);
+                }
+                _ => {}
+            }
+        }
         let typing = self.composer_active()
             || self.searching
             || self.activity_filtering
@@ -233,6 +250,11 @@ impl App {
                     }
                 }
                 KeyCode::Esc => self.shell.actions_focus = false,
+                KeyCode::Char(_) if self.shell.actions_focus && self.replying_to_child() => {
+                    if let Some(action) = shell::Action::for_key(key.code, &actions) {
+                        return self.activate(action, root, store);
+                    }
+                }
                 KeyCode::Enter => {
                     if let Some(action) = actions.get(self.shell.action_index).copied() {
                         self.shell.actions_focus = false;

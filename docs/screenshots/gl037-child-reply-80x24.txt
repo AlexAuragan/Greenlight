@@ -1,0 +1,24 @@
+Greenlight / project                                     ● blocked · investigate
+
+[1] Activity  [2] Artifacts [3] Edits    [f] Sessions    [c] Details  [h] Help
+
+Reply to this child · tool permissions remain separate
+╭ Question · PgUp/PgDn scroll ─────────────────────────────────────────────────╮
+│[A] Assistant · reader                                                        │
+│Answering the captured question                                               │
+│                                                                              │
+│Run this command:                                                             │
+│                                                                              │
+│  Code · sh                                                                   │
+│  python3 -m unittest -v                                                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ [U] You · Draft ─────────────────────────────────────────────────────────────╮
+│  /restart is literal                                                         │
+│next line                                                                     │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Enter sends · Alt+Enter newline · PgUp/PgDn question · Esc keeps draft
+╭────────────╮ ╭───────────────────╮ ╭────────────╮ ╭────────────╮
+│ Send reply │ │ [C] Copy question │ │ [E] Editor │ │ [Esc] Back │
+╰────────────╯ ╰───────────────────╯ ╰────────────╯ ╰────────────╯
+

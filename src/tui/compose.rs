@@ -29,6 +29,22 @@ pub(super) struct Composer {
     pub last_instruction: Option<(Scope, String)>,
 }
 impl App {
+    pub(super) fn opened_child_question(&self) -> Option<(&str, &crate::child_agent::Question)> {
+        if self.composer_active() && self.replying_to_child() {
+            let target = self.compose.reviewer_targets.get(&self.compose.scope)?;
+            Some((&target.job, target.question.as_ref()?))
+        } else if self.details.page == Some(details::Page::ReviewerReport) {
+            let job = self
+                .details
+                .reviewers
+                .as_ref()?
+                .jobs()
+                .get(self.details.reviewer_index)?;
+            Some((&job.id, job.agent.as_ref()?.question.as_ref()?))
+        } else {
+            None
+        }
+    }
     pub(super) fn replying_to_child(&self) -> bool {
         self.compose.mode == Mode::Reviewer
             && self
@@ -259,6 +275,10 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
     if area.height == 0 {
         return;
     }
+    if app.replying_to_child() {
+        draw_child_reply(frame, app, area);
+        return;
+    }
     let title = match app.compose.mode {
         Mode::Step => "Resume step with instructions",
         Mode::Manager | Mode::Conversation if app.manager_job.is_some() => {
@@ -275,7 +295,7 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
         Mode::Reviewer if app.replying_to_child() => "Reply to selected child",
         Mode::Reviewer => "Guide selected reviewer",
     };
-    let mut description = match app.compose.mode {
+    let description = match app.compose.mode {
         Mode::Step if !app.can_resume_message() => {
             "Step delivery is unavailable; recover/restart or choose the manager."
         }
@@ -297,17 +317,6 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
         .style(Style::default().bg(theme::PANEL));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let question_preview = app
-        .compose
-        .reviewer_targets
-        .get(&app.compose.scope)
-        .and_then(|target| target.question.as_ref())
-        .map(|question| format!("Question: {}", inline_display(&question.text)));
-    if app.replying_to_child() {
-        if let Some(question) = question_preview.as_deref() {
-            description = question;
-        }
-    }
     let rows = Layout::vertical([
         Constraint::Length(1),
         Constraint::Length(1),
@@ -360,6 +369,95 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
         ))
         .style(Style::default().fg(theme::MUTED)),
         rows[4],
+    );
+}
+/// Shared full question reader; the original body remains the copy/export source.
+pub(super) fn draw_child_question(
+    frame: &mut Frame,
+    app: &App,
+    area: ratatui::layout::Rect,
+    child: &str,
+    question: &crate::child_agent::Question,
+    status: &str,
+) {
+    reader::draw_document(
+        frame,
+        app,
+        reader::Document {
+            tag: format!("child-question:{}", question.id),
+            source: &question.text,
+            markdown: true,
+            headers: vec![
+                Line::styled(
+                    format!("[A] Assistant · {}", super::safe_display(child)),
+                    Style::default()
+                        .fg(theme::TEXT)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Line::styled(status.to_owned(), Style::default().fg(theme::ATTENTION)),
+                Line::default(),
+            ],
+        },
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(ratatui::widgets::BorderType::Rounded)
+            .border_style(Style::default().fg(theme::BORDER))
+            .title(" Question · PgUp/PgDn scroll "),
+        area,
+    );
+}
+fn draw_child_reply(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
+    let Some(target) = app.compose.reviewer_targets.get(&app.compose.scope) else {
+        return;
+    };
+    let Some(question) = &target.question else {
+        return;
+    };
+    let rows = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length((area.height / 3).clamp(3, 10)),
+        Constraint::Length(1),
+    ])
+    .split(area);
+    frame.render_widget(
+        Paragraph::new("Reply to this child · tool permissions remain separate")
+            .style(Style::default().fg(theme::MUTED)),
+        rows[0],
+    );
+    draw_child_question(
+        frame,
+        app,
+        rows[1],
+        &target.job,
+        question,
+        "Answering the captured question",
+    );
+    let draft = Block::default()
+        .borders(Borders::ALL)
+        .border_type(ratatui::widgets::BorderType::Rounded)
+        .border_style(Style::default().fg(if app.shell.actions_focus {
+            theme::BORDER
+        } else {
+            theme::FOCUS
+        }))
+        .title(Line::styled(
+            " [U] You · Draft ",
+            Style::default().fg(theme::USER),
+        ));
+    let input = draft.inner(rows[2]);
+    frame.render_widget(draft, rows[2]);
+    app.composer_editor.draw(
+        frame,
+        &app.composer,
+        "Type your reply…",
+        input,
+        app.composer_active() && !app.shell.actions_focus,
+    );
+    frame.render_widget(
+        Paragraph::new("Enter sends · Alt+Enter newline · PgUp/PgDn question · Esc keeps draft")
+            .style(Style::default().fg(theme::MUTED)),
+        rows[3],
     );
 }
 pub(super) fn draw_creation(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
@@ -940,6 +1038,26 @@ mod tests {
     #[test]
     fn child_reply_composer_uses_exact_question_preserves_stale_draft_and_never_routes_commands() {
         let (root, store, s, mut app, _received, owner) = crate::tui::checkpoint::tests::fixture();
+        let question_text = format!(
+            "Run this command:\n\n```sh\npython3 -m unittest -v\n```\n\n{}\nLAST QUESTION LINE",
+            (0..24)
+                .map(|i| format!("Question context line {i:02}\n"))
+                .collect::<String>()
+        );
+        let render = |app: &App, width, height| {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal.draw(|frame| view::draw(frame, app)).unwrap();
+            let buffer = terminal.backend().buffer();
+            (0..height)
+                .map(|y| {
+                    (0..width)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let attempt = store.active_attempt(&s, &s.current_step).unwrap().0;
         let job = crate::parallel_review::Job {
             id: "reader".into(),
@@ -953,7 +1071,7 @@ mod tests {
             agent: Some(crate::child_agent::State {
                 question: Some(crate::child_agent::Question {
                     id: "question-one".into(),
-                    text: "Paste logs".into(),
+                    text: question_text.clone(),
                 }),
                 ..Default::default()
             }),
@@ -987,6 +1105,11 @@ mod tests {
         app.activate(shell::Action::OpenReviewer, root.path(), &store)
             .unwrap();
         assert!(app.details.actions().contains(&shell::Action::ReplyChild));
+        let reader = render(&app, 80, 24);
+        assert!(reader.contains("[A] Assistant"));
+        assert!(!reader.contains("Question ID:"));
+        assert!(!reader.contains("Nested definition:"));
+        assert_eq!(app.export_snapshot().unwrap().text, question_text);
         app.activate(shell::Action::ReplyChild, root.path(), &store)
             .unwrap();
         assert!(app.replying_to_child());
@@ -994,6 +1117,32 @@ mod tests {
             .footer_actions()
             .contains(&shell::Action::SendChildReply));
         app.composer = "  /restart is literal\nnext line\n".into();
+        assert!(app.footer_actions().contains(&shell::Action::CopyQuestion));
+        assert_eq!(app.export_snapshot().unwrap().text, question_text);
+        let screen = render(&app, 80, 24);
+        assert!(screen.contains("[A] Assistant"));
+        assert!(screen.contains("[U] You · Draft"));
+        assert!(screen.contains("python3 -m unittest -v"));
+        assert!(screen.contains("Copy question"));
+        for _ in 0..8 {
+            app.on_key(
+                KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
+                root.path(),
+                &store,
+            )
+            .unwrap();
+            let _ = render(&app, 80, 24);
+        }
+        assert!(render(&app, 80, 24).contains("LAST QUESTION LINE"));
+        assert_eq!(app.composer, "  /restart is literal\nnext line\n");
+        assert_eq!(app.export_snapshot().unwrap().text, question_text);
+        if let Some(directory) = std::env::var_os("GREENLIGHT_TUI_SNAPSHOTS") {
+            let path = PathBuf::from(directory);
+            fs::create_dir_all(&path).unwrap();
+            app.detail_scroll = 0;
+            fs::write(path.join("child-reply-80x24.txt"), render(&app, 80, 24)).unwrap();
+            fs::write(path.join("child-reply-120x40.txt"), render(&app, 120, 40)).unwrap();
+        }
         app.send_message(root.path(), &store); // Fake GUI runner prevents auto-dispatch.
         assert!(app.composer.is_empty());
         let s = store.session(&s.id).unwrap();

@@ -107,7 +107,18 @@ impl Details {
                 actions
             }
             Some(Page::ReviewerReport) | Some(Page::ChildConversation) => {
-                let mut actions = vec![DetailsBack, Copy, Editor];
+                let question = self.page == Some(Page::ReviewerReport)
+                    && self
+                        .reviewers
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.jobs().get(self.reviewer_index))
+                        .and_then(|job| job.agent.as_ref())
+                        .is_some_and(|state| state.question.is_some());
+                let mut actions = vec![
+                    DetailsBack,
+                    if question { CopyQuestion } else { Copy },
+                    Editor,
+                ];
                 if self.page == Some(Page::ChildConversation) {
                     actions.push(RefreshChildConversation);
                 } else {
@@ -682,6 +693,28 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     if page == Page::Workspaces {
         workspaces::draw(frame, app, area);
         return;
+    }
+    if page == Page::ReviewerReport {
+        if let Some(snapshot) = &app.details.reviewers {
+            if let Some(job) = snapshot.jobs().get(app.details.reviewer_index) {
+                if let Some(question) = job.agent.as_ref().and_then(|state| state.question.as_ref())
+                {
+                    compose::draw_child_question(
+                        frame,
+                        app,
+                        area,
+                        &job.id,
+                        question,
+                        if snapshot.current {
+                            &snapshot.states[app.details.reviewer_index]
+                        } else {
+                            "Historical question · read-only"
+                        },
+                    );
+                    return;
+                }
+            }
+        }
     }
     if let Some(snapshot) = app.details.reviewers.as_ref().filter(|_| {
         page == Page::Reviewers && !app.details.text.starts_with("Reviewers unavailable")

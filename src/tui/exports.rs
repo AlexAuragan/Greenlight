@@ -36,6 +36,8 @@ impl App {
             )
         } else if let Some(text) = &self.diagnostic {
             ("diagnostic".into(), text.clone())
+        } else if let Some((child, question)) = self.opened_child_question() {
+            (format!("question from {child}"), question.text.clone())
         } else if let Some(page) = self.details.page {
             (
                 format!("{page:?} · selected session/branch snapshot"),

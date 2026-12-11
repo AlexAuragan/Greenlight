@@ -293,3 +293,11 @@ Targeted reviewer guidance: More → [B] Reviewers → arrows select an unfinish
 Open **More → [w] Workspaces**, or select an eligible writer in **Reviewers → [w] Workspaces** to enable **[p] Prepare copy**. Bind and Continue are separate actions. Arrows browse copies/files; Enter opens a frozen diff; Space selects files; **[i] Review import** opens confirmation. Conflicts require **[o] Choose this copy** and then **[y] Confirm** or a fresh click; Enter is inert. Help remains available above the confirmation. The compact footer shows immediate actions and More holds secondary controls.
 
 **[u] Import status** explains durable partial results. **[R] Refresh** clears selections and captures a fresh proposal; passive polling never replaces the reviewed head. Switching session/branch clears the review. **[x] Discard copy** pins current permitted source bytes/identity and never reverts live imports. See the [complete workspace contract and recovery limits](65-child-execution-contract.md#tui-workspace-controls).
+
+### Readable child questions and replies
+
+A selected child's question opens as a styled Markdown message headed **[A] Assistant · CHILD**, with its current or historical state. Technical snapshot text stays out of that reader. Reply keeps the full captured question in a scrollable bubble above a separate blue **[U] You · Draft** editor. **PgUp/PgDn** scrolls the question while arrows continue to move the draft caret. Large questions use the existing bounded document reader; scrolling does not replace the question's identity or edit/send the draft.
+
+**Copy question** exports the complete original message body, including text outside the viewport, without role labels/IDs/profile metadata. **Editor** exports that same body while idle. In the draft, letters including C/E stay literal: click a button, or Tab to the action row and use its displayed key/Enter. Paste never sends. Sending is still bound to the exact saved child/question; a stale send keeps its draft. Existing queued/automatic-idle-continuation rules remain unchanged.
+
+The dedicated Inbox and grouped semantic progress in [GL-037's plan](67-child-workspace-ux-plan.md) are not yet implemented. This increment improves reading/replying after a question is opened; pending questions still use the existing child navigation.

@@ -1,5 +1,11 @@
 # Validation
 
+## GL-037 first question-reader and recovery slice — 2026-12-11
+
+**766 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting, diff whitespace and locked offline build pass. New scripted child acceptance retains the complete rejected model output plus a separate exact validation error, delivers concise feedback without the child system prompt, repairs the response and completes without dispatching a rejected tool. The parent records its exact validation error independently of bounded corrective feedback too. Existing productive-turn/repair limits remain unchanged.
+
+Expanded TUI acceptance renders the actual full question reader and reply draft at 80×24/120×40, checks readable command text and role headers, scrolls to the final question line with PgDown without changing the draft, and copies the original question body beyond the viewport without metadata. The existing test continues through literal reply storage, a stale new question refusing send while retaining its draft, and no workflow instruction/permission side effect. Text captures are [retained here](screenshots/README.md#gl-037-child-questionreply-reader--2026-12-11). No clipboard desktop state or real model inference is needed. This is partial GL-037 delivery: Inbox, grouping and the remaining focus/event/copy controls are not claimed complete.
+
 ## Keyless Ollama transport and manual GL-021 kit — 2026-12-11
 
 **765 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting, diff whitespace and locked offline build pass. New loopback HTTP coverage checks model listing, chat replies, SSE output/usage and missing-model diagnostics with Ollama-shaped responses. An environment sentinel key is present but keyless construction neither captures it nor sends Authorization. Optional reasoning effort is forwarded; existing default bearer serialization is unchanged. Configuration acceptance refuses missing/default endpoints, URL credentials/query/fragment, non-HTTP schemes, empty effort and unknown auth modes.

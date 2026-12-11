@@ -1,5 +1,11 @@
 # Code review
 
+## GL-037 readable captured questions and concise recovery — 2026-12-11
+
+The existing bounded Markdown document reader now renders a child's captured question both in the selected report reader and above the reply editor. Role/status headers replace technical preamble in that surface; the original question remains in the snapshot/history. A separate You draft uses the existing grapheme editor and blinking caret. PgUp/PgDn scroll the question while normal editor arrows/letters stay literal. Copy question and idle Editor reuse the existing asynchronous export path with the original body, not the rendered viewport or metadata. Active-editor copy/export does not silently close or retarget its draft; existing stale question/attempt/session checks still control send.
+
+A small shared format-error formatter replaces repeated full-system-prompt corrections. Parent history retains the full error, and child-turn JSON adds an optional exact validation_error alongside the existing result; raw model responses remain saved before parsing. Only model-facing feedback is bounded. No partial parse executes, no model intent is inferred and no action sequence is split. No checkpoint schema, scheduler, database migration or permission authority changes. Full ordinary checks pass; captures and regression coverage distinguish this implemented slice from the planned Inbox and semantic grouping.
+
 ## Local Ollama integration — 2026-12-11
 
 Reuse the OpenAI-compatible provider transport instead of adding a second runtime. Typed `auth: none` is explicit, never loads environment credentials, omits Authorization for both chat and model listing and describes that state in the TUI. Keyless configuration rejects embedded URL auth and query/fragment components; it requires an explicit HTTP(S) endpoint rather than silently using DeepInfra defaults. Bearer authentication remains the default and its serialized representation is unchanged, preserving legacy saved-config fingerprints. Optional `reasoning_effort` is also omitted when absent, and passed through only on chat requests when configured. Streaming, diagnostics, usage uncertainty, backoff and cancellation remain shared. No native Ollama tools, model download, server reconfiguration or fabricated zero-cost accounting is introduced.

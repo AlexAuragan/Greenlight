@@ -657,6 +657,7 @@ impl Engine {
             let action =
                 crate::child_agent::parse(&report, &job.output, job.agent.as_ref().unwrap());
             let valid = action.is_ok();
+            let validation_error = action.as_ref().err().map(|error| format!("{error:#}"));
             let result = match action {
                 Ok(crate::child_agent::Action::AskUser(text)) => {
                     let question = crate::child_agent::Question {
@@ -773,23 +774,18 @@ impl Engine {
                         },
                     );
                 }
-                Err(error) => format!(
-                    "Invalid child action: {error:#}. {}",
-                    job.agent.as_ref().unwrap().system()
-                ),
+                Err(error) => crate::agent_protocol::format_error(&error),
             };
             job.messages
                 .push(json!({"role":"assistant","content":report}));
             job.messages.push(json!({"role":"user","content":result}));
             job.agent.as_mut().unwrap().pending = None;
-            self.save_child_turn(
-                s,
-                step,
-                parent_model,
-                &job,
-                "parallel.child-turn",
-                json!({"job":job.id,"run":run,"result":result,"workspace":job.agent.as_ref().and_then(|state|state.workspace.as_ref())}),
-            )?;
+            let mut turn = json!({"job":job.id,"run":run,"result":result,"workspace":job.agent.as_ref().and_then(|state|state.workspace.as_ref())});
+            if let Some(error) = validation_error {
+                // History keeps the complete error even when model feedback is bounded.
+                turn["validation_error"] = json!(error);
+            }
+            self.save_child_turn(s, step, parent_model, &job, "parallel.child-turn", turn)?;
             if let Some(reason) = repairs.record(valid) {
                 bail!("{reason}");
             }

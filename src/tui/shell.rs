@@ -494,6 +494,9 @@ impl App {
                 compose::Mode::Reviewer if self.replying_to_child() => Action::SendChildReply,
                 compose::Mode::Reviewer => Action::SendReviewer,
             };
+            if self.replying_to_child() {
+                return vec![send, Action::CopyQuestion, Action::Editor, Action::Close];
+            }
             return vec![
                 send,
                 if self.compose.mode == compose::Mode::Manager && !self.can_resume_message() {
@@ -794,6 +797,8 @@ impl App {
             && !matches!(
                 action,
                 Help | Mouse
+                    | CopyQuestion
+                    | Editor
                     | Caret(_, _)
                     | Close
                     | SendStep
@@ -1035,6 +1040,7 @@ impl App {
                     .reviewer_targets
                     .insert(self.compose.scope.clone(), target);
                 self.details.close();
+                self.detail_scroll = 0;
                 self.focus_composer();
                 self.shell.actions_focus = false;
             }
@@ -1534,7 +1540,7 @@ impl App {
             Open => {
                 self.open_selection(root, store)?;
             }
-            Copy => {
+            Copy | CopyQuestion => {
                 self.start_copy();
             }
             Editor => {

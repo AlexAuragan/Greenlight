@@ -116,3 +116,12 @@ Running Activity now prioritizes output in a 1/3–2/3 split (scripted, unvalida
 - [Selected tool output in the same right pane](running-output-tool-120x36.png) · [exact text](running-output-tool-120x36.txt)
 
 These captures are exported by the `running_output` presentation tests. Narrow-screen stacking, full-width output, one-line row hit testing and cross-session stream isolation are covered by the same fixtures.
+
+## GL-037 child question/reply reader — 2026-12-11
+
+Actual Ratatui TestBackend captures with synthetic question/draft data, right-padding trimmed:
+[80×24](gl037-child-reply-80x24.txt) and [120×40](gl037-child-reply-120x40.txt).
+The question has more content below the visible viewport; PgUp/PgDn scrolls it
+without changing the draft. Text captures show layout, not terminal color fidelity.
+Regenerate through `GREENLIGHT_TUI_SNAPSHOTS=DIR cargo test child_reply_composer`.
+The Inbox tab and grouped progress are still planned, not present in these captures.

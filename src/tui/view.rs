@@ -127,13 +127,15 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
     }
     let outer = Layout::vertical([
         Constraint::Length(4),
-        Constraint::Min(if app.composer_active() && area.height < 22 {
-            0
-        } else {
-            3
-        }),
+        Constraint::Min(
+            if app.composer_active() && (area.height < 22 || app.replying_to_child()) {
+                0
+            } else {
+                3
+            },
+        ),
         Constraint::Length(if app.composer_active() {
-            if area.height < 22 {
+            if area.height < 22 || app.replying_to_child() {
                 area.height.saturating_sub(8)
             } else {
                 10.min(area.height.saturating_sub(11))

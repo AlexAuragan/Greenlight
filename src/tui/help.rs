@@ -63,7 +63,11 @@ Copy exports full selected text. Editor opens a private snapshot while idle.
 [R] Run tool again reruns the selected historical call while idle.
 Exact arguments; no extra approval; side effects may repeat. Results are linked in history.
 More > Reviewers: arrows select; g queues guidance; r replies to an exact child question.
-Reply is also available in the full question reader. Idle sends continue that child;
+Reply is also available in the full question reader. Its full Assistant bubble stays
+visible above the You draft; PgUp/PgDn scrolls the question without editing the reply.
+Copy question exports the original body without metadata. While typing, C/E stay
+literal; click the action or Tab to buttons, then use its key/Enter. Editor exports
+that same question while idle. Idle sends continue that child;
 while another worker runs, the reply queues for t Continue after the worker stops.
 In-flight messages stay unchanged; explicitly continue the reviewer after it pauses.
 More > Conversation dump or /dump opens the recorded transcript.

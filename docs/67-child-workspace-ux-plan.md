@@ -1,6 +1,12 @@
 # GL-037 — Workflow progress and conversations
 
-**Proposal, 2026-12-11. No UI/runtime changes implemented by this document.** This is the next usability and recovery cleanup package, before broader GL-022 features. It consolidates the manual Ollama audit feedback into one reviewable plan. [Current controls](11-tui.md) describe what works today; [TODO](../TODO.md) tracks delivery.
+**Design and delivery plan, 2026-12-11. Implementation is incremental; the delivery status below distinguishes implemented slices from planned ones.** This is the next usability and recovery cleanup package, before broader GL-022 features. It consolidates the manual Ollama audit feedback into one reviewable plan. [Current controls](11-tui.md) describe what works today; [TODO](../TODO.md) tracks delivery.
+
+## Delivery status
+
+Implemented on `feat/ollama-local-test-kit`, pending merge: full captured child-question message reader and separate reply draft, question scrolling while typing, original-body copying/export, and concise format-repair feedback with failed output/error retained in history. This covers the immediate question-readability and repair-noise problems, not all of packages A/D.
+
+Still planned: dedicated Inbox and request badge, semantic activity grouping, generalized typed event/error inspectors, prior/sent-message bubbles, command-only copying, button/focus unification and remaining integration captures. The Inbox direction below is accepted; no Inbox tab/count is claimed in this first increment.
 
 ## What the normal view should answer
 
@@ -27,7 +33,7 @@ A native read, checkpoint write or runner restart is supporting evidence, not th
 
 ## 1. Group activity around recorded work
 
-Keep **[1] Activity**, **[2] Artifacts**, **[3] Edits** and the existing Sessions/Details/Help shortcuts. Activity opens in a grouped progress view. It must not default to the raw event stream.
+Keep **[1] Activity**, **[2] Artifacts**, **[3] Edits** and the existing Sessions/Details/Help shortcuts; add the agreed **[4] Inbox** for user requests. Activity opens in a grouped progress view. It must not default to the raw event stream.
 
 The grouping hierarchy is:
 
@@ -67,6 +73,19 @@ Enter/click deliberately opens the selected inspector. While it is open, it foll
 At narrow widths, show a full-width progress list, with Enter opening a full-width reader and Esc returning. The question and reply editor use the full available width rather than becoming two tiny columns. At very short sizes, retain explicit scrolling and clear viewport ownership instead of clipping the question or send controls.
 
 ## 2. Make attention visible and actionable
+
+### Dedicated Inbox tab — accepted direction
+
+The Inbox is the single place to find everything the project is waiting for the user to do. It is not another view of every technical event. **[4] Inbox (N)** opens it directly; the count represents unresolved requests, deduplicated by actual request/question identity. Keep it visible alongside Activity/Artifacts/Edits, using an explicit labelled overflow at narrow widths rather than silently dropping it.
+
+Group entries by session and requester, with the meaningful stage, request type, age/status and a short question/decision excerpt. Default to the current session initially, explicitly labelled; eventual project-wide visibility must also expose pending requests from other sessions rather than claiming that a current-session count covers the whole project. Project scope needs bounded loading over current saved states, not full history scans on repaint. Show source freshness/unavailable state when another session cannot be inspected.
+
+Include child and parent questions/clarifications, human checkpoints, live tool permission requests, provider retry/stop decisions and required recovery actions that existing runtime state actually exposes. Saved replies awaiting dispatch remain visible as queued, with their correct next action. Completed/expired/stale requests are not actionable; historical evidence remains in the normal recorded readers. Permission requests are ephemeral: reopening the app never reconstructs an unanswered authorization as a live grant.
+
+Opening an Inbox row selects the exact session/branch/request and opens its existing question, review or diagnostic surface. It never replies, resumes, changes grants or confirms by itself. A permission/human dialog keeps its input priority. New entries can update the badge and notify without stealing an active editor or moving a selection; held clicks and stale drafts must not retarget. Dismissing a notice or reading a row does not resolve its underlying request. Resolution follows host evidence, not a local “mark done” flag.
+
+The persistent attention entry below is a shortcut into this Inbox; Children remains the place for child progress/conversation/guidance. This replaces the earlier assumption that an expanded More/Reviewers menu alone would make questions discoverable. Inbox delivery is still planned; do not claim a tab/count exists until it is implemented and tested.
+
 
 The compact workspace header shows the overall status plus an attention count, for example **Running · 1 answer needed**. A sibling may still be running while another child waits. An in-app notice announces a new question once; a persistent labelled indicator remains until the recorded state changes. No desktop service, external notification or permission is required for this increment.
 
@@ -201,7 +220,7 @@ Questions, drafts, worker results, selected stage and raw evidence retain their 
 | --- | --- | --- |
 | A. Message and blocker clarity | Typed error/question readers, concise repair feedback, distinct waiting/queued/protocol states | Regression cases preserve raw failures and never execute rejected actions; no system-prompt spam |
 | B. Semantic activity | Stable stage/child grouping, collapsed tool/technical evidence, raw-history access | Interleaved children, retries, branch/attempt separation, legacy/partial history and bounded refresh |
-| C. Attention and direct actions | Visible question count, correctly addressed Reply, scoped child navigation | New questions during running work are visible without stealing typing or answering siblings |
+| C. Inbox and direct actions | Dedicated [4] Inbox, truthful scope/count, visible questions/decisions and correctly addressed Reply | New questions during running work are visible without stealing typing or answering siblings |
 | D. Message reader and copying | Avatar/role bubbles, full question during reply, copy message/code, truthful send status | Long multiline/Unicode text, clipboard failure, narrow/short layouts, stale questions and preserved drafts |
 | E. Focus and navigation consistency | Single button style, correct initial focus, compact actions, functional displayed shortcuts | Keyboard and mouse agree; fresh presses only; no hidden focus stops or accidental decisions |
 | F. Integration review | Actual Ratatui captures of every changed state, current Help/manual guide, required checks | Compare rendered output against proposal; distinguish scripted tests from live-model observations |

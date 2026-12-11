@@ -60,13 +60,26 @@ pub(crate) fn step_contract(step: &crate::config::Step) -> String {
         serde_json::to_string(&step.outputs.required).unwrap(), serde_json::to_string(&deviations).unwrap())
 }
 
-pub fn correction(error: &anyhow::Error, tools: &[String]) -> String {
+/// The rejected assistant message is already retained in the conversation/history.
+/// Return the exact bounded validation error, not another copy of the system prompt.
+pub(crate) fn format_error(error: &anyhow::Error) -> String {
     let detail = format!("{error:#}");
     let mut excerpt = detail.chars().take(1200).collect::<String>();
     if excerpt.len() < detail.len() {
         excerpt.push_str(" [error excerpt; original response remains recorded]");
     }
-    format!("Invalid YAML action (protocol format error): {excerpt}\nThis response was rejected before tool dispatch; no tool was attempted. This is NOT evidence that tools are unavailable. Valid action names: tool, artifact, deviation, finish. Tool names read/write/shell/web/check must appear under tool:, never action:.\nRe-emit exactly one valid YAML action for your original intended operation, using its original arguments/path/content. Return no commentary or extra action blocks. For values containing colon-space or multiline text, use YAML literal block scalars such as input: | followed by the indented original text. Do not copy example fields blindly or bypass a denial.\n\n{}",tool_help(tools))
+    format!("Invalid YAML action (protocol format error): {excerpt}\nRejected before tool dispatch; no tool was attempted. This is NOT evidence that tools are unavailable.\nReturn exactly one valid YAML action, with no commentary or additional actions. Do not change the intended arguments or bypass a denial.")
+}
+pub fn correction(error: &anyhow::Error, tools: &[String]) -> String {
+    format!(
+        "{}\nWorkflow-enabled tool names: {}. Tool names belong under tool:, not action:.",
+        format_error(error),
+        if tools.is_empty() {
+            "none".into()
+        } else {
+            tools.join(", ")
+        }
+    )
 }
 
 #[cfg(test)]

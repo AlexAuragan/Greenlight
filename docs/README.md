@@ -71,4 +71,4 @@ Files under [prompts](prompts/) are compiled runtime resources, not disposable p
 
 - [Local Ollama setup and compatibility](66-ollama.md) — keyless local models and the prepared GL-021 test kit.
 
-- [GL-037 UX/UI proposal](67-child-workspace-ux-plan.md) — proposed semantic activity, attention, message bubbles, copying and focus cleanup; not implemented.
+- [GL-037 UX/UI proposal](67-child-workspace-ux-plan.md) — semantic activity, Inbox, message bubbles, copying and focus cleanup; see the explicit partial-delivery status.

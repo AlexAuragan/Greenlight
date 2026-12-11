@@ -1502,8 +1502,12 @@ impl Engine {
                 }
                 Err(e) => {
                     let result = crate::agent_protocol::correction(&e, tools);
-                    self.store
-                        .event(s, Some(&step.id), "protocol.error", &result)?;
+                    self.store.event(
+                        s,
+                        Some(&step.id),
+                        "protocol.error",
+                        &format!("Invalid YAML action: {e:#}"),
+                    )?;
                     if let Some(reason) = repairs.record(false) {
                         self.store
                             .event(s, Some(&step.id), "protocol.repair-stopped", &reason)?;
