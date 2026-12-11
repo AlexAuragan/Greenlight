@@ -169,6 +169,7 @@ impl App {
         }
         if self.diagnostic.is_some() || self.attention_visible() {
             let mut actions = vec![
+                Action::Reviewers,
                 Action::RecordedActivity,
                 Action::Conversation,
                 Action::AskManager,
@@ -558,7 +559,10 @@ impl App {
             && !self.attention.as_ref().is_some_and(|state| {
                 matches!(
                     state.kind,
-                    attention::Kind::Owner | attention::Kind::Writes | attention::Kind::Observing
+                    attention::Kind::Owner
+                        | attention::Kind::Writes
+                        | attention::Kind::Observing
+                        | attention::Kind::ChildInput
                 )
             })
         {
@@ -924,7 +928,12 @@ impl App {
             | CancelWorkspace | WorkspaceRow(_) => {
                 self.workspace_action(action, root, store)?;
             }
-            Reviewers => self.open_run_details(details::Page::Reviewers, store),
+            Reviewers => {
+                self.artifact_browser = None;
+                self.context_detail = None;
+                self.clear_diagnostic();
+                self.open_run_details(details::Page::Reviewers, store);
+            }
             RefreshReviewers => {
                 self.details.reviewers = None;
                 self.details.reviewer_index = 0;

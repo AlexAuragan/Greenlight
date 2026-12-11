@@ -301,3 +301,11 @@ A selected child's question opens as a styled Markdown message headed **[A] Assi
 **Copy question** exports the complete original message body, including text outside the viewport, without role labels/IDs/profile metadata. **Editor** exports that same body while idle. In the draft, letters including C/E stay literal: click a button, or Tab to the action row and use its displayed key/Enter. Paste never sends. Sending is still bound to the exact saved child/question; a stale send keeps its draft. Existing queued/automatic-idle-continuation rules remain unchanged.
 
 The dedicated Inbox and grouped semantic progress in [GL-037's plan](67-child-workspace-ux-plan.md) are not yet implemented. This increment improves reading/replying after a question is opened; pending questions still use the existing child navigation.
+
+When a step is blocked on child input, Needs attention exposes **[B] Reviewers**
+directly rather than generic Continue saved work. Its More menu also includes
+Reviewers, and displayed letter shortcuts work within that menu. Opening Reviewers
+clears any covering diagnostic/reader before showing the saved child panel; it
+makes no model request and preserves the existing question/answer checks. Select a
+waiting child, Enter opens its question, and r opens Reply. A queued saved reply
+uses that selected child's Continue action when execution is idle.

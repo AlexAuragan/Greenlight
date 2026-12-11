@@ -3,6 +3,7 @@ use super::*;
 use crate::provider_failure::{Failure, Kind as ProviderKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
+    ChildInput,
     Blocked,
     Provider,
     Owner,
@@ -34,6 +35,7 @@ impl State {
     pub(super) fn actions(&self) -> Vec<shell::Action> {
         use shell::Action::*;
         match self.kind {
+            Kind::ChildInput => vec![Reviewers, InspectAttention, More],
             Kind::Owner => vec![RecoverOwner, InspectAttention, More],
             Kind::Writes => vec![WriteGuidance, RecordedActivity, More],
             Kind::Retry => vec![Stop, InspectAttention, More],
@@ -191,6 +193,13 @@ pub(super) fn project(
     }
     if session.status != "blocked" {
         return None;
+    }
+    if state.reason == crate::parallel_review::INPUT_PENDING {
+        state.kind = Kind::ChildInput;
+        state.title = "A child needs your input".into();
+        state.next = "B / Reviewers → select the waiting child → r Reply. If a reply is saved, continue that child after the worker stops.";
+        state.impact = "Opening Reviewers makes no model request. Replies are addressed to the selected question; they grant no tool permissions.";
+        return Some(state);
     }
     if let Some(blocker) = workspace
         .blocker

@@ -1,5 +1,9 @@
 # Code review
 
+## GL-037 attention menu dead-end — 2026-12-11
+
+The reported child-input screen exposed an actual navigation omission: the diagnostic/attention More action set lacked Reviewers, although the host blocker explicitly instructed users to open it. Added the read-only entry, clear covering readers/diagnostics when opening it, and honor character shortcuts from the menu's displayed action set. Decision routing still runs first, so permissions/human evidence cannot be bypassed by B or another menu shortcut. A dedicated child-input attention kind uses shared exact host-authored blocker text for presentation; it offers Reviewers instead of generic saved-work retry and explains question versus queued-reply continuation. Original host text and checkpoint formats remain unchanged, so existing waiting sessions receive the fix. Opening the panel only reads the selected session/branch snapshot; reply identity and execution ownership continue to be validated by the existing paths. Regression coverage starts at the reported menu and reaches the existing readable reply flow without mutation/inference.
+
 ## GL-037 readable captured questions and concise recovery — 2026-12-11
 
 The existing bounded Markdown document reader now renders a child's captured question both in the selected report reader and above the reply editor. Role/status headers replace technical preamble in that surface; the original question remains in the snapshot/history. A separate You draft uses the existing grapheme editor and blinking caret. PgUp/PgDn scroll the question while normal editor arrows/letters stay literal. Copy question and idle Editor reuse the existing asynchronous export path with the original body, not the rendered viewport or metadata. Active-editor copy/export does not silently close or retarget its draft; existing stale question/attempt/session checks still control send.

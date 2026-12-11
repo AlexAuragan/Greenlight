@@ -308,6 +308,16 @@ impl App {
         }
         if self.shell.more {
             let actions = self.more_actions();
+            if key.kind == KeyEventKind::Press
+                && !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+                && matches!(key.code, KeyCode::Char(_))
+            {
+                if let Some(action) = shell::Action::for_key(key.code, &actions) {
+                    return self.activate(action, root, store);
+                }
+            }
             match key.code {
                 KeyCode::Esc => self.shell.more = false,
                 KeyCode::Down | KeyCode::Tab => {

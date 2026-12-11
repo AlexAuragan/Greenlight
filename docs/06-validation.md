@@ -1,5 +1,9 @@
 # Validation
 
+## GL-037 child-input attention navigation — 2026-12-11
+
+**766 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. The question/reply regression now reproduces a blocked child-input checkpoint with the attention/diagnostic More menu open. It asserts a direct Reviewers footer action in place of generic saved-work continuation, finds Reviewers in the diagnostic menu, uses its displayed uppercase B shortcut, clears the covering diagnostic and reaches the saved child question/reply controls without adding history or starting a worker. The existing full-question/copy/stale-draft assertions then run unchanged. The shared exact host blocker text classifies this presentation; it grants no authority or automatic dispatch. Displayed More-menu character actions now resolve from that menu's actual action set, after decision-layer input priority. No new test project or model inference is required to exercise the route.
+
 ## GL-037 first question-reader and recovery slice — 2026-12-11
 
 **766 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting, diff whitespace and locked offline build pass. New scripted child acceptance retains the complete rejected model output plus a separate exact validation error, delivers concise feedback without the child system prompt, repairs the response and completes without dispatching a rejected tool. The parent records its exact validation error independently of bounded corrective feedback too. Existing productive-turn/repair limits remain unchanged.

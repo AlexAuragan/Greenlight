@@ -1,5 +1,8 @@
 //! Bounded report fan-out under the parent's exclusive project lease.
 //! Report-only reviewers receive frozen evidence; declared read/private-write agents use a constrained adapter.
+/// Host-authored blocker text shared with the attention presentation. Display
+/// classification grants no execution authority; opening a child still revalidates.
+pub(crate) const INPUT_PENDING: &str = "Child input is pending. Open More → Reviewers: [r] replies to a question; [t] continues a child with a saved reply.";
 use crate::{
     config::{LoadedWorkflow, Step},
     continuation::Frame,

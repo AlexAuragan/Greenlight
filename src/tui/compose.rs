@@ -1099,8 +1099,45 @@ mod tests {
         store.finish_execution(&s.id, &owner, None).unwrap();
         drop(owner);
         app.approval = None;
+        let fake_worker = app.runner.take();
+        let mut blocked = store.session(&s.id).unwrap();
+        blocked.status = "blocked".into();
+        store.save(&blocked).unwrap();
+        store
+            .event(
+                &blocked,
+                Some(&blocked.current_step),
+                "step.blocked",
+                crate::parallel_review::INPUT_PENDING,
+            )
+            .unwrap();
         app.refresh(&store).unwrap();
-        app.open_run_details(details::Page::Reviewers, &store);
+        app.blocker_card = true;
+        assert_eq!(
+            app.attention.as_ref().unwrap().kind,
+            attention::Kind::ChildInput
+        );
+        assert!(app.footer_actions().contains(&shell::Action::Reviewers));
+        assert!(!app.footer_actions().contains(&shell::Action::RetrySaved));
+        // Reproduce the user's attention/diagnostic More menu, then use its
+        // displayed uppercase shortcut without a navigation/dispatch side effect.
+        app.diagnostic = Some("Child input is pending".into());
+        app.diagnostic_attention = true;
+        app.shell.more = true;
+        assert!(app.more_actions().contains(&shell::Action::Reviewers));
+        let before = store.history(&blocked).unwrap().len();
+        app.on_key(
+            KeyEvent::new(KeyCode::Char('B'), KeyModifiers::NONE),
+            root.path(),
+            &store,
+        )
+        .unwrap();
+        assert_eq!(app.details.page, Some(details::Page::Reviewers));
+        assert!(app.diagnostic.is_none());
+        assert!(!app.shell.more);
+        assert!(app.runner.is_none());
+        assert_eq!(store.history(&blocked).unwrap().len(), before);
+        app.runner = fake_worker;
         assert!(app.details.actions().contains(&shell::Action::ReplyChild));
         app.activate(shell::Action::OpenReviewer, root.path(), &store)
             .unwrap();

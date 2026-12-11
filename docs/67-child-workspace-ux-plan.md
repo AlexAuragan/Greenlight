@@ -6,7 +6,7 @@
 
 Implemented on `feat/ollama-local-test-kit`, pending merge: full captured child-question message reader and separate reply draft, question scrolling while typing, original-body copying/export, and concise format-repair feedback with failed output/error retained in history. This covers the immediate question-readability and repair-noise problems, not all of packages A/D.
 
-Still planned: dedicated Inbox and request badge, semantic activity grouping, generalized typed event/error inspectors, prior/sent-message bubbles, command-only copying, button/focus unification and remaining integration captures. The Inbox direction below is accepted; no Inbox tab/count is claimed in this first increment.
+Still planned: dedicated Inbox and request badge, semantic activity grouping, generalized typed event/error inspectors, prior/sent-message bubbles, command-only copying, button/focus unification and remaining integration captures. The Inbox direction below is accepted; no Inbox tab/count is claimed in this first increment. The immediate child-input blocker now offers Reviewers directly and from its diagnostic More menu, with working displayed shortcuts; this fixes access before the Inbox exists.
 
 ## What the normal view should answer
 
@@ -175,7 +175,7 @@ A “report saved” or “step complete” card shows the relevant conclusion a
 
 All buttons have the same resting style. Only the actually focused button receives the focus highlight; no separate primary/recommended color. The initial focus must agree with the rendered highlight, including Inspect evidence on Needs attention. Warn about destructive actions with explicit text/icons and the surrounding dialog, not another competing button-selection color.
 
-Arrow keys, Tab/Shift+Tab and mouse remain sufficient. No F keys or j/k/l/m navigation. Existing h Help remains. Every visible shortcut must work in the layer displaying it; the current More menu shows letter shortcuts while its input handler largely accepts only arrows/Enter. Include that inconsistency in the cleanup rather than documenting an unusable shortcut.
+Arrow keys, Tab/Shift+Tab and mouse remain sufficient. No F keys or j/k/l/m navigation. Existing h Help remains. Every visible shortcut must work in the layer displaying it. The observed More-menu inconsistency (letter shortcuts shown but ignored) is now fixed for the displayed action set; retain that behavior while restructuring the menu.
 
 Keep the footer to a few immediate actions. Move technical exports and provenance into Details/technical submenus. Help lists complete controls. Separate keyboard focus from semantic selection (the currently opened stage) using labels/borders as well as color, so tabbing does not appear to change the workflow target.
 
