@@ -22,6 +22,7 @@ mod approval;
 mod artifact_review;
 mod attention;
 mod checkpoint;
+mod child_notifications;
 mod compose;
 mod details;
 mod editor;
@@ -154,6 +155,7 @@ struct App {
     artifact_diagnostic_key: Option<(String, String)>,
     details: details::Details,
     child_workspaces: workspaces::Workspaces,
+    questions: child_notifications::Questions,
     usage_line: String,
     usage_error: Option<String>,
     workspace: Option<crate::workspace_view::SessionWorkspace>,
@@ -254,6 +256,7 @@ impl App {
             diagnostic_key: None,
             artifact_diagnostic_key: None,
             details: details::Details::default(),
+            questions: Default::default(),
             child_workspaces: workspaces::Workspaces::default(),
             usage_line: "Usage: no recorded model requests".into(),
             usage_error: None,
@@ -452,6 +455,12 @@ impl App {
         }
         let loaded_session_changed =
             self.workspace_session.as_deref() != self.session().map(|s| s.id.as_str());
+        if self.questions.generation.as_ref().is_some_and(|old| {
+            self.session()
+                .is_none_or(|session| old.0 != session.id || old.1 != session.active_branch)
+        }) {
+            self.questions = Default::default();
+        }
         self.sync_draft();
         let reading_scope_changed = self.reading_scope();
         let old_artifact_version = self.artifact().map(|a| a.event_id);
@@ -477,6 +486,7 @@ impl App {
             // Capture before loading history or derived views. A commit during
             // this refresh must invalidate the next one, not tag old rows as new.
             let revision = preview_generation.2;
+            self.refresh_question_notifications(store, &session, preview_generation.clone());
             if self.partial_history && self.preview_generation.as_ref() == Some(&preview_generation)
             {
                 self.load_selected_artifact(store);
@@ -900,6 +910,9 @@ impl App {
             self.detail_scroll = 0;
         }
         self.load_selected_artifact(store);
+        if let Some(message) = self.questions.announcement.take() {
+            self.notice = message;
+        }
         Ok(())
     }
 

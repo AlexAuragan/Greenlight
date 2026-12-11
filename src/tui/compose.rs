@@ -420,10 +420,18 @@ fn draw_child_reply(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         Constraint::Length(1),
     ])
     .split(area);
+    let heading = Layout::horizontal([Constraint::Min(1), Constraint::Length(10)]).split(rows[0]);
     frame.render_widget(
-        Paragraph::new("Reply to this child · tool permissions remain separate")
+        Paragraph::new("Reply to this child · permissions stay separate")
             .style(Style::default().fg(theme::MUTED)),
-        rows[0],
+        heading[0],
+    );
+    shell::button(
+        frame,
+        app,
+        heading[1],
+        shell::Action::Help,
+        app.shell.actions_focus && app.shell.action_index == app.footer_actions().len(),
     );
     draw_child_question(
         frame,
@@ -1096,6 +1104,15 @@ mod tests {
             cooldown_until: None,
         };
         store.save_continuation(&s, &cp).unwrap();
+        // Questions are advertised while the owner is still live, but a human
+        // decision owns input and cannot be bypassed by opening the notification.
+        app.refresh(&store).unwrap();
+        assert_eq!(app.questions.pending.len(), 1);
+        assert!(app.notice.contains("needs your answer"));
+        app.activate(shell::Action::AnswerPending, root.path(), &store)
+            .unwrap();
+        assert!(!app.composer_active());
+        assert!(app.approval.is_some());
         store.finish_execution(&s.id, &owner, None).unwrap();
         drop(owner);
         app.approval = None;
@@ -1117,8 +1134,13 @@ mod tests {
             app.attention.as_ref().unwrap().kind,
             attention::Kind::ChildInput
         );
-        assert!(app.footer_actions().contains(&shell::Action::Reviewers));
+        assert_eq!(app.questions.pending.len(), 1);
+        assert!(app.footer_actions().contains(&shell::Action::AnswerPending));
         assert!(!app.footer_actions().contains(&shell::Action::RetrySaved));
+        let notice = app.notice.clone();
+        app.refresh(&store).unwrap();
+        assert_eq!(app.notice, notice); // No repeated notification or focus stealing.
+        assert!(!app.composer_active());
         // Reproduce the user's attention/diagnostic More menu, then use its
         // displayed uppercase shortcut without a navigation/dispatch side effect.
         app.diagnostic = Some("Child input is pending".into());
@@ -1139,26 +1161,59 @@ mod tests {
         assert_eq!(store.history(&blocked).unwrap().len(), before);
         app.runner = fake_worker;
         assert!(app.details.actions().contains(&shell::Action::ReplyChild));
-        app.activate(shell::Action::OpenReviewer, root.path(), &store)
-            .unwrap();
-        assert!(app.details.actions().contains(&shell::Action::ReplyChild));
+        // A read-only question reader still exists for explicit evidence inspection.
+        app.open_run_details(details::Page::ReviewerReport, &store);
         let reader = render(&app, 80, 24);
         assert!(reader.contains("[A] Assistant"));
         assert!(!reader.contains("Question ID:"));
-        assert!(!reader.contains("Nested definition:"));
         assert_eq!(app.export_snapshot().unwrap().text, question_text);
-        app.activate(shell::Action::ReplyChild, root.path(), &store)
+        app.back_run_details(&store);
+        // Enter/click on an unanswered child goes directly to its reply modal.
+        app.activate(shell::Action::OpenReviewer, root.path(), &store)
             .unwrap();
         assert!(app.replying_to_child());
         assert!(app
             .footer_actions()
             .contains(&shell::Action::SendChildReply));
+        app.composer = "Keep this unsent draft".into();
+        let before_dismiss = store.history(&blocked).unwrap().len();
+        // Help closes independently; it neither sends nor dismisses the reply.
+        app.activate(shell::Action::Help, root.path(), &store)
+            .unwrap();
+        app.on_key(
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            root.path(),
+            &store,
+        )
+        .unwrap();
+        assert!(!app.help);
+        assert!(app.composer_active());
+        app.shell.actions_focus = true;
+        app.on_key(
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+            root.path(),
+            &store,
+        )
+        .unwrap();
+        assert!(!app.composer_active());
+        assert_eq!(app.questions.pending.len(), 1);
+        assert_eq!(app.composer, "Keep this unsent draft");
+        assert_eq!(store.history(&blocked).unwrap().len(), before_dismiss);
+        app.on_key(
+            KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE),
+            root.path(),
+            &store,
+        )
+        .unwrap();
+        assert!(app.composer_active());
+        assert_eq!(app.composer, "Keep this unsent draft");
         app.composer = "  /restart is literal\nnext line\n".into();
         assert!(app.footer_actions().contains(&shell::Action::CopyQuestion));
         assert_eq!(app.export_snapshot().unwrap().text, question_text);
         let screen = render(&app, 80, 24);
         assert!(screen.contains("[A] Assistant"));
         assert!(screen.contains("[U] You · Draft"));
+        assert!(screen.contains("Conversation · Esc postpones"));
         assert!(screen.contains("python3 -m unittest -v"));
         assert!(screen.contains("Copy question"));
         for _ in 0..8 {
@@ -1171,6 +1226,8 @@ mod tests {
             let _ = render(&app, 80, 24);
         }
         assert!(render(&app, 80, 24).contains("LAST QUESTION LINE"));
+        app.detail_scroll = u16::MAX;
+        assert!(render(&app, 40, 14).contains("LAST QUESTION LINE"));
         assert_eq!(app.composer, "  /restart is literal\nnext line\n");
         assert_eq!(app.export_snapshot().unwrap().text, question_text);
         if let Some(directory) = std::env::var_os("GREENLIGHT_TUI_SNAPSHOTS") {
@@ -1221,5 +1278,59 @@ mod tests {
             .unwrap()
             .iter()
             .any(|e| e.2 == "user.instruction"));
+        let captured = app.compose.reviewer_targets[&app.compose.scope]
+            .question
+            .as_ref()
+            .unwrap()
+            .id
+            .clone();
+        let previous_focus = app.focus;
+        if let crate::continuation::Frame::ParallelReview { jobs, .. } = &mut cp.frame {
+            let mut sibling = jobs[0].clone();
+            sibling.id = "sibling".into();
+            sibling.output = "sibling.md".into();
+            sibling
+                .agent
+                .as_mut()
+                .unwrap()
+                .question
+                .as_mut()
+                .unwrap()
+                .id = "sibling-question".into();
+            jobs.push(sibling);
+        }
+        cp.id = "two-waiting-children".into();
+        store.save_continuation(&s, &cp).unwrap();
+        app.refresh(&store).unwrap();
+        assert_eq!(app.questions.pending.len(), 2);
+        assert_eq!(app.focus, previous_focus);
+        assert_eq!(app.composer, "Keep this draft");
+        assert_eq!(
+            app.compose.reviewer_targets[&app.compose.scope]
+                .question
+                .as_ref()
+                .unwrap()
+                .id,
+            captured
+        );
+        store
+            .answer_child_question(
+                root.path(),
+                &s,
+                cp.attempt.as_deref().unwrap(),
+                "reader",
+                "question-two",
+                "No additional checks",
+            )
+            .unwrap();
+        app.refresh(&store).unwrap();
+        assert_eq!(app.questions.pending.len(), 1);
+        assert_eq!(app.questions.pending[0].job, "sibling"); // A saved reply is not another unanswered question.
+        store.close_continuation(&s, false).unwrap();
+        app.refresh(&store).unwrap();
+        assert!(app.questions.pending.is_empty()); // Retained historical questions are not live notifications.
+        app.requested_session = Some("missing-session".into());
+        app.refresh(&store).unwrap();
+        assert!(app.questions.pending.is_empty());
     }
 }

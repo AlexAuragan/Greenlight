@@ -216,6 +216,19 @@ impl App {
                 _ => {}
             }
         }
+        if key.code == KeyCode::Char('4')
+            && key.kind == KeyEventKind::Press
+            && !key
+                .modifiers
+                .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            && !self.composer_active()
+            && !self.searching
+            && !self.activity_filtering
+            && self.new_session.is_none()
+            && self.decision_layer() == actions::DecisionLayer::Workspace
+        {
+            return self.activate(shell::Action::AnswerPending, root, store);
+        }
         let typing = self.composer_active()
             || self.searching
             || self.activity_filtering
@@ -248,6 +261,10 @@ impl App {
                         self.shell.actions_focus = true;
                         self.shell.action_index = if reverse { actions.len() - 1 } else { 0 };
                     }
+                }
+                KeyCode::Esc if self.replying_to_child() => {
+                    self.shell.actions_focus = false;
+                    self.close_surface(store)?;
                 }
                 KeyCode::Esc => self.shell.actions_focus = false,
                 KeyCode::Char(_) if self.shell.actions_focus && self.replying_to_child() => {

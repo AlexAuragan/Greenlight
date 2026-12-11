@@ -119,9 +119,15 @@ These captures are exported by the `running_output` presentation tests. Narrow-s
 
 ## GL-037 child question/reply reader — 2026-12-11
 
-Actual Ratatui TestBackend captures with synthetic question/draft data, right-padding trimmed:
+Actual Ratatui TestBackend captures with synthetic question/draft data, right-padding and trailing empty rows trimmed:
 [80×24](gl037-child-reply-80x24.txt) and [120×40](gl037-child-reply-120x40.txt).
 The question has more content below the visible viewport; PgUp/PgDn scrolls it
 without changing the draft. Text captures show layout, not terminal color fidelity.
 Regenerate through `GREENLIGHT_TUI_SNAPSHOTS=DIR cargo test child_reply_composer`.
 The Inbox tab and grouped progress are still planned, not present in these captures.
+
+The child-reply captures now show the dismissible conversation modal and answer
+count. Its Help button is inside the modal; Esc preserves the draft and pending
+question. A direct [4] action and persistent banner open it from the workspace.
+The current notification scope is unanswered child questions in the selected
+session, not all project requests.

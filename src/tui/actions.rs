@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
+    AnswerPending,
     Workspaces,
     RefreshWorkspaces,
     OpenWorkspace,
@@ -229,6 +230,7 @@ macro_rules! binding {
 }
 
 pub(super) const BINDINGS: &[Binding] = &[
+    binding!(AnswerPending, '4', "Answer question"),
     binding!(Workspaces, 'w', "Workspaces"),
     binding!(RefreshWorkspaces, 'R', "Refresh"),
     Binding {

@@ -62,7 +62,11 @@ Evidence and actions
 Copy exports full selected text. Editor opens a private snapshot while idle.
 [R] Run tool again reruns the selected historical call while idle.
 Exact arguments; no extra approval; side effects may repeat. Results are linked in history.
-More > Reviewers: arrows select; g queues guidance; r replies to an exact child question.
+[4] Answer question or its banner opens the next pending child's conversation modal.
+Esc postpones with the draft retained; pending counts stay visible. New questions
+notify without stealing an editor or bypassing permission/human decisions.
+More > Reviewers: arrows select; Enter/click on an unanswered child opens Reply directly.
+g queues guidance; r replies to an exact child question.
 Reply is also available in the full question reader. Its full Assistant bubble stays
 visible above the You draft; PgUp/PgDn scrolls the question without editing the reply.
 Copy question exports the original body without metadata. While typing, C/E stay

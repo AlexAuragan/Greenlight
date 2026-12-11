@@ -44,7 +44,11 @@ Open `greenlight`, use **[f] Sessions → [n] New session**, and select
   to inspect its saved requests/results. **[R] Refresh** deliberately recaptures.
 - At each human gate, read the saved evidence, then use its displayed approval
   key. Enter opens evidence, never approves the gate.
-- When the correctness child asks a question, select it and **[r] Reply**:
+- When a child asks a question, a persistent amber banner and answer count appear,
+  even while its sibling runs. Press **[4] Answer question** to open its conversation
+  modal directly. For a particular child, select it in Reviewers and Enter/click
+  also opens its reply conversation. Esc postpones without answering and keeps a
+  draft; pressing 4 reopens it. To correctness, reply:
   `I ran python3 -m unittest -v. Only the no-discount test passed; five methods failed.`
 - Idle Reply continues that child. A reply sent while other work runs queues;
   use the displayed Continue action once the worker stops.

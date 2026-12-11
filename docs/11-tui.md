@@ -307,5 +307,32 @@ directly rather than generic Continue saved work. Its More menu also includes
 Reviewers, and displayed letter shortcuts work within that menu. Opening Reviewers
 clears any covering diagnostic/reader before showing the saved child panel; it
 makes no model request and preserves the existing question/answer checks. Select a
-waiting child, Enter opens its question, and r opens Reply. A queued saved reply
+waiting child: Enter/click now opens its reply conversation directly. A queued saved reply
 uses that selected child's Continue action when execution is idle.
+
+### Child answer notifications and direct conversation modal
+
+The selected session's current unanswered child questions produce a persistent
+amber **Answer needed** banner and an answer count in the header, even while a
+sibling runs. A new-question notice identifies the child once; background refresh
+does not steal focus or repeatedly announce the same question. **[4] Answer
+question**, or clicking the banner, opens the next pending child's conversation
+directly. Selecting an unanswered child in Reviewers also skips the intermediate
+report screen and opens that conversation.
+
+The conversation is a modal above the workspace. Its question, draft, copy/export
+and Send controls retain their captured question identity. Esc postpones without
+saving an answer or granting a permission; the unsent draft and pending indicator
+remain. Press 4 after dismissing to reopen it. The modal has its own visible Help
+control/focus cycle; Help's Esc returns to the modal. A newly arriving question
+never replaces a draft for another question. Existing send-time guards still
+refuse stale/answered requests and retain the draft. With several pending children,
+4 opens the first in configured child order; Reviewers allows choosing another.
+An answered-but-queued reply is not counted as another unanswered question.
+
+These are in-app notifications for current-session child questions, not a complete
+Inbox or desktop notification service. Historical questions and other sessions do
+not inflate this count. Unavailable source state is labelled unavailable rather
+than displayed as a reliable zero. The planned Inbox will collect the other
+request types as well. Permission/human decisions keep their original input
+priority; opening a conversation never sends a reply or starts inference.

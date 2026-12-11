@@ -9,7 +9,7 @@ pub(super) use super::actions::Action;
 #[derive(Clone, Debug)]
 pub(super) struct Hit {
     area: Rect,
-    action: Action,
+    pub(super) action: Action,
 }
 pub(super) struct Shell {
     pub project: String,
@@ -94,6 +94,13 @@ impl App {
                 .and(self.details.report.as_ref())
                 .map(|r| r.calls.iter().map(|c| c.id.as_str()).collect::<Vec<_>>())
         ) + &format!(
+            ":questions:{:?}",
+            self.questions
+                .pending
+                .iter()
+                .map(|t| (&t.job, t.question.as_ref().map(|q| &q.id)))
+                .collect::<Vec<_>>()
+        ) + &format!(
             ":groups:{}:{}:{:?}",
             self.details.group_index,
             self.details.groups_by_step,
@@ -177,6 +184,9 @@ impl App {
                 Action::Provider,
                 Action::ConversationDump,
             ];
+            if !self.questions.pending.is_empty() {
+                actions.insert(0, Action::AnswerPending);
+            }
             if (self.diagnostic.is_none() || self.diagnostic_attention)
                 && self.attention.as_ref().is_some_and(|s| s.resumable)
             {
@@ -310,14 +320,25 @@ impl App {
         actions
     }
     pub(super) fn header_actions(&self) -> Vec<Action> {
-        if self.blocking_surface() || self.session_total == 0 {
+        let mut actions = if self.blocking_surface() || self.session_total == 0 {
             vec![Action::Help]
         } else if self.session().is_none() {
             vec![Action::Sessions, Action::Help]
         } else {
             vec![Action::Sessions, Action::Details, Action::Help]
+        };
+        if (!self.questions.pending.is_empty() || self.questions.error.is_some())
+            && !self.composer_active()
+            && !self.searching
+            && !self.activity_filtering
+            && self.new_session.is_none()
+            && self.decision_layer() == super::actions::DecisionLayer::Workspace
+        {
+            actions.insert(0, Action::AnswerPending);
         }
+        actions
     }
+
     fn selected_route_event(&self) -> Option<i64> {
         let event = self.event()?;
         if event.kind != "manager.result" {
@@ -357,6 +378,18 @@ impl App {
     }
     pub(super) fn footer_actions(&self) -> Vec<Action> {
         let mut actions = self.base_footer_actions();
+        if !self.questions.pending.is_empty()
+            && self.attention_visible()
+            && self.details.page.is_none()
+            && !self.composer_active()
+            && self.decision_layer() == actions::DecisionLayer::Workspace
+        {
+            for action in &mut actions {
+                if *action == Action::Reviewers {
+                    *action = Action::AnswerPending;
+                }
+            }
+        }
         if !self.reading_overlay() && !self.composer_active() && self.view == View::Conversation {
             if self.event().is_some_and(|e| {
                 e.kind == "manager.result"
@@ -715,6 +748,13 @@ impl App {
     }
     pub(super) fn shell_actions(&self) -> Vec<Action> {
         let mut actions = self.footer_actions();
+        if self.composer_active()
+            && self.replying_to_child()
+            && self.decision_layer() == actions::DecisionLayer::Workspace
+        {
+            actions.push(Action::Help);
+            return actions;
+        }
         if self.child_workspaces.pending.is_some() {
             return actions;
         }
@@ -928,6 +968,7 @@ impl App {
             | CancelWorkspace | WorkspaceRow(_) => {
                 self.workspace_action(action, root, store)?;
             }
+            AnswerPending => return self.open_pending_question(root, store),
             Reviewers => {
                 self.artifact_browser = None;
                 self.context_detail = None;
@@ -940,6 +981,15 @@ impl App {
                 self.refresh_run_details(store);
             }
             OpenReviewer => {
+                if self.details.reviewers.as_ref().is_some_and(|snapshot| {
+                    snapshot.current
+                        && snapshot
+                            .states
+                            .get(self.details.reviewer_index)
+                            .is_some_and(|state| state == "Waiting for your reply")
+                }) {
+                    return self.activate(ReplyChild, root, store);
+                }
                 if self
                     .details
                     .reviewers
@@ -1636,7 +1686,7 @@ impl App {
                         .is_some_and(|s| index < s.jobs().len())
                 {
                     self.details.reviewer_index = index;
-                    self.open_run_details(details::Page::ReviewerReport, store);
+                    return self.activate(OpenReviewer, root, store);
                 }
             }
             UsageRequest(index) => {

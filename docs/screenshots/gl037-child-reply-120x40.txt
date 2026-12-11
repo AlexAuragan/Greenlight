@@ -1,40 +1,38 @@
-Greenlight / project                                                                             ● blocked · investigate
-
-[1] Activity  [2] Artifacts [3] Edits                                            [f] Sessions    [c] Details  [h] Help
-
-Reply to this child · tool permissions remain separate
-╭ Question · PgUp/PgDn scroll ─────────────────────────────────────────────────────────────────────────────────────────╮
-│[A] Assistant · reader                                                                                                │
-│Answering the captured question                                                                                       │
-│                                                                                                                      │
-│Run this command:                                                                                                     │
-│                                                                                                                      │
-│  Code · sh                                                                                                           │
-│  python3 -m unittest -v                                                                                              │
-│                                                                                                                      │
-│Question context line 00                                                                                              │
-│Question context line 01                                                                                              │
-│Question context line 02                                                                                              │
-│Question context line 03                                                                                              │
-│Question context line 04                                                                                              │
-│Question context line 05                                                                                              │
-│Question context line 06                                                                                              │
-│Question context line 07                                                                                              │
-│Question context line 08                                                                                              │
-│Question context line 09                                                                                              │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭ [U] You · Draft ─────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│  /restart is literal                                                                                                 │
-│next line                                                                                                             │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-Enter sends · Alt+Enter newline · PgUp/PgDn question · Esc keeps draft
-╭────────────╮ ╭───────────────────╮ ╭────────────╮ ╭────────────╮
-│ Send reply │ │ [C] Copy question │ │ [E] Editor │ │ [Esc] Back │
-╰────────────╯ ╰───────────────────╯ ╰────────────╯ ╰────────────╯
-
+Greenlight / project                                                           ● blocked · investigate · 1 answer needed
+[4] Answer needed · reader · 1 pending
+[1] A╭ Conversation · Esc postpones ──────────────────────────────────────────────────────────────────────────────╮elp
+     │Reply to this child · permissions stay separate                                                    [h] Help │
+ Need│╭ Question · PgUp/PgDn scroll ─────────────────────────────────────────────────────────────────────────────╮│
+     ││[A] Assistant · reader                                                                                    ││
+  A c││Answering the captured question                                                                           ││
+     ││                                                                                                          ││
+ Work││Run this command:                                                                                         ││
+ Edit││                                                                                                          ││side
+ this││  Code · sh                                                                                               ││
+     ││  python3 -m unittest -v                                                                                  ││
+  Chi││                                                                                                          ││y.
+     ││Question context line 00                                                                                  ││
+ What││Question context line 01                                                                                  ││
+ Open││Question context line 02                                                                                  ││
+ perm││Question context line 03                                                                                  ││
+     ││Question context line 04                                                                                  ││
+ Next││Question context line 05                                                                                  ││
+ B / ││Question context line 06                                                                                  ││s.
+     ││Question context line 07                                                                                  ││
+     │╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+     │╭ [U] You · Draft ─────────────────────────────────────────────────────────────────────────────────────────╮│
+     ││  /restart is literal                                                                                     ││
+     ││next line                                                                                                 ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     │╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+     │Enter sends · Alt+Enter newline · PgUp/PgDn question · Esc keeps draft                                      │
+     │╭────────────╮ ╭───────────────────╮ ╭────────────╮ ╭────────────╮                                          │
+     ││ Send reply │ │ [C] Copy question │ │ [E] Editor │ │ [Esc] Back │                                          │
+     │╰────────────╯ ╰───────────────────╯ ╰────────────╯ ╰────────────╯                                          │
+     │Workflow needs attention. Review the evidence before continuing.                                            │
+     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

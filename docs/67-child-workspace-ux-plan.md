@@ -4,9 +4,9 @@
 
 ## Delivery status
 
-Implemented on `feat/ollama-local-test-kit`, pending merge: full captured child-question message reader and separate reply draft, question scrolling while typing, original-body copying/export, and concise format-repair feedback with failed output/error retained in history. This covers the immediate question-readability and repair-noise problems, not all of packages A/D.
+Implemented on `feat/ollama-local-test-kit`, pending merge: full captured child-question message reader and separate reply draft, question scrolling while typing, original-body copying/export, persistent current-session child-answer notifications with a direct [4] conversation modal, and concise format-repair feedback with failed output/error retained in history. Selecting an unanswered child now opens the reply modal directly, and Esc preserves the draft without answering. This covers the immediate question/read/answer path, not all of packages A/C/D.
 
-Still planned: dedicated Inbox and request badge, semantic activity grouping, generalized typed event/error inspectors, prior/sent-message bubbles, command-only copying, button/focus unification and remaining integration captures. The Inbox direction below is accepted; no Inbox tab/count is claimed in this first increment. The immediate child-input blocker now offers Reviewers directly and from its diagnostic More menu, with working displayed shortcuts; this fixes access before the Inbox exists.
+Still planned: dedicated Inbox and its unified request badge across request types, semantic activity grouping, generalized typed event/error inspectors, prior/sent-message bubbles, command-only copying, button/focus unification and remaining integration captures. The Inbox direction below is accepted; no Inbox tab/count is claimed in this first increment. The child-input blocker now offers [4] Answer question when a current pending question is known; Reviewers remains an inspection/selection fallback. Other Inbox request types and project-wide scope remain planned.
 
 ## What the normal view should answer
 
@@ -76,7 +76,7 @@ At narrow widths, show a full-width progress list, with Enter opening a full-wid
 
 ### Dedicated Inbox tab — accepted direction
 
-The Inbox is the single place to find everything the project is waiting for the user to do. It is not another view of every technical event. **[4] Inbox (N)** opens it directly; the count represents unresolved requests, deduplicated by actual request/question identity. Keep it visible alongside Activity/Artifacts/Edits, using an explicit labelled overflow at narrow widths rather than silently dropping it.
+The Inbox is the intended single place to find everything the project is waiting for the user to do. As an implemented interim path, [4] Answer question opens a current child question directly in a dismissible conversation modal, with a persistent banner/count; this is not yet a multi-type Inbox. It is not another view of every technical event. **[4] Inbox (N)** opens it directly; the count represents unresolved requests, deduplicated by actual request/question identity. Keep it visible alongside Activity/Artifacts/Edits, using an explicit labelled overflow at narrow widths rather than silently dropping it.
 
 Group entries by session and requester, with the meaningful stage, request type, age/status and a short question/decision excerpt. Default to the current session initially, explicitly labelled; eventual project-wide visibility must also expose pending requests from other sessions rather than claiming that a current-session count covers the whole project. Project scope needs bounded loading over current saved states, not full history scans on repaint. Show source freshness/unavailable state when another session cannot be inspected.
 
