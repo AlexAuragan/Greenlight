@@ -22,6 +22,20 @@ V exports historical verification evidence (also More / Details). No checks are 
 K records an idle Git/workspace identity checkpoint; no commit or rollback.
 J exports the native journal as a Git-compatible patch; manual/shell changes excluded.
 
+Child workspaces
+More > w Workspaces opens retained child copies. Reviewers > w also captures
+an eligible selected writer for p Prepare copy. b Bind copy and t Continue child
+are separate explicit actions; preparation/binding make no model request.
+Arrows select copies/files; Enter/click opens the frozen proposal diff.
+Space selects files; i Review import opens confirmation. Nothing is selected initially.
+Competing proposals require o Choose this copy, then y/click Confirm.
+Enter never confirms. n/Esc cancels; h opens Help above the confirmation.
+u opens import status; x reviews discard; secondary actions live in More.
+R Refresh clears selected files and captured proposal heads; passive polling does not.
+Switching session/branch clears the review. Changed proposals/live files refuse import.
+Discard checks captured private source bytes/identity; excluded/unsupported paths refuse.
+Imports commit per file: inspect status after errors; there is no batch rollback.
+
 Artifacts
 e edits the selected artifact into a new version; N adds a version-specific comment.
 b reads comments. These actions also appear in More. Stop workers before editing.

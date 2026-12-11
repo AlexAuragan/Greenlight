@@ -4,6 +4,7 @@ use crate::usage::{Call, Report, TokenCount, TokenTotals};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
+    Workspaces,
     Reviewers,
     ReviewerReport,
     ChildConversation,
@@ -68,6 +69,13 @@ impl Details {
                     if snapshot.jobs().get(self.reviewer_index).is_some() {
                         actions.push(OpenReviewer);
                         actions.push(ChildConversation);
+                        if snapshot.jobs()[self.reviewer_index]
+                            .agent
+                            .as_ref()
+                            .is_some_and(|state| state.writer)
+                        {
+                            actions.push(Workspaces);
+                        }
                     }
                     if snapshot.current
                         && snapshot
@@ -422,6 +430,7 @@ impl App {
     }
     pub(super) fn refresh_run_details(&mut self, store: &Store) {
         let Some(page) = self.details.page else {
+            self.child_workspaces.pending = None;
             return;
         };
         let Some(session) = self.session().cloned() else {
@@ -431,6 +440,22 @@ impl App {
         if self.details.scope.as_ref() != Some(&(session.id.clone(), session.active_branch.clone()))
         {
             self.details.close();
+            self.child_workspaces = workspaces::Workspaces::default();
+            return;
+        }
+        if page == Page::Workspaces {
+            if self.child_workspaces.scope.as_ref()
+                != Some(&(session.id.clone(), session.active_branch.clone()))
+            {
+                self.child_workspaces = workspaces::Workspaces::default();
+            }
+            if self.child_workspaces.dirty {
+                if let Err(error) = self.reload_child_workspaces(store) {
+                    self.child_workspaces.error =
+                        Some(format!("Workspace refresh failed: {error:#}"));
+                    self.child_workspaces.dirty = false;
+                }
+            }
             return;
         }
         if page == Page::GroupedEdits {
@@ -535,6 +560,7 @@ impl App {
             }
         };
         let mut text = match page {
+            Page::Workspaces => unreachable!("workspace page handled above"),
             Page::GroupedEdits => unreachable!("grouped snapshots render above"),
             Page::Conversation => self.details.dump.as_ref().map(|d|format!("Conversation snapshot · previews limited to 800 characters per body\n[R] Refresh · [w] Save full dump · [C] Copy full dump\n\n{}",d.preview())).unwrap_or_else(||"Conversation dump not loaded; R refreshes the snapshot.".into()),
             Page::Run => {
@@ -653,6 +679,10 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let Some(page) = app.details.page else {
         return;
     };
+    if page == Page::Workspaces {
+        workspaces::draw(frame, app, area);
+        return;
+    }
     if let Some(snapshot) = app.details.reviewers.as_ref().filter(|_| {
         page == Page::Reviewers && !app.details.text.starts_with("Reviewers unavailable")
     }) {
@@ -1272,6 +1302,7 @@ mod tests {
                 connection: None,
             }));
         app.runner = Some(Runner {
+            workspace_outcome: None,
             tool_rerun: false,
             live: Some(live),
             cancel_retry: None,
@@ -1327,6 +1358,7 @@ mod tests {
         let (answers, _answers) = std::sync::mpsc::channel();
         let (_finished, finished) = std::sync::mpsc::channel();
         app.runner = Some(Runner {
+            workspace_outcome: None,
             tool_rerun: false,
             live: Some(live),
             cancel_retry: None,

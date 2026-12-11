@@ -336,6 +336,7 @@ mod tests {
             let _ = finished_tx.send(result.map_err(crate::tui_actions::RunnerError::from));
         });
         crate::tui_actions::Runner {
+            workspace_outcome: None,
             tool_rerun: false,
             live: None,
             cancel_retry: Some(cancel_retry),

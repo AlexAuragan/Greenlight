@@ -159,6 +159,7 @@ fn pending_approval_clears_filter_that_hides_its_owner() {
     let (answers, _received) = mpsc::channel();
     let (_finished, finished) = mpsc::channel();
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,

@@ -328,7 +328,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
     if show_sessions {
         navigation::draw(frame, app, columns[0]);
     }
-    if overlay {
+    if overlay && app.details.page != Some(details::Page::Workspaces) {
         app.shell.hits.borrow_mut().clear();
     }
     if let Some(prompt) = app
@@ -337,6 +337,10 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         .filter(|_| app.approval_visible() && !app.permission_popup_visible())
     {
         approval::draw(frame, app, prompt, columns[1]);
+    } else if app.child_workspaces.pending.is_some()
+        && app.details.page == Some(details::Page::Workspaces)
+    {
+        workspaces::draw(frame, app, columns[1]);
     } else if let Some(browser) = &app.artifact_browser {
         let panes = if browser.reading {
             Layout::horizontal([Constraint::Length(0), Constraint::Min(1)]).split(columns[1])

@@ -45,6 +45,7 @@ mod routing;
 mod shell;
 mod theme;
 mod view;
+mod workspaces;
 use activity::{conversational_label, invalid_event_payload, is_chatter};
 use help::text as help_text;
 use view::draw;
@@ -152,6 +153,7 @@ struct App {
     diagnostic_key: Option<(String, String)>,
     artifact_diagnostic_key: Option<(String, String)>,
     details: details::Details,
+    child_workspaces: workspaces::Workspaces,
     usage_line: String,
     usage_error: Option<String>,
     workspace: Option<crate::workspace_view::SessionWorkspace>,
@@ -252,6 +254,7 @@ impl App {
             diagnostic_key: None,
             artifact_diagnostic_key: None,
             details: details::Details::default(),
+            child_workspaces: workspaces::Workspaces::default(),
             usage_line: "Usage: no recorded model requests".into(),
             usage_error: None,
             workspace: None,
@@ -453,6 +456,18 @@ impl App {
         let reading_scope_changed = self.reading_scope();
         let old_artifact_version = self.artifact().map(|a| a.event_id);
         let changed_session = old_session.as_deref() != self.session().map(|s| s.id.as_str());
+        if self.child_workspaces.scope.is_some()
+            && self.child_workspaces.scope.as_ref()
+                != self
+                    .session()
+                    .map(|s| (s.id.clone(), s.active_branch.clone()))
+                    .as_ref()
+        {
+            self.child_workspaces = workspaces::Workspaces::default();
+            if self.details.page == Some(details::Page::Workspaces) {
+                self.details.close();
+            }
+        }
         if let Some(session) = self.session().cloned() {
             let preview_generation = (
                 session.id.clone(),
@@ -942,7 +957,13 @@ impl App {
             .as_ref()
             .is_some_and(|signal| signal.load(std::sync::atomic::Ordering::SeqCst));
         let tool_rerun = runner.tool_rerun;
+        let workspace_task = runner.workspace_outcome.is_some();
         let completion = runner.finished.try_recv();
+        let workspace_result = runner
+            .workspace_outcome
+            .as_ref()
+            .and_then(|cell| cell.lock().ok().and_then(|outcome| outcome.clone()));
+
         let failed = !matches!(&completion, Ok(Ok(())) | Err(TryRecvError::Empty));
         let project_failure =
             if let Ok(Err(tui_actions::RunnerError::Project(conflict))) = &completion {
@@ -962,20 +983,39 @@ impl App {
             }
             self.notice = match completion {
                 Ok(result) => match result {
+                Ok(()) if workspace_task => workspace_result.as_ref().map(|r|r.message.clone()).unwrap_or_else(||"Workspace action finished; inspect its status before continuing.".into()),
                 Ok(()) if stopped => "Execution stopped. Applied edits remain; review recorded work before continuing.".into(),
                 Ok(()) if tool_rerun => "Tool rerun recorded. Workflow remains stopped; inspect its output, then continue when ready.".into(),
+                Ok(()) if self.details.page==Some(details::Page::Workspaces) => "Execution ended. [R] Refresh to review its latest private proposals; nothing is imported automatically.".into(),
                 Ok(()) => "Workflow finished. Review the result and recorded evidence.".into(),
                 Err(tui_actions::RunnerError::Project(error)) => format!("Not started: {error}. No work was queued."),
                 Err(error) => format!("Runner error: {error}"),
                 },
                 Err(_) => "Worker disconnected; pending approval expired. Inspect history and use /recover before resuming.".into(),
             };
+            if workspace_task
+                && self.session().map(|s| s.id.as_str()) != rejected_session.as_deref()
+            {
+                self.notice = format!("Workspace action for another session: {}", self.notice);
+            }
+            if workspace_task
+                && self
+                    .child_workspaces
+                    .scope
+                    .as_ref()
+                    .map(|scope| scope.0.as_str())
+                    == rejected_session.as_deref()
+            {
+                self.child_workspaces.dirty = true;
+                self.child_workspaces.prefer =
+                    workspace_result.and_then(|outcome| outcome.workspace);
+            }
             self.runner = None;
             self.approval = None;
             self.approval_hidden = false;
             if let Some(conflict) = project_failure {
                 self.project = Some(conflict);
-                if !tool_rerun {
+                if !tool_rerun && !workspace_task {
                     if let Some((scope, text)) = self
                         .compose
                         .last_instruction

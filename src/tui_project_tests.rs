@@ -161,6 +161,7 @@ fn claim_race_returns_typed_busy_feedback_and_restores_the_unsent_instruction() 
         .send(Err(crate::tui_actions::RunnerError::from(error)))
         .unwrap();
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,

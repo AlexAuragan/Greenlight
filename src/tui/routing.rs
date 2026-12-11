@@ -105,6 +105,100 @@ impl App {
             }
             return Ok(false);
         }
+        if self.decision_layer() == actions::DecisionLayer::WorkspaceConfirm {
+            let action = match key.code {
+                KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => {
+                    let actions = self.footer_actions();
+                    let reverse = matches!(key.code, KeyCode::BackTab | KeyCode::Left);
+                    self.shell.action_index = if self.shell.actions_focus {
+                        (self.shell.action_index + if reverse { actions.len() - 1 } else { 1 })
+                            % actions.len()
+                    } else if reverse {
+                        actions.len() - 1
+                    } else {
+                        0
+                    };
+                    self.shell.actions_focus = true;
+                    None
+                }
+                KeyCode::Esc | KeyCode::Char('n') => Some(shell::Action::CancelWorkspace),
+                KeyCode::Char('h' | '?') => Some(shell::Action::Help),
+                KeyCode::Char('o') if key.kind == KeyEventKind::Press => {
+                    Some(shell::Action::ChooseWorkspace)
+                }
+                KeyCode::Char('y')
+                    if key.kind == KeyEventKind::Press
+                        && !self.too_small()
+                        && !key
+                            .modifiers
+                            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    Some(shell::Action::ConfirmWorkspace)
+                }
+                KeyCode::Down | KeyCode::PageDown => {
+                    self.scroll_detail(if key.code == KeyCode::PageDown { 8 } else { 1 });
+                    None
+                }
+                KeyCode::Up | KeyCode::PageUp => {
+                    self.scroll_detail(if key.code == KeyCode::PageUp { -8 } else { -1 });
+                    None
+                }
+                _ => None,
+            };
+            if let Some(action) = action {
+                return self.activate(action, root, store);
+            }
+            return Ok(false);
+        }
+        if self.details.page == Some(details::Page::Workspaces)
+            && !self.approval_visible()
+            && self.diagnostic.is_none()
+            && !self.shell.more
+        {
+            if key.code == KeyCode::Esc {
+                return self.activate(shell::Action::WorkspaceBack, root, store);
+            }
+            if matches!(key.code, KeyCode::Char(_))
+                && key.kind == KeyEventKind::Press
+                && !key
+                    .modifiers
+                    .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+            {
+                if let Some(action) = shell::Action::for_key(
+                    key.code,
+                    &self.child_workspaces.actions(self.runner.is_some()),
+                ) {
+                    return self.activate(action, root, store);
+                }
+            }
+
+            if !self.shell.actions_focus
+                && self.child_workspaces.reader.is_some()
+                && key.code == KeyCode::Enter
+            {
+                return self.activate(shell::Action::WorkspaceBack, root, store);
+            }
+            if !self.shell.actions_focus && self.child_workspaces.reader.is_none() {
+                match key.code {
+                    KeyCode::Up | KeyCode::Down => {
+                        let state = &mut self.child_workspaces;
+                        let delta = if key.code == KeyCode::Up { -1 } else { 1 };
+                        if let Some(review) = &state.review {
+                            state.file = move_index(state.file, delta, review.files.len());
+                        } else {
+                            state.index = move_index(state.index, delta, state.rows.len());
+                            state.error = None;
+                        }
+                        state.revision = state.revision.wrapping_add(1);
+                        return Ok(false);
+                    }
+                    KeyCode::Enter => {
+                        return self.activate(shell::Action::OpenWorkspace, root, store)
+                    }
+                    _ => {}
+                }
+            }
+        }
         let typing = self.composer_active()
             || self.searching
             || self.activity_filtering
@@ -157,7 +251,16 @@ impl App {
                 .modifiers
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
-            if let Some(action) = shell::Action::for_key(key.code, &self.footer_actions()) {
+            let mut active = self.footer_actions();
+            if self.details.page.is_none()
+                && self.result_open
+                && self.view == View::Conversation
+                && self.diagnostic.is_none()
+                && self.artifact_browser.is_none()
+            {
+                active.push(shell::Action::Workspaces);
+            }
+            if let Some(action) = shell::Action::for_key(key.code, &active) {
                 return self.activate(action, root, store);
             }
         }
@@ -870,12 +973,7 @@ impl App {
 
         if self.diagnostic.is_some() || self.context_detail.is_some() {
             match key.code {
-                KeyCode::Esc => {
-                    self.clear_diagnostic();
-                    self.details.close();
-                    self.context_detail = None;
-                    self.detail_scroll = 0;
-                }
+                KeyCode::Esc => self.close_surface(store)?,
                 KeyCode::Down => self.scroll_detail(1),
                 KeyCode::Up => self.scroll_detail(-1),
                 KeyCode::Char('q') if self.runner.is_none() && self.manager_job.is_none() => {
@@ -980,6 +1078,7 @@ impl App {
         let workspace_actions = [
             shell::Action::ExportVerification,
             shell::Action::Reviewers,
+            shell::Action::Workspaces,
             shell::Action::ExportNativePatch,
             shell::Action::RecordCheckpoint,
             shell::Action::RouteStatus,
@@ -1027,6 +1126,8 @@ impl App {
             }
             KeyCode::Char('q') => self.notice = if self.manager_job.is_some() {
                 "Manager request active; wait for its result. /cancel-manager stops future retries."
+            } else if self.runner.as_ref().is_some_and(|worker|worker.workspace_outcome.is_some()) {
+                "Workspace action active; wait for recorded results. k stops before the next import file."
             } else {
                 "Agent running; wait for its result before exiting."
             }

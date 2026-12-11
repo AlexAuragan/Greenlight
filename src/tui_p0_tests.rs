@@ -64,6 +64,7 @@ fn start(app: &mut App, root: &Path, session: &str, instruction: &str, responses
         let _ = finished_tx.send(result.map_err(crate::tui_actions::RunnerError::from));
     });
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,
@@ -83,6 +84,7 @@ fn confirmation_is_visible_at_80x24_and_rejects_enter_repeat_and_global_shortcut
     let (answers, received) = mpsc::channel();
     let (_ft, finished) = mpsc::channel();
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,
@@ -277,6 +279,7 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
     })
     .unwrap();
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,
@@ -513,6 +516,7 @@ fn approval_prompt_returns_to_its_owning_session_after_sidebar_navigation() {
     let (answers, _received) = mpsc::channel();
     let (_finished, finished) = mpsc::channel();
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,
@@ -656,6 +660,7 @@ fn provider_retry_keeps_exact_messages_attempt_and_branch_without_replaying_a_to
         let _ = ft.send(result.map_err(crate::tui_actions::RunnerError::from));
     });
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,
@@ -728,6 +733,7 @@ fn approval_fifo_keeps_the_current_prompt_and_skips_cancelled_requests() {
     let (_ft, finished) = mpsc::channel();
     let mut app = App::new(None);
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,
@@ -819,6 +825,7 @@ fn scoped_approval_labels_identify_the_child_and_expiry_blocks_decisions() {
         .unwrap();
         let mut app = App::new(None);
         app.runner = Some(Runner {
+            workspace_outcome: None,
             tool_rerun: false,
             live: None,
             cancel_retry: None,

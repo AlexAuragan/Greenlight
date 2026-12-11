@@ -38,7 +38,34 @@ impl std::fmt::Display for RunnerError {
         }
     }
 }
+#[derive(Clone, Debug)]
+pub enum WorkspaceWork {
+    Prepare {
+        child: String,
+        checkpoint: String,
+    },
+    Bind {
+        child: String,
+        workspace: String,
+    },
+    Import {
+        workspace: String,
+        head: String,
+        files: Vec<String>,
+        choose: bool,
+    },
+    Discard {
+        workspace: String,
+        stamp: String,
+    },
+}
+#[derive(Clone)]
+pub struct WorkspaceOutcome {
+    pub message: String,
+    pub workspace: Option<String>,
+}
 pub struct Runner {
+    pub workspace_outcome: Option<std::sync::Arc<std::sync::Mutex<Option<WorkspaceOutcome>>>>,
     pub tool_rerun: bool,
     pub live: Option<crate::provider::stream::Preview>,
     pub cancel_retry: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
@@ -72,7 +99,16 @@ pub fn resume_route(root: PathBuf, session_id: String, message: String) -> Runne
     start(root, session_id, Work::Route(message))
 }
 
+pub fn workspace_action(
+    root: PathBuf,
+    session: String,
+    branch: String,
+    work: WorkspaceWork,
+) -> Runner {
+    start(root, session, Work::Workspace(branch, work))
+}
 enum Work {
+    Workspace(String, WorkspaceWork),
     Reviewer(String, String),
     Route(String),
     Resume(String),
@@ -85,6 +121,10 @@ fn start(root: PathBuf, session_id: String, work: Work) -> Runner {
     let (finished_tx, finished) = mpsc::channel();
     let owner_session = session_id.clone();
     let is_rerun = matches!(&work, Work::Rerun(..));
+    let workspace_outcome = matches!(&work, Work::Workspace(..))
+        .then(|| std::sync::Arc::new(std::sync::Mutex::new(None)));
+    let worker_outcome = workspace_outcome.clone();
+
     let cancel_retry = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let worker_cancel = cancel_retry.clone();
 
@@ -103,6 +143,62 @@ fn start(root: PathBuf, session_id: String, work: Work) -> Runner {
                 .enable_all()
                 .build()?;
             match work {
+                Work::Workspace(branch, action) => {
+                    let selected = engine.store.session(&session_id)?;
+                    if selected.active_branch != branch {
+                        bail!("Branch changed; workspace action was not retargeted");
+                    }
+                    let (message, workspace) = match action {
+                        WorkspaceWork::Prepare { child, checkpoint } => {
+                            let receipt = engine.prepare_child_workspace_at(
+                                &session_id,
+                                &child,
+                                Some(&checkpoint),
+                            )?;
+                            (format!("Private copy prepared for {child}. Bind it explicitly before continuing the writer."), Some(receipt.id))
+                        }
+                        WorkspaceWork::Bind { child, workspace } => {
+                            engine.bind_child_workspace(&session_id, &child, &workspace)?;
+                            (
+                                format!(
+                                    "Private copy bound to {child}. Continue the child when ready."
+                                ),
+                                Some(workspace),
+                            )
+                        }
+                        WorkspaceWork::Import {
+                            workspace,
+                            head,
+                            files,
+                            choose,
+                        } => {
+                            let message = engine.import_child_workspace(
+                                &session_id,
+                                &workspace,
+                                &files,
+                                choose,
+                                &head,
+                            )?;
+                            (message, Some(workspace))
+                        }
+                        WorkspaceWork::Discard { workspace, stamp } => {
+                            crate::child_workspace::discard_at(
+                                &engine.store,
+                                &selected,
+                                &workspace,
+                                Some(&stamp),
+                            )?;
+                            (
+                                "Private copy discarded; live files and provenance retained."
+                                    .into(),
+                                None,
+                            )
+                        }
+                    };
+                    *worker_outcome.as_ref().unwrap().lock().unwrap() =
+                        Some(WorkspaceOutcome { message, workspace });
+                    Ok(())
+                }
                 Work::Rerun(branch, request) => {
                     runtime.block_on(engine.rerun_tool(&session_id, &branch, request))
                 }
@@ -122,8 +218,13 @@ fn start(root: PathBuf, session_id: String, work: Work) -> Runner {
     });
 
     Runner {
+        workspace_outcome: workspace_outcome.clone(),
         tool_rerun: is_rerun,
-        live: if is_rerun { None } else { Some(live) },
+        live: if is_rerun || workspace_outcome.is_some() {
+            None
+        } else {
+            Some(live)
+        },
         prompts,
         finished,
         answers,

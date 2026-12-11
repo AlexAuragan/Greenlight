@@ -248,6 +248,7 @@ fn tiny_approval_cannot_be_accepted_and_resize_keeps_its_request() {
     let (answers, received) = mpsc::channel();
     let (_ft, finished) = mpsc::channel();
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,
@@ -310,6 +311,7 @@ fn approval_owner_switch_preserves_both_session_drafts() {
     let (answers, _rx) = mpsc::channel();
     let (_ft, finished) = mpsc::channel();
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,
@@ -489,6 +491,7 @@ fn artifact_history_closes_after_branch_switch_and_approvals_take_priority() {
     let (answers, _rx) = mpsc::channel();
     let (_ft, finished) = mpsc::channel();
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: None,
@@ -525,6 +528,7 @@ fn retry_cancellation_is_explicit_and_does_not_interfere_with_text_or_approvals(
     let (answers, _rx) = mpsc::channel();
     let (_ft, finished) = mpsc::channel();
     app.runner = Some(Runner {
+        workspace_outcome: None,
         tool_rerun: false,
         live: None,
         cancel_retry: Some(cancel.clone()),

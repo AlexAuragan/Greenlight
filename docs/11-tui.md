@@ -287,3 +287,9 @@ The [GL-018 restore assessment](58-restore-failure-assessment.md) details partia
 
 
 Targeted reviewer guidance: More → [B] Reviewers → arrows select an unfinished reviewer → [g] Guide selected reviewer. The composer identifies its recipient; Queue guidance records the note without inference. An in-flight reviewer finishes locally and pauses for explicit continuation; siblings continue independently. After it pauses, [t] Retry selected reviewer sends its updated saved messages. Stale targets retain the draft. See [delivery, limits and recovery](60-parallel-review-orchestration.md#targeted-reviewer-guidance--2026-12-09).
+
+### Child workspace review and imports
+
+Open **More → [w] Workspaces**, or select an eligible writer in **Reviewers → [w] Workspaces** to enable **[p] Prepare copy**. Bind and Continue are separate actions. Arrows browse copies/files; Enter opens a frozen diff; Space selects files; **[i] Review import** opens confirmation. Conflicts require **[o] Choose this copy** and then **[y] Confirm** or a fresh click; Enter is inert. Help remains available above the confirmation. The compact footer shows immediate actions and More holds secondary controls.
+
+**[u] Import status** explains durable partial results. **[R] Refresh** clears selections and captures a fresh proposal; passive polling never replaces the reviewed head. Switching session/branch clears the review. **[x] Discard copy** pins current permitted source bytes/identity and never reverts live imports. See the [complete workspace contract and recovery limits](65-child-execution-contract.md#tui-workspace-controls).

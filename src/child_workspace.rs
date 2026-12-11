@@ -35,6 +35,14 @@ impl Engine {
     /// User command is the approval to copy the permitted source set, not to
     /// execute project code, expose it to inference or import resulting changes.
     pub fn prepare_child_workspace(&self, session: &str, child: &str) -> Result<Receipt> {
+        self.prepare_child_workspace_at(session, child, None)
+    }
+    pub fn prepare_child_workspace_at(
+        &self,
+        session: &str,
+        child: &str,
+        expected: Option<&str>,
+    ) -> Result<Receipt> {
         let s = self.store.session(session)?;
         let snapshot = self
             .store
@@ -49,6 +57,10 @@ impl Engine {
             bail!("Workspace preparation requires an idle current unfinished executable child; recover interrupted ownership first");
         }
         let cp = &snapshot.checkpoint;
+        if expected.is_some_and(|id| id != cp.id) {
+            bail!("Child checkpoint changed; refresh before preparing a copy");
+        }
+
         self.store
             .with_project_control(&s, "child-workspace-prepare", |lease| {
                 self.validate_continuation(&s, cp)?;
@@ -227,9 +239,18 @@ pub fn inspect(store: &Store, s: &Session, id: &str) -> Result<String> {
 }
 
 pub fn discard(store: &Store, s: &Session, id: &str) -> Result<()> {
+    discard_at(store, s, id, None)
+}
+pub fn discard_at(store: &Store, s: &Session, id: &str, expected: Option<&str>) -> Result<()> {
     store.with_project_control(s, "child-workspace-discard", |_| {
         crate::sandbox_job::ensure_clean(&store.directory_fd)?;
         let receipt = load(store, s, id)?;
+        if let Some(expected) = expected {
+            if copy_stamp(store, s, id)? != expected {
+                bail!("Private copy changed since discard review; refresh before trying again");
+            }
+        }
+
         let runs = store.directory_fd.open_dir(Path::new("child-workspaces"))?;
         // Invalidate use before removal. A failed removal retains a tombstone;
         // report the error rather than resurrecting an uncertain directory.
@@ -244,4 +265,28 @@ pub fn discard(store: &Store, s: &Session, id: &str) -> Result<()> {
             .context("Workspace invalidated but removal failed; inspect retained files manually")?;
         Ok(())
     })
+}
+
+/// A destructive UI confirmation pins actual private-copy bytes and identity,
+/// including permitted manual changes, rather than merely the older proposal head.
+pub fn copy_stamp(store: &Store, s: &Session, id: &str) -> Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let receipt = load(store, s, id)?;
+    let holder = store
+        .directory_fd
+        .open_dir(&Path::new("child-workspaces").join(&receipt.directory))?;
+    let source = holder.open_dir(Path::new("source"))?;
+    let identity = source.clone_file()?.metadata()?;
+    let capture = source_snapshot::capture(&source, None, &AtomicBool::new(false))?;
+    if !capture.1.is_empty() {
+        bail!(
+            "Private copy contains excluded paths; inspect it manually before explicit CLI discard"
+        );
+    }
+
+    Ok(digest(&serde_json::to_vec(&(
+        identity.dev(),
+        identity.ino(),
+        capture,
+    ))?))
 }

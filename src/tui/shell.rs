@@ -129,7 +129,7 @@ impl App {
                 .iter()
                 .map(|f| (&f.path, f.revision, f.kept))
                 .collect::<Vec<_>>()
-        )
+        ) + &format!(":workspaces:{}", self.child_workspaces.revision)
     }
     pub(super) fn begin_frame(&self) {
         self.shell.hits.borrow_mut().clear();
@@ -164,6 +164,9 @@ impl App {
         self.focus == Focus::Compose && !self.blocking_surface()
     }
     pub(super) fn more_actions(&self) -> Vec<Action> {
+        if self.details.page == Some(details::Page::Workspaces) && self.diagnostic.is_none() {
+            return self.child_workspaces.actions(self.runner.is_some());
+        }
         if self.diagnostic.is_some() || self.attention_visible() {
             let mut actions = vec![
                 Action::RecordedActivity,
@@ -222,6 +225,7 @@ impl App {
             Action::ConversationDump,
             Action::ExportVerification,
             Action::Reviewers,
+            Action::Workspaces,
             Action::ExportNativePatch,
             Action::RecordCheckpoint,
             Action::RouteStatus,
@@ -526,6 +530,9 @@ impl App {
             }
             return vec![Action::FullDiagnostic, Action::Close];
         }
+        if self.details.page == Some(details::Page::Workspaces) {
+            return self.child_workspaces.primary_actions(self.runner.is_some());
+        }
         if self.details.page.is_some() {
             let mut actions = self.details.actions();
             if self.details.page == Some(details::Page::Reviewers) && self.runner.is_some() {
@@ -701,6 +708,9 @@ impl App {
     }
     pub(super) fn shell_actions(&self) -> Vec<Action> {
         let mut actions = self.footer_actions();
+        if self.child_workspaces.pending.is_some() {
+            return actions;
+        }
         if !self.blocking_surface()
             || self.new_session.is_some()
             || self.diagnostic.is_some()
@@ -761,6 +771,10 @@ impl App {
             DecisionLayer::Revert => matches!(
                 action,
                 ConfirmRevert | CancelRevert | Help | Close | Copy | Editor
+            ),
+            DecisionLayer::WorkspaceConfirm => matches!(
+                action,
+                ConfirmWorkspace | CancelWorkspace | ChooseWorkspace | Help | Close | Copy
             ),
             DecisionLayer::Workspace => !matches!(action, Decision(_)),
         };
@@ -870,6 +884,40 @@ impl App {
                     .unwrap_or_else(|| {
                         "Project available. Start explicitly when ready; no work was queued.".into()
                     });
+            }
+            Workspaces => {
+                let selected = if self.details.page == Some(details::Page::Reviewers) {
+                    self.details.reviewers.as_ref().and_then(|snapshot| {
+                        snapshot
+                            .jobs()
+                            .get(self.details.reviewer_index)
+                            .filter(|job| {
+                                snapshot.current
+                                    && snapshot.idle
+                                    && job.agent.as_ref().is_some_and(|state| {
+                                        state.writer && state.workspace.is_none()
+                                    })
+                            })
+                            .map(|job| workspaces::PrepareTarget {
+                                child: job.id.clone(),
+                                checkpoint: snapshot.checkpoint.id.clone(),
+                            })
+                    })
+                } else {
+                    None
+                };
+                self.artifact_browser = None;
+                self.context_detail = None;
+                self.clear_diagnostic();
+                self.open_run_details(details::Page::Workspaces, store);
+                self.reload_child_workspaces(store)?;
+                self.child_workspaces.prepare = selected;
+            }
+            RefreshWorkspaces | OpenWorkspace | WorkspaceBack | PrepareWorkspace
+            | BindWorkspace | ContinueWorkspace | ToggleWorkspaceFile | ImportWorkspace
+            | DiscardWorkspace | WorkspaceStatus | ChooseWorkspace | ConfirmWorkspace
+            | CancelWorkspace | WorkspaceRow(_) => {
+                self.workspace_action(action, root, store)?;
             }
             Reviewers => self.open_run_details(details::Page::Reviewers, store),
             RefreshReviewers => {
@@ -1721,6 +1769,7 @@ impl App {
                 if self.help
                     || self.approval_visible()
                     || self.edits.pending.is_some()
+                    || self.child_workspaces.pending.is_some()
                     || self.restart_plan.is_some()
                 {
                     return Ok(false);
@@ -1883,6 +1932,32 @@ pub(super) fn button(frame: &mut Frame, app: &App, area: Rect, action: Action, f
             .fg(if primary { theme::FOCUS } else { theme::TEXT })
             .bg(theme::PANEL)
     };
+    let destructive_workspace = action == Action::ConfirmWorkspace
+        && app
+            .child_workspaces
+            .pending
+            .as_ref()
+            .is_some_and(|pending| {
+                matches!(
+                    pending.work,
+                    tui_actions::WorkspaceWork::Import { .. }
+                        | tui_actions::WorkspaceWork::Discard { .. }
+                )
+            });
+    let base = if destructive_workspace {
+        base.fg(if keyboard_focus {
+            theme::BACKGROUND
+        } else {
+            theme::ERROR
+        })
+        .bg(if keyboard_focus {
+            theme::ERROR
+        } else {
+            theme::PANEL
+        })
+    } else {
+        base
+    };
     let available = area.width.saturating_sub(if area.height >= 3 {
         4
     } else if keyboard_focus {
@@ -1983,13 +2058,13 @@ pub(super) fn button(frame: &mut Frame, app: &App, area: Rect, action: Action, f
                 } else {
                     ratatui::widgets::BorderType::Rounded
                 })
-                .border_style(
-                    Style::default().fg(if focused || primary || active_overview {
-                        theme::FOCUS
-                    } else {
-                        theme::BORDER
-                    }),
-                ),
+                .border_style(Style::default().fg(if destructive_workspace {
+                    theme::ERROR
+                } else if focused || primary || active_overview {
+                    theme::FOCUS
+                } else {
+                    theme::BORDER
+                })),
         );
     }
     frame.render_widget(paragraph, area);
@@ -2098,6 +2173,7 @@ mod tests {
         let (answers, received) = mpsc::channel();
         let (ft, finished) = mpsc::channel();
         app.runner = Some(Runner {
+            workspace_outcome: None,
             tool_rerun: false,
             live: None,
             cancel_retry: None,
@@ -2189,6 +2265,7 @@ mod tests {
         let (answers, received) = mpsc::channel();
         let (_ft, finished) = mpsc::channel();
         app.runner = Some(Runner {
+            workspace_outcome: None,
             tool_rerun: false,
             live: None,
             cancel_retry: None,

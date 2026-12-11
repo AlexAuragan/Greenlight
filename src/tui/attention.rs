@@ -735,6 +735,7 @@ mod tests {
         let (answers, received) = mpsc::channel();
         let (_ft, finished) = mpsc::channel();
         app.runner = Some(Runner {
+            workspace_outcome: None,
             tool_rerun: false,
             live: None,
             cancel_retry: None,

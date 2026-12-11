@@ -92,7 +92,7 @@ For complete model/tool evidence, use [conversation dumps](docs/35-conversation-
 
 When execution blocks, use `history`, inspect artifacts and then `resume --instruction`. If an attempt should be superseded without losing history, use `fork` from the desired event. Forking offers to restore **tracked native edits** first. Shell-only or manual changes cannot be reconstructed; preview with `restore --dry-run`.
 
-Declared inline child writers can retain proposals in separate private copies. CLI review and explicit per-file imports use confirmed proposal heads, competing-proposal selection and the native edit journal; workflow completion never imports automatically. See [child workspace/import controls](docs/65-child-execution-contract.md#guarded-live-imports-and-competing-proposals). Workspace-specific TUI controls are still being integrated.
+Declared inline child writers can retain proposals in separate private copies. CLI/TUI review and explicit per-file imports use confirmed proposal heads, competing-proposal selection and the native edit journal; workflow completion never imports automatically. See [child workspace/import controls](docs/65-child-execution-contract.md#guarded-live-imports-and-competing-proposals). Open **More → [w] Workspaces**, or select a writer in Reviewers and open Workspaces to prepare its copy.
 
 ## Design summary
 

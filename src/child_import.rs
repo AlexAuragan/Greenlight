@@ -146,31 +146,75 @@ fn completed(store: &Store, s: &Session, id: &str) -> Result<BTreeSet<String>> {
         .collect())
 }
 
-pub fn conflicts(store: &Store, s: &Session, id: &str) -> Result<String> {
+pub struct ReviewPeer {
+    pub child: String,
+    pub workspace: String,
+}
+pub struct ReviewFile {
+    pub path: String,
+    pub diff: String,
+    pub peers: Vec<ReviewPeer>,
+    pub imported: bool,
+}
+pub struct Review {
+    pub child: String,
+    pub head: String,
+    pub files: Vec<ReviewFile>,
+}
+pub fn review(store: &Store, s: &Session, id: &str) -> Result<Review> {
     store.with_project_control(s, "child-import-inspect", |_| {
         let copies = proposal_set(store, s, id)?;
         let selected = copies.iter().find(|p| p.binding.id == id).unwrap();
         let imported = completed(store, s, id)?;
-        let confirmed_head = &selected.binding.head;
-        let mut text = format!("Proposals for {} · child {}\nConfirmed proposal head: {confirmed_head}\nNo files imported by this inspection.\n", id, selected.receipt.child);
-        for edit in &selected.edits {
-            let peers = competing(&copies, selected, &edit.path);
-            let state = if imported.contains(&edit.path) {
-                "journaled import"
-            } else if peers.is_empty() {
-                "uncontested"
-            } else {
-                "competing proposals"
-            };
-            text.push_str(&format!("{:?}: {state}", edit.path));
-            for peer in peers {
-                text.push_str(&format!(" · {} ({})", peer.receipt.child, peer.binding.id));
-            }
-            text.push('\n');
-        }
-        text.push_str("Choose the workspace, its confirmed --head and explicit --file paths. Different competing proposals require --choose-conflicts; live drift is always refused.\n");
-        Ok(crate::approval_prompt::visible_terminal_text(&text))
+        let files = selected
+            .edits
+            .iter()
+            .map(|edit| ReviewFile {
+                path: edit.path.clone(),
+                diff: crate::approval_prompt::visible_terminal_text(&crate::changes::unified(
+                    &edit.path,
+                    edit.before.as_deref(),
+                    &edit.after,
+                )),
+                peers: competing(&copies, selected, &edit.path)
+                    .iter()
+                    .map(|peer| ReviewPeer {
+                        child: peer.receipt.child.clone(),
+                        workspace: peer.binding.id.clone(),
+                    })
+                    .collect(),
+                imported: imported.contains(&edit.path),
+            })
+            .collect();
+        Ok(Review {
+            child: selected.receipt.child.clone(),
+            head: selected.binding.head.clone(),
+            files,
+        })
     })
+}
+pub fn conflicts(store: &Store, s: &Session, id: &str) -> Result<String> {
+    let review = review(store, s, id)?;
+    let mut text = format!(
+        "Proposals for {id} · child {}\nConfirmed proposal head: {}\nNo files imported by this inspection.\n",
+        review.child, review.head
+    );
+    for file in review.files {
+        let state = if file.imported {
+            "journaled import"
+        } else if file.peers.is_empty() {
+            "uncontested"
+        } else {
+            "competing proposals"
+        };
+        text.push_str(&format!("{:?}: {state}", file.path));
+        for peer in file.peers {
+            text.push_str(&format!(" · {} ({})", peer.child, peer.workspace));
+        }
+        text.push('\n');
+    }
+    text.push_str("Choose the workspace, its confirmed --head and explicit --file paths. Different competing proposals require --choose-conflicts; live drift is always refused.\n");
+    Ok(crate::approval_prompt::visible_terminal_text(&text))
 }
 
 impl Engine {

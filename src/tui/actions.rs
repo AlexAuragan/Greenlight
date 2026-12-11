@@ -3,6 +3,22 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
+    Workspaces,
+    RefreshWorkspaces,
+    OpenWorkspace,
+    WorkspaceBack,
+    PrepareWorkspace,
+    BindWorkspace,
+    ContinueWorkspace,
+    ToggleWorkspaceFile,
+    ImportWorkspace,
+    DiscardWorkspace,
+    WorkspaceStatus,
+    ChooseWorkspace,
+    ConfirmWorkspace,
+    CancelWorkspace,
+    WorkspaceRow(usize),
+
     ContinueGuidance,
     ReviewGuidanceRestart,
     RouteStatus,
@@ -212,6 +228,32 @@ macro_rules! binding {
 }
 
 pub(super) const BINDINGS: &[Binding] = &[
+    binding!(Workspaces, 'w', "Workspaces"),
+    binding!(RefreshWorkspaces, 'R', "Refresh"),
+    Binding {
+        action: Action::OpenWorkspace,
+        key: KeyCode::Enter,
+        label: "[Enter] Open",
+    },
+    Binding {
+        action: Action::WorkspaceBack,
+        key: KeyCode::Esc,
+        label: "[Esc] Back",
+    },
+    Binding {
+        action: Action::ToggleWorkspaceFile,
+        key: KeyCode::Char(' '),
+        label: "[Space] Select",
+    },
+    binding!(PrepareWorkspace, 'p', "Prepare copy"),
+    binding!(BindWorkspace, 'b', "Bind copy"),
+    binding!(ContinueWorkspace, 't', "Continue child"),
+    binding!(ImportWorkspace, 'i', "Review import"),
+    binding!(DiscardWorkspace, 'x', "Discard copy"),
+    binding!(WorkspaceStatus, 'u', "Import status"),
+    binding!(ChooseWorkspace, 'o', "Choose this copy"),
+    binding!(ConfirmWorkspace, 'y', "Confirm"),
+    binding!(CancelWorkspace, 'n', "Cancel"),
     binding!(ContinueGuidance, 'v', "Continue after review"),
     binding!(ReviewGuidanceRestart, 'g', "Review restart"),
     binding!(RouteStatus, 'G', "Instruction delivery"),
@@ -437,9 +479,13 @@ impl App {
             self.detail_scroll = 0;
         } else if self.diagnostic.is_some() || self.context_detail.is_some() {
             self.clear_diagnostic();
-            self.details.close();
+            if self.details.page != Some(details::Page::Workspaces) {
+                self.details.close();
+            }
             self.context_detail = None;
             self.detail_scroll = 0;
+        } else if self.details.page == Some(details::Page::Workspaces) {
+            self.workspace_back(store);
         } else if self.details.page.is_some() {
             self.back_run_details(store);
         } else if self.restart_plan.is_some() || !self.restart_choices.is_empty() {
@@ -468,6 +514,7 @@ pub(super) enum DecisionLayer {
     HumanEvidence,
     HumanChoice,
     Revert,
+    WorkspaceConfirm,
     Workspace,
 }
 
@@ -483,6 +530,10 @@ impl App {
             } else {
                 DecisionLayer::HumanChoice
             }
+        } else if self.child_workspaces.pending.is_some()
+            && self.details.page == Some(details::Page::Workspaces)
+        {
+            DecisionLayer::WorkspaceConfirm
         } else if self.edits.pending.is_some() {
             DecisionLayer::Revert
         } else {
