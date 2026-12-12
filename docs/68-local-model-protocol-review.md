@@ -6,7 +6,7 @@ Review of the user-supplied GL-021 audit trace using `qwen3.5:9b` through local 
 
 The first GL-022 slice now scopes model-facing repair guidance to the active child profile: read-only gets read, an agent writer gets read/private-workspace write, and tool-free stages get no tools. Only enabled tools receive syntax examples. Typed parser name errors preserve the original diagnostic text while allowing child-specific presentation without matching strings. The original failed response and exact parser error remain in `parallel.child-response` / `parallel.child-turn.validation_error`; root parser messages, rejection rules and permission checks are unchanged. The global catalog therefore remains visible as original forensic evidence, not as the child's repaired capability list.
 
-This does not resolve nested naming, report/finish serialization or establish improved live qwen3.5 behavior. Those remain the next GL-022 work described below. The historical findings refer to the supplied pre-fix run.
+The subsequent stage-contract slice makes `current_stage.output` and top-level `output` agree on the local definition name, with host exports kept in `host_mapping` and provenance in `child_workflow`. Nested instruction headers no longer advertise a second mapped output as the requested report. Error guidance uses the canonical name; existing accepted aliases and persisted export mappings are unchanged. This does not resolve report/finish serialization or establish improved live qwen3.5 behavior. Those remain the next GL-022 work described below. The historical findings refer to the supplied pre-fix run.
 
 ## What the trace establishes
 
@@ -34,8 +34,8 @@ These are protocol/prompt design weaknesses, alongside demonstrated model adhere
 
 ## Next GL-022 work
 
-- Scope repair feedback/tool descriptions to the active child profile, while retaining raw errors and outputs.
-- Normalize the visible stage/output contract across nested definitions without changing persisted provenance or export mappings.
+- Completed: scope repair feedback/tool descriptions to the active child profile, retaining raw errors and outputs.
+- Completed: normalize the visible stage/output contract across nested definitions without changing persisted provenance or export mappings.
 - Evaluate provider-supported structured output/native tool calling, or an explicitly staged report/acknowledgement/finish contract. Keep unknown/multi-action responses rejected; do not extract intent or execute partial parses.
 - Compare model/protocol combinations on the same small scripted task before selecting defaults. A larger local model may help, but no live 27B test was run for this review.
 

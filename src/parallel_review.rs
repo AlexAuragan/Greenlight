@@ -922,16 +922,20 @@ impl Engine {
                     json!({"role":"system","content":system}),
                     json!({"role":"user","content":json!({"review_job":task.id,"output":task.agent.as_ref().and_then(|agent| agent.resolved.as_ref()).filter(|source| !source.steps.is_empty()).map_or(task.output.as_str(), |source| source.output.as_str()),"child_workflow":task.agent.as_ref().and_then(|agent| agent.resolved.as_ref()).map(|source| json!({"workflow":source.workflow,"step":source.step,"output":source.output})),"goal":s.goal,"step":step.id,"task":task.prompt,"group_prompt":prompt,"project_instructions":instructions,"instructions":extra,"files":files,"artifacts":artifacts}).to_string()}),
                 ];
-                if let Some(definition) = agent
-                    .as_ref()
-                    .and_then(|state| state.source.as_ref()?.steps.first()?.definition.as_ref())
-                {
+                if let Some(state) = &agent {
                     let mut packet: Value = serde_json::from_str(
                         messages[1]["content"]
                             .as_str()
                             .context("Missing child packet")?,
                     )?;
-                    packet["child_workflow"]["definition"] = serde_json::to_value(definition)?;
+                    if let Some(definition) = state
+                        .source
+                        .as_ref()
+                        .and_then(|source| source.steps.first()?.definition.as_ref())
+                    {
+                        packet["child_workflow"]["definition"] = serde_json::to_value(definition)?;
+                    }
+                    state.describe_stage(&mut packet, &task.output);
                     messages[1]["content"] = packet.to_string().into();
                 }
                 if serde_json::to_vec(&messages)?.len() > self.cfg.session.max_conversation_bytes {

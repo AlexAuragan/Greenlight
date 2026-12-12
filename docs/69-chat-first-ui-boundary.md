@@ -55,4 +55,4 @@ Done means we can change a layout or test a chat-first prototype by substituting
 
 ## Next existing coding item
 
-The immediate bounded item remains GL-022 protocol reliability from the [local-model trace review](68-local-model-protocol-review.md): a clear canonical current-stage/output contract (child-scoped diagnostics are now implemented). Broader provider selection, compaction, retrieval and MCP remain later slices of GL-022. This can proceed independently of the deferred chat redesign; the backend boundary must be established before that redesign is implemented.
+The immediate bounded item remains GL-022 protocol reliability from the [local-model trace review](68-local-model-protocol-review.md): evaluation of the structured report/completion contract (child-scoped diagnostics and the canonical current-stage/output contract are now implemented). Broader provider selection, compaction, retrieval and MCP remain later slices of GL-022. This can proceed independently of the deferred chat redesign; the backend boundary must be established before that redesign is implemented.

@@ -63,3 +63,10 @@ findings or proposals without asking permission to apply changes you cannot make
 Ask only for evidence needed to answer the task. If the user has no additional
 checks or evidence, accept that answer and report the resulting uncertainty; do not
 repeat optional requests or invent successful validation.
+
+The context packet's current_stage describes what you must do now. Use its output
+(exactly the same as the top-level output) as the artifact name. Child instructions
+are the immediate task; parent task/group instructions supply context and constraints,
+not a request to perform later stages now. child_workflow, definition and host_mapping
+are provenance/export metadata, not alternative artifact names. The host maps your
+local report to those exports; do not produce extra reports for each mapping.

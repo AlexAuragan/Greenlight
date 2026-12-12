@@ -23,6 +23,18 @@ fn nested_response(messages: &[Value]) -> std::result::Result<String, String> {
     let packet: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
     let step = packet["child_workflow"]["step"].as_str().unwrap();
     let artifacts = packet["artifacts"].as_array().unwrap();
+    assert_eq!(packet["current_stage"]["output"], packet["output"]);
+    assert_eq!(
+        packet["current_stage"]["step"],
+        packet["child_workflow"]["step"]
+    );
+    assert_eq!(packet["host_mapping"]["parent_export"], "correctness.md");
+    match step {
+        "left--read" | "right--read" => assert_eq!(packet["output"], "evidence.md"),
+        "left--summarize" | "right--summarize" => assert_eq!(packet["output"], "report.md"),
+        _ => {}
+    }
+
     let actions: Vec<_> = messages
         .iter()
         .filter(|m| m["role"] == "assistant")
@@ -129,6 +141,7 @@ async fn nested_child_repeated_definitions_map_exports_select_inputs_and_keep_in
     );
     let mut at_read = state.clone();
     at_read.completed.truncate(1);
+    at_read.draft = None;
     at_read.source.as_mut().unwrap().step = "left--read".into();
     at_read.source.as_mut().unwrap().output = "left/evidence.md".into();
     assert!(crate::child_agent::parse(
@@ -137,6 +150,19 @@ async fn nested_child_repeated_definitions_map_exports_select_inputs_and_keep_in
         &at_read
     )
     .is_ok());
+    for raw in [
+        "action: finish",
+        "action: artifact\nname: wrong.md\ncontent: rejected",
+    ] {
+        let error = crate::child_agent::parse(raw, "correctness.md", &at_read)
+            .err()
+            .unwrap();
+        let feedback = crate::child_agent::repair_feedback(&error, &at_read);
+        assert!(feedback.contains("evidence.md"), "{feedback}");
+        assert!(!feedback.contains("left/evidence.md"), "{feedback}");
+        assert!(!feedback.contains("correctness.md"), "{feedback}");
+    }
+    assert!(at_read.draft.is_none());
     for name in ["right/evidence.md", "left.md", "correctness.md"] {
         assert!(crate::child_agent::parse(
             &format!("action: artifact\nname: {name}\ncontent: foreign export"),
@@ -238,7 +264,9 @@ async fn nested_child_single_read_definition_and_max_depth_keep_entry_metadata_a
             .as_str()
             .unwrap()
             .ends_with("--gather"));
-        assert_eq!(packet["output"], "export.md");
+        assert_eq!(packet["output"], "report.md");
+        assert_eq!(packet["current_stage"]["output"], "report.md");
+        assert_eq!(packet["host_mapping"]["stage_export"], "export.md");
         assert_eq!(
             packet["task"]
                 .as_str()

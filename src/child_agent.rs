@@ -139,6 +139,31 @@ impl State {
             .and_then(|source| source.steps.get(self.completed.len()))
             .map_or(StageKind::Agent, |stage| stage.kind)
     }
+    /// The local definition name is the model contract; mapped exports stay host metadata.
+    pub(crate) fn output<'a>(&'a self, fallback: &'a str) -> &'a str {
+        self.source.as_ref().map_or(fallback, |source| {
+            source
+                .steps
+                .get(self.completed.len())
+                .and_then(|stage| stage.definition.as_ref())
+                .map_or(source.output.as_str(), |definition| {
+                    definition.output.as_str()
+                })
+        })
+    }
+    pub(crate) fn describe_stage(&self, packet: &mut Value, export: &str) {
+        let output = self.output(export);
+        packet["output"] = output.into();
+        packet["current_stage"] = serde_json::json!({
+            "step": self.source.as_ref().map(|source| source.step.as_str()),
+            "kind": self.kind(),
+            "output": output,
+        });
+        packet["host_mapping"] = serde_json::json!({
+            "stage_export": self.source.as_ref().map_or(export, |source| source.output.as_str()),
+            "parent_export": export,
+        });
+    }
     pub(crate) fn system(&self) -> &'static str {
         if self.writer {
             return WRITER_SYSTEM;
@@ -214,6 +239,7 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
         .as_ref()
         .filter(|source| !source.steps.is_empty() && state.completed.len() + 1 < source.steps.len())
         .map_or(output, |source| source.output.as_str());
+    let canonical_output = state.output(output);
     let action = crate::tools::parse_action(raw)?;
     match action.action.as_str() {
         "tool" if state.kind() == StageKind::Agent && (action.tool.as_deref() == Some("read") || (state.writer && action.tool.as_deref() == Some("write"))) => Ok(Action::Tool(action)),
@@ -223,8 +249,8 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
             Ok(Action::Artifact(action.content.context("Missing report content")?))
         }
         "finish" if state.draft.is_some() => Ok(Action::Finish),
-        "finish" => bail!("Register the declared report {output} before finishing"),
-        _ => bail!("Child permits {}, ask_user with input: QUESTION, artifact named {output}, and finish; this rejected action was not executed", if state.writer { "private workspace tool: read or write" } else if state.kind() == StageKind::ToolFreeAgent { "no tools" } else { "only tool: read" }),
+        "finish" => bail!("Register the declared report {canonical_output} before finishing"),
+        _ => bail!("Child permits {}, ask_user with input: QUESTION, artifact named {canonical_output}, and finish; this rejected action was not executed", if state.writer { "private workspace tool: read or write" } else if state.kind() == StageKind::ToolFreeAgent { "no tools" } else { "only tool: read" }),
     }
 }
 /// Prepare a new independent conversation, retaining confirmed earlier steps.
@@ -347,14 +373,6 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
         StageKind::Review => crate::child_review::CONTEXT,
         _ => SYSTEM,
     };
-    job.messages = vec![
-        serde_json::json!({"role":"system","content":system}),
-        serde_json::json!({"role":"user","content":packet.to_string()}),
-    ];
-    for note in &state.guidance {
-        job.messages
-            .push(serde_json::json!({"role":"user","content":note}));
-    }
     job.model = match next.kind {
         StageKind::Human => "(human)".into(),
         StageKind::Command => "(command)".into(),
@@ -364,6 +382,15 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
             .clone()
             .unwrap_or_else(|| fallback_model.to_owned()),
     };
+    state.describe_stage(&mut packet, &job.output);
+    job.messages = vec![
+        serde_json::json!({"role":"system","content":system}),
+        serde_json::json!({"role":"user","content":packet.to_string()}),
+    ];
+    for note in &state.guidance {
+        job.messages
+            .push(serde_json::json!({"role":"user","content":note}));
+    }
     state.draft = None;
     state.pending = None;
     state.command = None;

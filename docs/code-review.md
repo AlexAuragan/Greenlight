@@ -1,5 +1,9 @@
 # Code review
 
+## GL-022 current-stage/output contract — 2026-12-12
+
+One state-owned projection supplies the canonical local report name for initial child requests, stage transitions and parser repair messages. Explicit current-stage metadata and host export mappings keep model instructions separate from storage/provenance. Nested prompt headers retain definition identity without presenting a mapped export as another requested output. Existing accepted local/mapped/final aliases, persisted state and output mapping are unchanged; no parser relaxation or partial execution is added. Previously captured conversations remain exact evidence; this change does not rewrite saved requests. Changed resolved prompts remain subject to the existing continuation fingerprint checks.
+
 ## GL-022 child-specific diagnostics — 2026-12-12
 
 The shared action parser now tags unknown action/tool names with a typed error whose Display preserves the existing diagnostic. Child repair rendering uses that type to select a profile-specific catalog/example rather than scraping error strings or changing parsing. Raw errors are still captured before model-facing feedback is rendered. The current stage kind determines capabilities before the writer flag, so a tool-free stage is never advertised as a writer. Forbidden/unknown actions still fail the original parser/child checks; no command is inferred or dispatched from an error.

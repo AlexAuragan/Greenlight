@@ -1,5 +1,11 @@
 # Validation
 
+## GL-022 canonical nested stage/output — 2026-12-12
+
+The final full suite passes: **782 ordinary tests**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Scripted nested-child coverage asserts the canonical packet output on repeated read and tool-free synthesis stages, the current stage identity, and a separate parent export mapping. Deep/single-stage nesting uses the original definition name rather than the final mapped export. Existing artifact selection, model selection, independent sibling evidence, saved provenance, continuation and namespace checks remain covered. A follow-up focused check verifies rejected finish/wrong-output actions name the canonical local output without advertising mapped or parent exports; no draft is registered. Legacy alias acceptance remains intact. No live model-quality improvement is claimed.
+
+Saved model requests are not rewritten. Newly resolved prompt changes still pass through the existing continuation fingerprint checks; this is not a checkpoint migration or a bypass for changed definitions.
+
 ## GL-022 child-scoped repair diagnostics — 2026-12-12
 
 **782 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass.

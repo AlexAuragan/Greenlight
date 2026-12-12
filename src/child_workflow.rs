@@ -222,13 +222,8 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
                 stage.inputs.dedup();
                 let definition = stage.definition.as_ref().unwrap();
                 stage.prompt = format!(
-                    "Nested invocation: {} · definition {} / {} · local output {} → {}\n{}",
-                    stage.id,
-                    definition.workflow,
-                    definition.step,
-                    definition.output,
-                    stage.output,
-                    stage.prompt
+                    "Nested invocation: {} · definition {} / {} · declared output {}\n{}",
+                    stage.id, definition.workflow, definition.step, definition.output, stage.prompt
                 );
                 if stage.prompt.len() > 8192 {
                     bail!("Expanded child step prompt exceeds 8192 bytes");
