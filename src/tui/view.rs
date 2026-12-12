@@ -602,12 +602,26 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
     } else if app.details.page.is_some() {
         details::draw(frame, app, columns[1]);
     } else if let Some(message) = &app.context_detail {
-        draw_scrolled(
+        let title = if message.starts_with("Conversation details ·") {
+            " Conversation details · Esc returns to chat "
+        } else {
+            " Attempt context · Esc closes "
+        };
+        reader::draw_document(
             frame,
             app,
-            Paragraph::new(crate::markdown::render(&safe_display(message)))
-                .wrap(Wrap { trim: false })
-                .block(border(" Attempt context · Esc closes ", true)),
+            reader::Document {
+                tag: format!(
+                    "context:{}",
+                    app.session()
+                        .map(|s| s.active_branch.as_str())
+                        .unwrap_or("")
+                ),
+                source: message,
+                markdown: false,
+                headers: Vec::new(),
+            },
+            border(title, true),
             columns[1],
         );
     } else if app.restart_plan.is_some() || !app.restart_choices.is_empty() {
@@ -919,15 +933,26 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
 
     let actions = app.footer_actions();
     let count = actions.len().max(1) as u16;
-    let all_fit = actions
-        .iter()
-        .map(|a| a.label().len() as u16 + 4)
-        .sum::<u16>()
+    let preferred_width = |action: shell::Action| {
+        if area.width < 100
+            && app.composer_active()
+            && app.conversing_with_child()
+            && matches!(
+                action,
+                shell::Action::SendReviewer | shell::Action::SendChildReply
+            )
+        {
+            12
+        } else {
+            action.label().len() as u16 + 4
+        }
+    };
+    let all_fit = actions.iter().map(|a| preferred_width(*a)).sum::<u16>()
         + count.saturating_sub(1)
         <= footer.width;
     let mut x = footer.x;
     for (index, action) in actions.into_iter().enumerate() {
-        let preferred = action.label().len() as u16 + 4;
+        let preferred = preferred_width(action);
         let remaining = footer.right().saturating_sub(x);
         let remaining_count = count.saturating_sub(index as u16);
         let width = preferred

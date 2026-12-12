@@ -5,7 +5,7 @@ Greenlight / project                                                            
 ╭ Inb││correctness agent · Paused · stage investigate                                                            ││────╮
 │corr││Type guidance for this agent · Enter saves it · Esc returns without sending                               ││    │
 │Type│╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯│    │
-╰────│Send guidance to this agent                                             [w] Save text  [h] Help             │────╯
+╰────│Send guidance to this agent                                         [c] Copy code [w] Save text  [h] Help   │────╯
 ╭ Pro│╭ Conversation · PgUp/PgDn scroll ─────────────────────────────────────────────────────────────────────────╮│────╮
 │  ▸ │││   Code · text                                                                                           ││    │
 │    │││   read returned:                                                                                        ││    │
@@ -31,8 +31,8 @@ Greenlight / project                                                            
 │    ││                                                                                                          ││    │
 │    │╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯│    │
 │    │Enter sends · Alt+Enter newline · PgUp/PgDn question · Esc keeps draft                                      │    │
-│    │╭────────────────────────╮ ╭──────────╮ ╭───────────────╮ ╭────────────╮                                    │    │
-│    ││ [Enter] Queue guidance │ │ [C] Copy │ │ [c] Copy code │ │ [Esc] Back │                                    │    │
-╰────│╰────────────────────────╯ ╰──────────╯ ╰───────────────╯ ╰────────────╯                                    │────╯
+│    │╭────────────────────────╮ ╭──────────╮ ╭──────────────────────────╮ ╭────────────╮                         │    │
+│    ││ [Enter] Queue guidance │ │ [C] Copy │ │ [D] Conversation details │ │ [Esc] Back │                         │    │
+╰────│╰────────────────────────╯ ╰──────────╯ ╰──────────────────────────╯ ╰────────────╯                         │────╯
      │                                                                                                            │
      ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

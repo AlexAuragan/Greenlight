@@ -1,5 +1,11 @@
 # Validation
 
+## Conversation details and local-model trace review — 2026-12-12
+
+**779 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass.
+
+The new visible details button reuses the scoped child transcript and opens a bounded read-only reader from chat or activity evidence. Tests cover original system/message evidence appearing only in the explicit reader, preserved draft/scroll on Esc, and no new provider/tool work or appended history. Per-dispatch input expansion preserves original message order and reports unavailable payloads. A scripted repeated-artifact+finish failure verifies that three exact requests retain increasing assistant/error context, while sibling report content remains excluded. Existing cross-attempt, missing/corrupt trace, export-bound and permission tests remain in the full suite. Analysis of the uploaded local run is recorded separately in [the protocol review](68-local-model-protocol-review.md); no live model quality benchmark is claimed.
+
 ## GL-037 screenshot feedback follow-up — 2026-12-12
 
 **778 ordinary tests pass**, fifteen opt-in cases ignored. Scripted acceptance reproduces two paused agents, six requested reads, known read results/failure and six distinct rejected responses. It verifies the displayed counters do not equate protocol errors with failed tools. Enter from Inbox reaches the correctly addressed guidance chat without inventing a question, starts at its latest pause reason, retains a draft on Esc and returns to the same request. Opening/navigating appends no history and starts no provider/tool worker.

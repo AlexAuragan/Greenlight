@@ -14,6 +14,10 @@ The first full pass passed automated checks but the user’s real screenshots sh
 
 Automated coverage includes the two-paused-agent case, truthful failure counts, exact evidence surviving polling, no tool/model dispatch on navigation, draft preservation, and tab/badge rendering. **Manual acceptance remains open; this follow-up is unmerged.** It does not repair the local model’s protocol compatibility by pretending failed responses succeeded.
 
+## Conversation details follow-up — 2026-12-12
+
+A visible **[D] Conversation details** action in chat and activity inspectors opens the existing forensic transcript directly, with exact inputs expanded per recorded dispatch. Esc restores the chat's draft and reader position. Copy code moves to the chat's top controls to keep the footer readable. The submitted local-model trace shows repeated malformed output despite delivered feedback; [the review](68-local-model-protocol-review.md) separates demonstrated model adherence failures from nested naming/tool-diagnostic design issues. GL-022 tracks that protocol work; opening details introduces no inference, partial action parsing or retry.
+
 ## What the normal view should answer
 
 1. What meaningful part of my request is being worked on?

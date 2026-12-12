@@ -446,6 +446,13 @@ impl App {
     }
     pub(super) fn footer_actions(&self) -> Vec<Action> {
         let mut actions = self.base_footer_actions();
+        if !self.reading_overlay()
+            && !self.composer_active()
+            && self.focus == Focus::Detail
+            && self.conversation_detail_target().is_some()
+        {
+            actions.insert(1.min(actions.len()), Action::ConversationDetails);
+        }
         if !self.questions.pending.is_empty()
             && self.attention_visible()
             && self.details.page.is_none()
@@ -613,7 +620,7 @@ impl App {
                     } else {
                         Action::Copy
                     },
-                    Action::CopyCode,
+                    Action::ConversationDetails,
                     Action::Close,
                 ];
             }
@@ -665,6 +672,13 @@ impl App {
         }
         if self.edits.pending.is_some() {
             return vec![Action::CancelRevert, Action::ConfirmRevert, Action::Help];
+        }
+        if self
+            .context_detail
+            .as_ref()
+            .is_some_and(|text| text.starts_with("Conversation details ·"))
+        {
+            return vec![Action::Copy, Action::SaveText, Action::Close, Action::Help];
         }
         if self.blocking_surface() {
             return vec![Action::Help, Action::Close];
@@ -949,6 +963,7 @@ impl App {
                 Help | Mouse
                     | CopyQuestion
                     | ChatHistory
+                    | ConversationDetails
                     | CopyCode
                     | CopySelectedCode
                     | CodeRow(_)
@@ -974,6 +989,7 @@ impl App {
             self.shell.more = false;
         }
         match action {
+            ConversationDetails => self.open_conversation_details(store)?,
             ChatHistory => {
                 self.compose.show_history = !self.compose.show_history;
                 self.detail_scroll = 0;
@@ -2304,8 +2320,14 @@ pub(super) fn button(frame: &mut Frame, app: &App, area: Rect, action: Action, f
         match action {
             Action::SendStep | Action::SendQuestion => "Send",
             Action::SendCommand => "Run",
-            Action::SendReviewer => "Queue",
-            Action::SendChildReply => "[Enter]",
+            Action::SendChildReply | Action::SendReviewer => "[Enter]",
+            Action::ConversationDetails => {
+                if available >= 11 {
+                    "[D] Details"
+                } else {
+                    "[D]"
+                }
+            }
             Action::SendConversation => "Send",
             Action::Recipient => "To",
             Action::StartWorkflow => "Start",

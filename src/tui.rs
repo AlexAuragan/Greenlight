@@ -24,6 +24,7 @@ mod attention;
 mod checkpoint;
 mod child_notifications;
 mod compose;
+mod conversation_details;
 mod details;
 mod editor;
 mod edits;

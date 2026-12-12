@@ -86,6 +86,18 @@ impl App {
                 return (format!("{tab} / {} / Agents",snapshot.checkpoint.step),format!("{} agents created by this stage · {}",snapshot.jobs().len(),if snapshot.current {"reports are model-authored advice"} else {"archived group · read-only"}),"Enter chats with the selected agent · Right inspects its activity · More opens reports".into());
             }
         }
+        if self
+            .context_detail
+            .as_ref()
+            .is_some_and(|text| text.starts_with("Conversation details ·"))
+        {
+            return (
+                format!("{tab} / Conversation details"),
+                "Captured model inputs, returned outputs and host feedback · read-only".into(),
+                "Scroll and copy the original evidence · Esc returns to the preserved conversation"
+                    .into(),
+            );
+        }
         if self.context_detail.is_some() || self.diagnostic.is_some() {
             return (
                 format!("{tab} / Evidence"),
@@ -364,8 +376,62 @@ mod tests {
                     .map(|cell| cell.symbol())
                     .collect::<String>()
                     .contains("Agent paused"));
+                assert!(buffer
+                    .content
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>()
+                    .contains("Conversation details"));
             }
         }
+        let chat_scroll = app.detail_scroll;
+        assert!(app
+            .footer_actions()
+            .contains(&shell::Action::ConversationDetails));
+        app.activate(shell::Action::ConversationDetails, root.path(), &store)
+            .unwrap();
+        assert!(app
+            .context_detail
+            .as_ref()
+            .unwrap()
+            .contains("SYSTEM PROMPT STAYS OUT OF CHAT"));
+        assert!(
+            app.context_detail.as_ref().unwrap().contains("Response")
+                || app.context_detail.as_ref().unwrap().contains("response")
+        );
+        assert!(app.screen_context().0.contains("Conversation details"));
+        for (w, h) in [(80, 24), (120, 40), (40, 14)] {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                let buffer = crate::tui::presentation_tests::screen(
+                    &mut app,
+                    w,
+                    h,
+                    "conversation-details-reader",
+                );
+                let text = buffer
+                    .content
+                    .iter()
+                    .map(|cell| cell.symbol())
+                    .collect::<String>();
+                if !text.contains("Preparing document preview") {
+                    assert!(!text.contains("Document preview unavailable"));
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "conversation evidence reader did not finish"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        key(&mut app, &store, root.path(), KeyCode::Esc);
+        assert!(app.composer_active());
+        assert_eq!(app.detail_scroll, chat_scroll);
+        assert_eq!(
+            app.composer,
+            "Please inspect the actual error; do not retry yet."
+        );
         key(&mut app, &store, root.path(), KeyCode::Esc);
         assert_eq!(app.details.page, Some(details::Page::Inbox));
         assert_eq!(app.inbox.selected, selected);
@@ -434,6 +500,10 @@ mod tests {
         key(&mut app, &store, root.path(), KeyCode::Enter);
         assert_eq!(app.event().unwrap().id, event);
         assert!(app.detail().contains("BROKEN_RESPONSE_0"));
+        assert!(app
+            .footer_actions()
+            .contains(&shell::Action::ConversationDetails));
+
         assert!(!app.show_all);
         app.refresh(&store).unwrap();
         assert_eq!(app.event().unwrap().id, event);

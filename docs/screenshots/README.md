@@ -152,3 +152,7 @@ Current follow-up captures, generated from actual Ratatui cells with saved synth
 - [Workflow/agent hierarchy](polish-agents-tree-120x40.png) and [boxed agent activity](polish-agent-activity-cards-120x40.png).
 
 Matching text and SVG files preserve each terminal grid. Named agents, status, Inbox, chat and activity cards also have 40×14 and 120×40 captures. The model/tool data is synthetic; it includes actual host-shaped format errors separately from tool results. The chat opens at the latest recorded pause, and Enter/Right/Left/Esc behavior is tested separately. Earlier captures above document earlier iterations; these follow-up captures show the current banners, selected-tab style and direct conversation route.
+
+## Conversation details button — 2026-12-12
+
+The updated [paused chat](polish-paused-agent-chat-80x24.png) has a visible **[D] Conversation details** button and top-row Copy code. The [details reader](conversation-details-reader-80x24.png) shows explicitly requested forensic evidence, including original system messages. [Wide](conversation-details-reader-120x40.png) and [narrow](conversation-details-reader-40x14.png) captures use synthetic saved state; interaction tests verify Esc restores the same draft and scroll position. Exact per-request expansion is covered by a separate scripted provider regression, not live inference.

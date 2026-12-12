@@ -183,6 +183,9 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
         .as_ref()
         .filter(|source| !source.steps.is_empty() && state.completed.len() + 1 < source.steps.len())
         .map_or(output, |source| source.output.as_str());
+    // TODO(GL-022): the shared unknown-tool diagnostic lists the global tool
+    // catalog. Keep the original error in evidence, but scope model-facing repair
+    // feedback to this child's actual profile (see docs/68-local-model-protocol-review.md).
     let action = crate::tools::parse_action(raw)?;
     match action.action.as_str() {
         "tool" if state.kind() == StageKind::Agent && (action.tool.as_deref() == Some("read") || (state.writer && action.tool.as_deref() == Some("write"))) => Ok(Action::Tool(action)),

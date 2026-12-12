@@ -327,6 +327,14 @@ impl App {
                 _ => {}
             }
         }
+        if key.code == KeyCode::Char('D')
+            && !self.composer_active()
+            && !self.blocking_surface()
+            && self.focus == Focus::Detail
+            && self.conversation_detail_target().is_some()
+        {
+            return self.activate(shell::Action::ConversationDetails, root, store);
+        }
         let typing = self.composer_active()
             || self.searching
             || self.activity_filtering

@@ -43,6 +43,7 @@ pub(super) struct Composer {
     pub code: Option<CodePicker>,
     pub show_history: bool,
     pub chat_state: String,
+    pub details_scroll: Option<u16>,
 }
 impl App {
     pub(super) fn capture_child_chat(
@@ -256,11 +257,16 @@ impl App {
         if self.replying_to_child() {
             vec![
                 shell::Action::ChatHistory,
+                shell::Action::CopyCode,
                 shell::Action::SaveText,
                 shell::Action::Help,
             ]
         } else {
-            vec![shell::Action::SaveText, shell::Action::Help]
+            vec![
+                shell::Action::CopyCode,
+                shell::Action::SaveText,
+                shell::Action::Help,
+            ]
         }
     }
     pub(super) fn conversing_with_child(&self) -> bool {
@@ -759,8 +765,14 @@ fn draw_child_reply(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         Constraint::Length(if app.viewport.1 < 18 { 0 } else { 1 }),
     ])
     .split(area);
-    let heading = Layout::horizontal([Constraint::Min(0), Constraint::Length(37.min(area.width))])
-        .split(rows[0]);
+    let controls = app.chat_header_actions();
+    let controls_width = controls
+        .iter()
+        .map(|action| action.label().len() as u16 + 2)
+        .sum::<u16>()
+        .min(area.width);
+    let heading =
+        Layout::horizontal([Constraint::Min(0), Constraint::Length(controls_width)]).split(rows[0]);
     frame.render_widget(
         Paragraph::new(if app.replying_to_child() {
             "Reply to this agent"
@@ -770,11 +782,11 @@ fn draw_child_reply(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         .style(Style::default().fg(theme::MUTED)),
         heading[0],
     );
-    let tools = Layout::horizontal([
-        Constraint::Length(14),
-        Constraint::Length(13),
-        Constraint::Min(1),
-    ])
+    let tools = Layout::horizontal(
+        controls
+            .iter()
+            .map(|_| Constraint::Ratio(1, controls.len() as u32)),
+    )
     .split(heading[1]);
     for (index, action) in app.chat_header_actions().into_iter().enumerate() {
         shell::button(

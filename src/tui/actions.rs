@@ -4,6 +4,7 @@ use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     ChatHistory,
+    ConversationDetails,
     CopyCode,
     CopySelectedCode,
     CloseCode,
@@ -252,6 +253,7 @@ macro_rules! binding {
 }
 
 pub(super) const BINDINGS: &[Binding] = &[
+    binding!(ConversationDetails, 'D', "Conversation details"),
     binding!(ChatHistory, 'b', "History"),
     binding!(InspectAgent, 'e', "Agent report / status"),
     binding!(CopyCode, 'c', "Copy code"),
@@ -554,8 +556,19 @@ impl App {
             if self.details.page != Some(details::Page::Workspaces) {
                 self.details.close();
             }
+            let previous_scroll = self.compose.details_scroll.take();
+            let returning_to_chat = self
+                .context_detail
+                .as_ref()
+                .is_some_and(|text| text.starts_with("Conversation details ·"))
+                && self.focus == Focus::Compose
+                && self.conversing_with_child();
             self.context_detail = None;
-            self.detail_scroll = 0;
+            self.detail_scroll = if returning_to_chat {
+                previous_scroll.unwrap_or(0)
+            } else {
+                0
+            };
         } else if self.details.page == Some(details::Page::Workspaces) {
             self.workspace_back(store);
         } else if self.details.page.is_some() {

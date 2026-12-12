@@ -1,5 +1,12 @@
 # Code review
 
+## Conversation details discoverability — 2026-12-12
+
+The visible [D] action in chat and grouped activity evidence reuses the bounded child transcript. It rechecks the selected agent and recorded attempt against the scoped snapshot before loading; an expired/unavailable identity never falls back to another agent. The explicit read-only context reader preserves the active chat draft and reading position on Esc. Copy code stays in the top controls, so the complete Conversation details label fits an 80-column modal. Inspection starts no worker and appends no history.
+
+The transcript now expands original content-addressed input messages per attributable model.request, preserving role/order and reporting missing/corrupt references rather than substituting current context. Existing branch/attempt/child attribution and output/materialization limits remain authoritative. A scripted repeated invalid report+finish response proves increasing error context is visible in each subsequent request and sibling data remains excluded. Normal chat hides system messages; the explicit forensic reader retains them. The real local-model trace review and GL-022 follow-up are [documented separately](68-local-model-protocol-review.md); no parser relaxation or model change is included here.
+
+
 ## GL-037 navigation and information hierarchy follow-up — 2026-12-12
 
 A shared location projection renders banners and owns selected-tab/return destinations. The underlying content view can change inside an Inbox request without changing its request scope; Back restores the recorded originating tab. Agent conversations retain their own read position instead of overwriting workspace reading positions. This fixes the reported Inbox → diagnostic → agents detour and the misleading selected-tab state.

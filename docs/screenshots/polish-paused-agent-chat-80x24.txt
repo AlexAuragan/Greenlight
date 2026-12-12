@@ -3,7 +3,7 @@ Greenlight / project                                     ● blocked · investig
 │╭ Inbox / correctness agent / Conversation ──────────────────────────────────╮│
 ││correctness agent · Paused · stage investigate                              ││
 │╰────────────────────────────────────────────────────────────────────────────╯│
-│Send guidance to this agent               [w] Save text  [h] Help             │
+│Send guidance to this agent           [c] Copy code [w] Save text  [h] Help   │
 │╭ Conversation · PgUp/PgDn scroll ───────────────────────────────────────────╮│
 ││                                                                            ││
 ││╭ [!] Error · Agent paused · recorded reason                                ││
@@ -16,8 +16,8 @@ Greenlight / project                                     ● blocked · investig
 ││                                                                            ││
 │╰────────────────────────────────────────────────────────────────────────────╯│
 │Enter sends · Alt+Enter newline · PgUp/PgDn question · Esc keeps draft        │
-│╭────────────────────────╮ ╭──────────╮ ╭───────────────╮ ╭────────────╮      │
-││ [Enter] Queue guidance │ │ [C] Copy │ │ [c] Copy code │ │ [Esc] Back │      │
-│╰────────────────────────╯ ╰──────────╯ ╰───────────────╯ ╰────────────╯      │
+│╭──────────╮ ╭──────────╮ ╭──────────────────────────╮ ╭────────────╮         │
+││  [Enter] │ │ [C] Copy │ │ [D] Conversation details │ │ [Esc] Back │         │
+│╰──────────╯ ╰──────────╯ ╰──────────────────────────╯ ╰────────────╯         │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
