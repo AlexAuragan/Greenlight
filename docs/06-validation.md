@@ -1,5 +1,9 @@
 # Validation
 
+## GL-022 repeated local protocol comparison reviewed — 2026-12-12
+
+Reviewed all nine results in the user-run three-repetition qwen3.5:9b report: every candidate completed in each repetition and performed one fixture read. Current YAML had one combined-action rejection in each run (12 total dispatches); phase-guided YAML had none (9); terminal JSON had none (6). Every report correctly proposes `<=` and states tests were not run; bold labels explain JSON's exact-string metric. Results, timings, evidence digest and experimental limits are recorded in [the comparison document](70-report-protocol-comparison.md). This is live model evidence on one fixed task, separate from offline tests. Phase-guided YAML integration/engine acceptance is next; production remains unchanged. This update changes documentation only.
+
 ## GL-022 first user-run protocol smoke review — 2026-12-12
 
 **786 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy and formatting pass.

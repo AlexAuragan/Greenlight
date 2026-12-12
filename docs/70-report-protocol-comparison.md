@@ -1,6 +1,6 @@
 # GL-022 report/completion comparison
 
-Status: first user-run qwen3.5:9b smoke comparison reviewed, 2026-12-12. Production behavior is unchanged. Repeated and broader acceptance comparisons remain open; the Ollama server is on the user's machine.
+Status: first smoke and three-repetition user-run qwen3.5:9b comparisons reviewed, 2026-12-12. Production behavior is unchanged. Phase-guided YAML is selected for the next engine integration/acceptance slice; broader comparisons remain open.
 
 The supplied Qwen trace repeatedly combined an artifact and finish action even after receiving the exact rejection. Scoped diagnostics and canonical output names remove confusing instructions, but do not establish that the serialization problem is solved. We need evidence before choosing a replacement protocol.
 
@@ -38,6 +38,22 @@ PhasedYaml emitted read, artifact, finish with no rejection. JsonReport emitted 
 
 One run is a smoke result, not a reliability estimate. CurrentYaml ran first and its initial request took 14.386 s versus 1.884 s and 1.374 s for the later initial requests; cold-load/cache/order effects prevent a clean speed ranking. JSON also used a much shorter experimental system prompt, different serialization and terminal semantics, so the experiment cannot isolate schema enforcement as the cause. The evidence supports testing phase-guided YAML further as the smallest production change; JSON is a promising follow-up, not a justified default switch yet. Next gate: the three-repetition rotated-order comparison, then engine acceptance for the chosen approach.
 
+## Three-repetition results — 2026-12-12
+
+The second supplied report contains all nine results, created at 21:56:37 UTC. Uploaded-text SHA-256: `f6e408abdd7d3b94155ea28ecc41c4a7078a8674265854fc8e64a69856538b30`. Candidate order rotates as intended. All nine reports were reviewed: each identifies the excluded equality boundary, proposes `<=` and states tests were not run. Every run completed with one fixture read; there were no provider/transport errors.
+
+| Candidate | Completed | Total requests | Format rejections | Per-run request time sums |
+| --- | --- | --- | --- | --- |
+| CurrentYaml | 3/3 | 12 | 3 | 18.497 / 12.916 / 12.534 s |
+| PhasedYaml | 3/3 | 9 | 0 | 9.698 / 8.012 / 7.833 s |
+| JsonReport | 3/3 | 6 | 0 | 8.912 / 8.471 / 8.465 s |
+
+Every CurrentYaml run combined two fenced actions on its second response, received the same multiple-fenced-block rejection, then recovered through separate artifact and finish responses. PhasedYaml consistently used read/artifact/finish; JSON consistently used read/report. All three JSON reports bolded their audit-label names, accounting for the false exact-label metric without missing substantive content. The uploaded runner predates the additive Markdown-label metric; this does not invalidate its captured requests or responses.
+
+Decision: proceed with phase-guided YAML as the smallest production integration candidate. It removes the reproduced extra repair turn on this fixture without changing parser acceptance, draft registration or finish semantics. JSON remains promising but is deferred because it needs a separate protocol adapter and atomic completion/recovery design. The repeated fixed-task, seed-0 experiment demonstrates consistency on this one setup, not general model reliability; cache/order effects and different system prompt lengths still limit latency comparisons.
+
+Next bounded work: supply phase-specific guidance at the child request boundary, preserving captured request identity across retries/reopen and resetting phase at nested stage transitions. Add real-engine acceptance for malformed combined reports, long Markdown/code fences, ask_user/resume, private writers and continuation. Keep strict rejection and exact failed-output/error evidence. No further manual inference is required to begin that integration work.
+
 ## Run on the Ollama machine
 
 From the feature branch checkout, with `qwen3.5:9b` already installed and Ollama running:
@@ -66,6 +82,6 @@ The default base is `http://localhost:11434/v1`; `GL_PROTOCOL_BENCH_URL` may sel
 
 ## Decision and next gate
 
-Keep the current production contract until the repeated local results are reviewed. Phased YAML is the smallest adoption candidate if it materially reduces rejected/composite responses. If JSON report completion is clearly more reliable, first design an opt-in child-only adapter that persists a report and completion atomically, preserves original transport/parser errors, and survives stop/reopen without duplicate completion. Schema constraints must never replace capability/path/permission checks. Unknown or compound actions stay rejected.
+The repeated local results support integrating phased YAML next, subject to engine acceptance. Keep the production contract unchanged until that implementation and validation pass. If JSON report completion is clearly more reliable, first design an opt-in child-only adapter that persists a report and completion atomically, preserves original transport/parser errors, and survives stop/reopen without duplicate completion. Schema constraints must never replace capability/path/permission checks. Unknown or compound actions stay rejected.
 
 Before enabling either change, test long Markdown/code fences, ask_user replies, nested stages, writer isolation, truncation, HTTP failure and continuation/recovery through the real engine. A small successful fixture is sufficient to choose the next experiment, not to switch every provider or the root-agent protocol by default.
