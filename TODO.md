@@ -11,9 +11,10 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
     - [x] Child-scoped repair diagnostics implemented on `feat/ollama-local-test-kit`, unmerged (2026-12-12). Model-facing tool/action names and syntax examples follow the active read-only, private-writer or tool-free profile. Original parser errors and rejected output remain recorded; parsing/permissions are unchanged.
     - [x] Current-stage/output contract implemented on `feat/ollama-local-test-kit`, unmerged (2026-12-12). The local definition output is canonical in the packet and repair feedback; host export mappings/provenance stay separate. Legacy accepted aliases remain supported.
     - [x] Prepare and check the fixed-task report/completion experiment: current YAML, phase-guided YAML and schema-constrained terminal JSON report. [Comparison and local run instructions](docs/70-report-protocol-comparison.md). Test-only runner preserves exact inputs/responses/errors; production protocol is unchanged.
-    - [ ] Run the local `qwen3.5:9b` comparison and review reports before choosing a protocol change. Live inference remains pending on the Ollama machine; offline parser/mocked-HTTP tests are not model reliability evidence. Preserve strict rejection; never execute partial parses.
+    - [x] Review the first user-run `qwen3.5:9b` smoke comparison: current YAML recovers after one combined-action rejection; phase-guided YAML and JSON finish cleanly. All reports have the correct finding; JSON uses bold audit labels. Results and limitations are recorded in the comparison document.
+    - [ ] Review the three-repetition rotated-order comparison, then engine acceptance for the chosen approach. Phase-guided YAML is the smallest adoption candidate; one smoke run does not establish reliability. Preserve strict rejection; never execute partial parses.
 
-**Next protocol gate:** run and review the prepared local report/completion comparison before implementing a production protocol change; scoped child diagnostics and the current-stage/output contract are complete. Keep the broader provider/compaction/retrieval/MCP work separate; do not replace strict validation with partial action execution.
+**Next protocol gate:** review the repeated local comparison before implementing a production protocol change; scoped child diagnostics and the current-stage/output contract are complete. Keep the broader provider/compaction/retrieval/MCP work separate; do not replace strict validation with partial action execution.
 
 ## Before further UI experiments
 

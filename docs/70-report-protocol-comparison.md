@@ -1,6 +1,6 @@
 # GL-022 report/completion comparison
 
-Status: experiment prepared and checked offline, 2026-12-12. Production behavior is unchanged. Live model comparison remains open because the user's Ollama server is on their machine; no server is listening on this cloud machine's localhost:11434.
+Status: first user-run qwen3.5:9b smoke comparison reviewed, 2026-12-12. Production behavior is unchanged. Repeated and broader acceptance comparisons remain open; the Ollama server is on the user's machine.
 
 The supplied Qwen trace repeatedly combined an artifact and finish action even after receiving the exact rejection. Scoped diagnostics and canonical output names remove confusing instructions, but do not establish that the serialization problem is solved. We need evidence before choosing a replacement protocol.
 
@@ -18,9 +18,25 @@ All three receive the same synthetic inclusive-boundary review task and the same
 
 The test-only [comparison runner](../src/protocol_benchmark.rs) uses the real production child parser for both YAML candidates. The JSON candidate uses a strict tagged deserializer with unknown-field and duplicate-field rejection. Unknown actions, multi-object responses, wrong report names, shell and outside-path reads are rejected. There is no best-effort extraction or partial execution of malformed content. A terminal JSON report is an experiment result only: it never registers a production artifact or finishes a workflow.
 
-Offline tests cover read acceptance, premature finish rejection, malformed combined actions, Markdown/code blocks inside report content, and the difference between a registered draft and completion. A loopback HTTP regression returns a malformed response, a valid read and a report: it verifies the next request contains the original failed output and validation feedback, and that no invalid action is counted as a read. Mechanical audit-label presence is reported separately from completion and read counts; labels are not a correctness verdict. Human review must check that the report proposes `<=` and explains the inclusive boundary without claiming tests ran.
+Offline tests cover read acceptance, premature finish rejection, malformed combined actions, Markdown/code blocks inside report content, and the difference between a registered draft and completion. A loopback HTTP regression returns a malformed response, a valid read and a report: it verifies the next request contains the original failed output and validation feedback, and that no invalid action is counted as a read. Mechanical audit-label presence is reported separately from completion and read counts; labels are not a correctness verdict. The original `audit_labels_present` remains an exact-string metric. An additional `audit_labels_markdown_present` recognizes plain labels or bold label names without changing the original flag; missing/wrong values still fail. Human review must check that the report proposes `<=` and explains the inclusive boundary without claiming tests ran.
 
-No live model reliability numbers are available yet. Parser tests establish rejection behavior, not the probability that a model will generate acceptable output.
+The first live smoke run is reviewed below. Parser tests establish rejection behavior, not the probability that a model will generate acceptable output.
+
+## First live smoke results — 2026-12-12
+
+The user supplied a complete three-candidate report, created at 21:49:08 UTC, from one repetition with qwen3.5:9b. Uploaded-text SHA-256: `ebd0dbc7da472d269e34e5191ee50721b70beab293b984b49e73f2893ddb5526`. The report records nine total dispatches and one successful fixture read per candidate.
+
+| Candidate | Completed | Requests | Rejected responses | Exact audit labels | Reviewed content | Request time sum |
+| --- | --- | --- | --- | --- | --- | --- |
+| CurrentYaml | Yes | 4 | 1 | Present | Correct boundary finding and `<=` proposal | 27.373 s |
+| PhasedYaml | Yes | 3 | 0 | Present | Correct boundary finding and `<=` proposal | 10.369 s |
+| JsonReport | Yes | 2 | 0 | Absent literally; all present with bold label names | Correct boundary finding and `<=` proposal | 10.640 s |
+
+CurrentYaml's second response contained two fenced blocks: an artifact followed by finish. The host rejected both (`multiple fenced blocks are ambiguous`); the next response supplied the artifact alone and the fourth finished. This reproduces the observed combined-action problem on the small fixture, while also showing that this attempt recovered from feedback.
+
+PhasedYaml emitted read, artifact, finish with no rejection. JsonReport emitted read then a single terminal report. Its false exact-label flag is a formatting mismatch: `**finding**: boundary` instead of `finding: boundary`, with equivalent bold evidence/check/uncertainty labels. Human review confirms the substantive report is correct and does not claim tests ran. The additional Markdown-label metric addresses this distinction for future reports; the original uploaded exact flag remains false.
+
+One run is a smoke result, not a reliability estimate. CurrentYaml ran first and its initial request took 14.386 s versus 1.884 s and 1.374 s for the later initial requests; cold-load/cache/order effects prevent a clean speed ranking. JSON also used a much shorter experimental system prompt, different serialization and terminal semantics, so the experiment cannot isolate schema enforcement as the cause. The evidence supports testing phase-guided YAML further as the smallest production change; JSON is a promising follow-up, not a justified default switch yet. Next gate: the three-repetition rotated-order comparison, then engine acceptance for the chosen approach.
 
 ## Run on the Ollama machine
 
@@ -50,6 +66,6 @@ The default base is `http://localhost:11434/v1`; `GL_PROTOCOL_BENCH_URL` may sel
 
 ## Decision and next gate
 
-Keep the current production contract until the local results are reviewed. Phased YAML is the smallest adoption candidate if it materially reduces rejected/composite responses. If JSON report completion is clearly more reliable, first design an opt-in child-only adapter that persists a report and completion atomically, preserves original transport/parser errors, and survives stop/reopen without duplicate completion. Schema constraints must never replace capability/path/permission checks. Unknown or compound actions stay rejected.
+Keep the current production contract until the repeated local results are reviewed. Phased YAML is the smallest adoption candidate if it materially reduces rejected/composite responses. If JSON report completion is clearly more reliable, first design an opt-in child-only adapter that persists a report and completion atomically, preserves original transport/parser errors, and survives stop/reopen without duplicate completion. Schema constraints must never replace capability/path/permission checks. Unknown or compound actions stay rejected.
 
 Before enabling either change, test long Markdown/code fences, ask_user replies, nested stages, writer isolation, truncation, HTTP failure and continuation/recovery through the real engine. A small successful fixture is sufficient to choose the next experiment, not to switch every provider or the root-agent protocol by default.

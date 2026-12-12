@@ -1,5 +1,9 @@
 # Code review
 
+## GL-022 first live comparison review — 2026-12-12
+
+The uploaded smoke run reproduces one combined YAML artifact/finish rejection and clean phase-guided YAML/JSON completion. Manual report review separates correct content from exact-label formatting: the JSON report bolded all four label names. Preserve the existing exact metric and add a separate narrow Markdown-label metric, with tests for missing/wrong values. This is benchmark presentation/scoring only; no production parsing, report registration or completion semantics change. Single-run timing is confounded by order/cold-load and prompt-length differences. Repeated inference and production engine acceptance remain open.
+
 ## GL-022 report/completion experiment — 2026-12-12
 
 A cfg(test)-only comparison isolates experimental protocol parsing from production dispatch. YAML candidates call the real child parser; the JSON candidate uses a tagged, unknown/duplicate-field-rejecting deserializer and fixture-only reads. A JSON report returns experiment data, never a production completion. Exact requests/responses and validation feedback are preserved; an HTTP error is separate from model-format rejection. The local inference case is ignored by default, sequential, loopback-only, bounded and keyless, with proxies/redirects disabled. No new dependency, config key, production protocol, scheduler or permission bypass is introduced. Parser and loopback HTTP tests are not evidence of live model adherence; that gate stays open in TODO.

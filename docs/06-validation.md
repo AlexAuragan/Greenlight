@@ -1,5 +1,11 @@
 # Validation
 
+## GL-022 first user-run protocol smoke review — 2026-12-12
+
+**786 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy and formatting pass.
+
+The user supplied one complete local qwen3.5:9b comparison: all three candidates completed and read the fixture once. CurrentYaml needed four requests with one rejected combined artifact/finish; PhasedYaml needed three without rejection; JsonReport needed two without rejection. All reports correctly propose `<=` and retain the tests-not-run uncertainty. JSON bolded audit labels, explaining its false exact-string flag. A separate Markdown-label metric now preserves that distinction; exact historical flags are unchanged. Regression coverage rejects missing/wrong label values. The [comparison document](70-report-protocol-comparison.md) records timings, evidence digest and experimental confounds; one run is not a reliability benchmark. Production behavior is unchanged.
+
 ## GL-022 report/completion experiment — 2026-12-12
 
 **785 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Three new offline tests check strict candidate parsing/completion semantics and a loopback HTTP repair sequence retaining original failed output, exact validation error, next-request feedback and simulated read evidence. The opt-in inference comparison is compiled but not run against a live model: this cloud machine has no local Ollama listener. Production behavior is unchanged; model/protocol selection remains open. See [the comparison plan and run instructions](70-report-protocol-comparison.md).

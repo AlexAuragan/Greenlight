@@ -42,6 +42,25 @@ enum Step {
     Done(String),
     Question,
 }
+
+/// Keep the original exact metric; recognize only bold label names separately.
+/// Neither metric establishes that the report's reasoning is correct.
+fn audit_labels(text: &str) -> (bool, bool) {
+    let labels = [
+        ("finding", "boundary"),
+        ("evidence", "src/limit.py:2"),
+        ("check", "count=limit"),
+        ("uncertainty", "tests not run"),
+    ];
+    let exact = labels
+        .iter()
+        .all(|(label, value)| text.contains(&format!("{label}: {value}")));
+    let markdown = labels.iter().all(|(label, value)| {
+        text.contains(&format!("{label}: {value}"))
+            || text.contains(&format!("**{label}**: {value}"))
+    });
+    (exact, markdown)
+}
 fn parse(contract: Contract, raw: &str, state: &State) -> Result<Step> {
     if matches!(contract, Contract::JsonReport) {
         return match serde_json::from_str::<JsonAction>(raw)? {
@@ -190,17 +209,10 @@ async fn run(
             break;
         }
     }
-    let labels = [
-        "finding: boundary",
-        "evidence: src/limit.py:2",
-        "check: count=limit",
-        "uncertainty: tests not run",
-    ];
-    let audit_labels_present = report
-        .as_ref()
-        .is_some_and(|text| labels.iter().all(|label| text.contains(label)));
+    let (audit_labels_present, audit_labels_markdown_present) =
+        report.as_deref().map(audit_labels).unwrap_or_default();
     json!({"model":model,"contract":format!("{contract:?}"),"repetition":repetition,"stop":stop,
-        "read_count":reads,"audit_labels_present":audit_labels_present,"report":report,"turns":turns,
+        "read_count":reads,"audit_labels_present":audit_labels_present,"audit_labels_markdown_present":audit_labels_markdown_present,"report":report,"turns":turns,
         "note":"Audit labels are a mechanical check, not an assessment of reasoning correctness. Fixture tools are simulated; no project command runs."})
 }
 
@@ -273,11 +285,12 @@ async fn local_report_protocol_comparison() {
                 );
                 let result = run(&client, &endpoint, model, contract, repetition + 1).await;
                 eprintln!(
-                    "  stop={} requests={} reads={} audit_labels={}",
+                    "  stop={} requests={} reads={} exact_labels={} markdown_labels={}",
                     result["stop"],
                     result["turns"].as_array().unwrap().len(),
                     result["read_count"],
-                    result["audit_labels_present"]
+                    result["audit_labels_present"],
+                    result["audit_labels_markdown_present"]
                 );
                 results.push(result);
                 save(&mut file, &results, false);
@@ -319,6 +332,23 @@ fn candidates_reject_ambiguous_or_forbidden_actions_without_dispatch() {
         assert!(parse(contract, "action: finish", &state).is_err());
     }
     assert!(state.draft.is_none());
+}
+
+#[test]
+fn audit_metrics_distinguish_bold_labels_from_missing_or_incorrect_values() {
+    let plain = "finding: boundary\nevidence: src/limit.py:2\ncheck: count=limit\nuncertainty: tests not run";
+    let bold = "**finding**: boundary\n**evidence**: src/limit.py:2\n**check**: count=limit\n**uncertainty**: tests not run";
+    assert_eq!(audit_labels(plain), (true, true));
+    assert_eq!(audit_labels(bold), (false, true));
+    assert_eq!(
+        audit_labels(&bold.replace("count=limit", "count<limit")),
+        (false, false)
+    );
+    assert_eq!(
+        audit_labels(&bold.replace("**uncertainty**: tests not run", "")),
+        (false, false)
+    );
+    assert_eq!(audit_labels(""), (false, false));
 }
 
 #[test]
