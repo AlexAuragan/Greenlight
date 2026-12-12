@@ -130,3 +130,7 @@ before/after. Dumps can contain project text; inspect before sharing.
 ### Completed UX pass checks
 
 Use **[4] Inbox** to find every pending request in this session; **p** toggles project scope. Open a question with Enter, answer in the Assistant/You modal, or Esc to postpone. The draft stays intact. History **b**, Copy code **c**, and Save text **w** are visible controls (Tab focuses them while typing). Copying never executes a command. Activity now groups recorded stages/children: Space expands records, Enter opens evidence, More → Raw events preserves technical diagnostics. Initial Needs attention focus belongs to Inspect evidence; Esc dismisses it in one press.
+
+### Screenshot feedback follow-up
+
+Existing paused sessions can exercise these changes; no model run is required. In **4 Inbox**, choose a paused agent and press Enter: its chat opens ready for guidance, showing the latest reason; Esc returns to the same request and preserves the draft. Repeat with the other agent to check independent identities. In **1 Activity**, select an agent: Enter chats; Right drills into boxed responses/tools/errors; Left returns. Open a response with Enter, let the UI refresh, then Esc back to the same activity level. Counters distinguish tool failures from rejected model responses. **B Agents** has Enter/Right/Back/More; report/status, full transcript and continuation are in More. The location banner and selected main tab should agree throughout these paths.

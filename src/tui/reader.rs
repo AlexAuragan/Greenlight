@@ -154,6 +154,10 @@ fn document_text(source: &str, markdown: bool, diff: bool, chat: bool) -> Text<'
             for message in messages {
                 let color = if message.user {
                     theme::USER
+                } else if message.kind == "error" {
+                    theme::ERROR
+                } else if message.kind == "tool" {
+                    theme::MUTED
                 } else {
                     theme::TEXT
                 };
@@ -162,6 +166,10 @@ fn document_text(source: &str, markdown: bool, diff: bool, chat: bool) -> Text<'
                         "╭ {} · {}",
                         if message.user {
                             "[U] You"
+                        } else if message.kind == "tool" {
+                            "[T] Tool"
+                        } else if message.kind == "error" {
+                            "[!] Error"
                         } else {
                             "[A] Assistant"
                         },
@@ -171,6 +179,8 @@ fn document_text(source: &str, markdown: bool, diff: bool, chat: bool) -> Text<'
                 ));
                 for mut line in crate::markdown::render(&message.text).lines {
                     line.style = line.style.fg(color);
+                    line.spans
+                        .insert(0, Span::styled("│ ", Style::default().fg(theme::BORDER)));
                     lines.push(line);
                 }
                 lines.push(Line::styled(

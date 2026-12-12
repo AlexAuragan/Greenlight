@@ -1,5 +1,12 @@
 # Validation
 
+## GL-037 screenshot feedback follow-up — 2026-12-12
+
+**778 ordinary tests pass**, fifteen opt-in cases ignored. Scripted acceptance reproduces two paused agents, six requested reads, known read results/failure and six distinct rejected responses. It verifies the displayed counters do not equate protocol errors with failed tools. Enter from Inbox reaches the correctly addressed guidance chat without inventing a question, starts at its latest pause reason, retains a draft on Esc and returns to the same request. Opening/navigating appends no history and starts no provider/tool worker.
+
+Right makes an agent’s boxed records the activity root; Enter materializes its exact response and keeps it pinned through polling without globally enabling raw events. Left/Esc restore the previous level. Tab tests check a red pending count, shared tab styling and the originating tab restored through the details Back stack. The existing permission priority, stale drafts/requests, literal paste, scoped replies, clipboard failures and workspace guards remain covered. Actual Ratatui captures cover status cards, named agents, Inbox, paused-agent chats and boxed activity at 80×24, 120×40 and 40×14. No live model inference is claimed. Manual acceptance and merge remain open.
+
+
 ## GL-037 completed UX implementation — 2026-12-12
 
 The full pass is implemented on `feat/ollama-local-test-kit`, unmerged. **775 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy and formatting pass. Actual Ratatui captures cover Inbox, grouped/expanded progress, typed rejected responses, current question/history/code-copy modals and initial attention focus at narrow/wide sizes. No real model inference was used for this pass.

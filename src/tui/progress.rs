@@ -5,13 +5,27 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(super) struct Progress {
     pub raw: bool,
+    pub zoom: Vec<i64>,
+    pub records: BTreeMap<i64, Record>,
     pub groups: Vec<Group>,
     pub index: usize,
     pub expanded: BTreeSet<i64>,
     pub inspect_group: bool,
     pub scope: Option<(String, String)>,
 }
+pub(super) struct Record {
+    pub title: String,
+    pub step: String,
+    pub preview: String,
+    pub kind: String,
+    pub visible: bool,
+}
 pub(super) struct Group {
+    pub child: Option<String>,
+    pub attempt: Option<String>,
+    pub protocol_errors: usize,
+    pub tool_failures: usize,
+    pub tool_results: usize,
     pub id: i64,
     pub parent: Option<i64>,
     pub title: String,
@@ -25,6 +39,26 @@ pub(super) struct Group {
 impl Progress {
     pub fn rows(&self) -> Vec<(usize, Option<i64>)> {
         let mut rows = Vec::new();
+        if let Some(id) = self.zoom.last() {
+            if let Some((index, group)) = self.groups.iter().enumerate().find(|(_, g)| g.id == *id)
+            {
+                rows.extend(
+                    self.groups
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, g)| g.parent == Some(*id))
+                        .map(|(i, _)| (i, None)),
+                );
+                rows.extend(
+                    group
+                        .events
+                        .iter()
+                        .filter(|event| self.records.get(event).is_some_and(|r| r.visible))
+                        .map(|event| (index, Some(*event))),
+                );
+            }
+            return rows;
+        }
         for (root, group) in self
             .groups
             .iter()
@@ -57,7 +91,7 @@ impl Progress {
         let Some((group, _)) = self.selected() else {
             return "No recorded stages yet.".into();
         };
-        format!("# {}\n\n**Recorded status:** {}\n\n{} tool requests · {} report/draft records · {} errors · {} execution episode(s)\n\nSpace expands the {} supporting records. Enter on a record opens its evidence.\n\nThese are loaded host records, not a measured improvement or an inferred model plan. Raw events remain available in More.",group.title,group.state,group.calls,group.reports,group.errors,group.runs.len(),group.events.len())
+        format!("# {}\n\n**Recorded status:** {}\n\n{} tool requests · {} returned · {} failed\n\n{} response format errors · {} report/draft records\n\nRight opens the {} supporting records as cards. Enter on an agent opens its conversation.\n\nA rejected response is not a failed tool call. These are loaded host records, not a measured improvement or an inferred model plan. Raw events remain available in More.",group.title,group.state,group.calls,group.tool_results,group.tool_failures,group.protocol_errors,group.reports,group.events.len())
     }
 }
 impl App {
@@ -79,6 +113,7 @@ impl App {
             self.progress.selected().map(|(g, e)| (g.id, e))
         } else {
             self.progress.expanded.clear();
+            self.progress.zoom.clear();
             None
         };
         let visible: BTreeSet<_> = history.iter().map(|e| e.0).collect();
@@ -89,6 +124,7 @@ impl App {
             }
         }
         let mut groups: Vec<Group> = Vec::new();
+        self.progress.records.clear();
         let mut roots = BTreeMap::new();
         let mut children = BTreeMap::new();
         let mut stages: BTreeMap<(String, String), String> = BTreeMap::new();
@@ -100,13 +136,18 @@ impl App {
             let attempt = attempts
                 .iter()
                 .rev()
-                .find(|a| a.1 == *step && a.2 <= *id && a.3.is_none_or(|end| *id <= end))
+                .find(|a| a.1 == *step && a.2 <= *id)
                 .map(|a| a.0.clone())
                 .unwrap_or_else(|| format!("unknown:{fallback}"));
             let key = (attempt.clone(), step.clone());
             let root = *roots.entry(key).or_insert_with(|| {
                 let index = groups.len();
                 groups.push(Group {
+                    child: None,
+                    attempt: (!attempt.starts_with("unknown:")).then(|| attempt.clone()),
+                    protocol_errors: 0,
+                    tool_failures: 0,
+                    tool_results: 0,
                     id: *id,
                     parent: None,
                     title: if step.is_empty() || (fallback == 0 && attempt.starts_with("unknown:"))
@@ -139,13 +180,22 @@ impl App {
                     .or_else(|| stages.get(&stage_key).cloned())
                     .unwrap_or_else(|| "Work".into());
                 stages.insert(stage_key.clone(), stage.clone());
-                let child_key = (attempt, child.to_owned(), stage.clone());
+                let child_key = (attempt.clone(), child.to_owned(), stage.clone());
                 let index = *children.entry(child_key).or_insert_with(|| {
                     let index = groups.len();
                     groups.push(Group {
+                        child: Some(child.to_owned()),
+                        attempt: (!stage_key.0.starts_with("unknown:"))
+                            .then(|| stage_key.0.clone()),
+                        protocol_errors: 0,
+                        tool_failures: 0,
+                        tool_results: 0,
                         id: *id,
                         parent: Some(groups[root].id),
-                        title: format!("{child} · {}", stage.replace(['_', '-'], " ")),
+                        title: format!(
+                            "{child} agent · {}",
+                            stage.replace("--", " / ").replace(['_', '-'], " ")
+                        ),
                         state: "Recorded work".into(),
                         events: Vec::new(),
                         calls: 0,
@@ -164,6 +214,107 @@ impl App {
             } else {
                 root
             };
+            let (category, body) = if kind == "parallel.child-tool-requested" {
+                (
+                    "Tool request",
+                    value
+                        .as_ref()
+                        .map(|v| serde_yaml::to_string(&v["action"]).unwrap_or_default())
+                        .unwrap_or_default(),
+                )
+            } else if kind == "parallel.child-response" {
+                (
+                    "Agent response",
+                    value
+                        .as_ref()
+                        .and_then(|v| v["response"].as_str())
+                        .unwrap_or(data)
+                        .to_owned(),
+                )
+            } else if kind == "parallel.child-question" {
+                (
+                    "Agent question",
+                    value
+                        .as_ref()
+                        .and_then(|v| v["question"]["text"].as_str())
+                        .unwrap_or(data)
+                        .to_owned(),
+                )
+            } else if kind == "parallel.child-answer" || kind == "parallel.guidance" {
+                (
+                    "You",
+                    value
+                        .as_ref()
+                        .and_then(|v| v["message"].as_str())
+                        .unwrap_or(data)
+                        .to_owned(),
+                )
+            } else if value
+                .as_ref()
+                .is_some_and(|v| v["validation_error"].is_string())
+            {
+                (
+                    "Response format error",
+                    value.as_ref().unwrap()["validation_error"]
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                )
+            } else if kind == "parallel.child-turn" {
+                (
+                    if value
+                        .as_ref()
+                        .and_then(|v| v["result"].as_str())
+                        .is_some_and(|s| {
+                            s.starts_with("read failed:") || s.starts_with("write failed:")
+                        })
+                    {
+                        "Tool failed"
+                    } else {
+                        "Tool / host response"
+                    },
+                    value
+                        .as_ref()
+                        .and_then(|v| v["result"].as_str())
+                        .unwrap_or(data)
+                        .to_owned(),
+                )
+            } else {
+                (
+                    activity::conversational_label(kind),
+                    value
+                        .as_ref()
+                        .and_then(|v| v["summary"].as_str().or_else(|| v["reason"].as_str()))
+                        .unwrap_or(data)
+                        .to_owned(),
+                )
+            };
+            self.progress.records.insert(
+                *id,
+                Record {
+                    title: category.into(),
+                    step: step.clone(),
+                    preview: view::fit(&inline_display(&body), 180),
+                    kind: kind.clone(),
+                    visible: matches!(
+                        kind.as_str(),
+                        "parallel.child-response"
+                            | "parallel.child-tool-requested"
+                            | "parallel.child-turn"
+                            | "parallel.child-question"
+                            | "parallel.child-answer"
+                            | "parallel.guidance"
+                            | "parallel.review-paused"
+                            | "parallel.review-failed"
+                            | "tool.request"
+                            | "tool.result"
+                            | "tool.error"
+                            | "user.message"
+                            | "step.blocked"
+                            | "artifact.created"
+                    ),
+                },
+            );
             let group = &mut groups[index];
             group.events.push(*id);
             if kind == "tool.request" || kind == "parallel.child-tool-requested" {
@@ -180,6 +331,26 @@ impl App {
             }
             if let Some(run) = value.as_ref().and_then(|v| v["run"].as_str()) {
                 group.runs.insert(run.into());
+            }
+            if value.as_ref().is_some_and(|v| {
+                v["validation_error"].is_string()
+                    || v["result"].as_str().is_some_and(|r| {
+                        r.starts_with("Invalid YAML action")
+                            || r.starts_with("Invalid child action")
+                    })
+            }) {
+                group.protocol_errors += 1;
+            }
+            if kind == "parallel.child-turn" {
+                if let Some(result) = value.as_ref().and_then(|v| v["result"].as_str()) {
+                    if result.starts_with("read returned:") || result.starts_with("write returned:")
+                    {
+                        group.tool_results += 1;
+                    }
+                    if result.starts_with("read failed:") || result.starts_with("write failed:") {
+                        group.tool_failures += 1;
+                    }
+                }
             }
             if kind.contains("error")
                 || kind == "step.blocked"
@@ -219,6 +390,9 @@ impl App {
         self.progress.groups = groups;
         self.progress.scope = Some(scope);
         self.progress
+            .zoom
+            .retain(|id| self.progress.groups.iter().any(|g| g.id == *id));
+        self.progress
             .expanded
             .retain(|id| self.progress.groups.iter().any(|g| g.id == *id));
         let rows = self.progress.rows();
@@ -235,22 +409,82 @@ impl App {
                 }
             });
     }
+    pub(super) fn drill_progress(&mut self) {
+        if let Some((group, event)) = self.progress.selected() {
+            if event.is_none() {
+                let id = group.id;
+                self.progress.zoom.push(id);
+                self.progress.index = 0;
+                self.progress.inspect_group = false;
+                self.inspector_open = false;
+                self.focus = Focus::Events;
+                self.follow_activity = false;
+            }
+        }
+    }
+    pub(super) fn progress_up(&mut self) {
+        if let Some(id) = self.progress.zoom.pop() {
+            self.progress.index = self
+                .progress
+                .rows()
+                .iter()
+                .position(|(i, event)| self.progress.groups[*i].id == id && event.is_none())
+                .unwrap_or(0);
+            self.inspector_open = false;
+            self.progress.inspect_group = false;
+            self.focus = Focus::Events;
+        }
+    }
+    pub(super) fn open_progress_selection(&mut self, root: &Path, store: &Store) -> Result<()> {
+        let Some((group, event)) = self.progress.selected() else {
+            return Ok(());
+        };
+        let chat = event.is_none()
+            || event
+                .and_then(|id| self.progress.records.get(&id))
+                .is_some_and(|r| r.kind == "parallel.child-question");
+        let target = group.child.clone().zip(group.attempt.clone());
+        if chat {
+            if let Some((child, attempt)) = target {
+                let session = self.session().context("No session")?;
+                if let Some(snapshot) = store.reviewer_snapshot(session)? {
+                    if snapshot.current && snapshot.checkpoint.attempt.as_ref() == Some(&attempt) {
+                        if let Some(index) = snapshot.jobs().iter().position(|j| j.id == child) {
+                            self.details.reviewers = Some(snapshot);
+                            self.details.reviewer_index = index;
+                            self.location.chat_return =
+                                Some((self.location.tab, None, Some(child)));
+                            self.activate(shell::Action::OpenReviewer, root, store)?;
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+        }
+        self.progress_open(store)
+    }
     pub(super) fn progress_open(&mut self, store: &Store) -> Result<()> {
         let Some((_, event)) = self.progress.selected() else {
             return Ok(());
         };
         self.progress.inspect_group = event.is_none();
         if let Some(id) = event {
-            if !self.events.iter().any(|e| e.id == id) {
-                self.show_all = true;
-                self.refresh(store)?;
+            let record = self
+                .progress
+                .records
+                .get(&id)
+                .context("Record not in loaded stage")?;
+            let session = self.session().context("No selected session")?;
+            let data = store.event_body(session, id)?;
+            self.exact_event = Some(std::sync::Arc::new(EventRow {
+                id,
+                step: record.step.clone(),
+                kind: record.kind.clone(),
+                data,
+            }));
+            if let Some(index) = self.events.iter().position(|event| event.id == id) {
+                self.event_index = index;
             }
-            self.event_index = self
-                .events
-                .iter()
-                .position(|e| e.id == id)
-                .context("Record not in loaded history")?;
-            self.load_selected_event(store)?;
         }
         self.inspector_open = true;
         self.focus = Focus::Detail;
@@ -266,16 +500,55 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         .map(|(index, event)| {
             let group = &app.progress.groups[*index];
             if let Some(id) = event {
-                let label = app
-                    .activity_rows
-                    .iter()
-                    .find(|e| e.id == *id)
-                    .map(|e| app.card(e).title.clone())
-                    .unwrap_or_else(|| "Technical event".into());
-                ListItem::new(Line::styled(
-                    format!("    · {label}"),
-                    Style::default().fg(theme::MUTED),
-                ))
+                let record = app.progress.records.get(id);
+                let label = record
+                    .map(|r| r.title.as_str())
+                    .unwrap_or("Technical event");
+                if !app.progress.zoom.is_empty() {
+                    let width = area.width.saturating_sub(6) as usize;
+                    let label = view::fit(label, width.saturating_sub(4));
+                    let preview = view::fit(
+                        record.map(|r| r.preview.as_str()).unwrap_or(""),
+                        width.saturating_sub(3),
+                    );
+                    ListItem::new(vec![
+                        Line::styled(
+                            format!(
+                                "╭ {} {}╮",
+                                label,
+                                "─".repeat(width.saturating_sub(
+                                    unicode_width::UnicodeWidthStr::width(label.as_str()) + 4
+                                ))
+                            ),
+                            Style::default()
+                                .fg(if label.contains("error") || label.contains("failed") {
+                                    theme::ERROR
+                                } else if label == "You" {
+                                    theme::USER
+                                } else {
+                                    theme::TEXT
+                                })
+                                .add_modifier(Modifier::BOLD),
+                        ),
+                        Line::raw(format!(
+                            "│ {}{}│",
+                            preview,
+                            " ".repeat(width.saturating_sub(
+                                unicode_width::UnicodeWidthStr::width(preview.as_str()) + 3
+                            ))
+                        )),
+                        Line::styled(
+                            format!("╰{}╯", "─".repeat(width.saturating_sub(2))),
+                            Style::default().fg(theme::BORDER),
+                        ),
+                        Line::default(),
+                    ])
+                } else {
+                    ListItem::new(Line::styled(
+                        format!("    · {label}"),
+                        Style::default().fg(theme::MUTED),
+                    ))
+                }
             } else {
                 let prefix = if group.parent.is_some() { "  " } else { "" };
                 let marker = if app.progress.expanded.contains(&group.id) {
@@ -287,17 +560,22 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                     Line::styled(
                         format!("{prefix}{marker} {}", group.title),
                         Style::default()
-                            .fg(if group.errors > 0 {
-                                theme::ATTENTION
-                            } else {
-                                theme::TEXT
-                            })
+                            .fg(
+                                if group.errors > 0
+                                    || group.protocol_errors > 0
+                                    || group.tool_failures > 0
+                                {
+                                    theme::ATTENTION
+                                } else {
+                                    theme::TEXT
+                                },
+                            )
                             .add_modifier(Modifier::BOLD),
                     ),
                     Line::styled(
                         format!(
-                            "{prefix}  {} · {} calls · {} errors",
-                            group.state, group.calls, group.errors
+                            "{prefix}  {} · {} tools · {} response errors",
+                            group.state, group.calls, group.protocol_errors
                         ),
                         Style::default().fg(theme::MUTED),
                     ),
@@ -307,7 +585,11 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         .collect::<Vec<_>>();
     let mut state = ListState::default().with_selected(Some(app.progress.index));
     let block = border(
-        " Progress · Space expands · Enter inspects ",
+        if app.progress.zoom.is_empty() {
+            " Progress · Right drills in · Enter chats "
+        } else {
+            " Agent activity · Left goes up · Enter opens "
+        },
         app.focus == Focus::Events,
     );
     let inner = block.inner(area);
@@ -324,7 +606,15 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         if y >= inner.bottom() {
             break;
         }
-        let height = if event.is_some() { 1 } else { 2 };
+        let height = if event.is_some() {
+            if app.progress.zoom.is_empty() {
+                1
+            } else {
+                4
+            }
+        } else {
+            2
+        };
         app.shell.hit(
             ratatui::layout::Rect::new(inner.x, y, inner.width, height.min(inner.bottom() - y)),
             shell::Action::ProgressRow(index),
@@ -379,7 +669,7 @@ mod tests {
             app.progress
                 .groups
                 .iter()
-                .find(|g| g.title == "a · inspect")
+                .find(|g| g.title == "a agent · inspect")
                 .unwrap()
                 .state,
             "Needs your answer"
@@ -388,12 +678,16 @@ mod tests {
             app.progress
                 .groups
                 .iter()
-                .find(|g| g.title == "b · inspect")
+                .find(|g| g.title == "b agent · inspect")
                 .unwrap()
                 .calls,
             1
         );
-        assert!(app.progress.groups.iter().any(|g| g.title == "b · report"));
+        assert!(app
+            .progress
+            .groups
+            .iter()
+            .any(|g| g.title == "b agent · report"));
         let mut ids = app
             .progress
             .groups
@@ -406,7 +700,7 @@ mod tests {
             .progress
             .groups
             .iter()
-            .find(|g| g.title == "a · inspect")
+            .find(|g| g.title == "a agent · inspect")
             .unwrap()
             .id;
         app.progress.expanded.insert(group);

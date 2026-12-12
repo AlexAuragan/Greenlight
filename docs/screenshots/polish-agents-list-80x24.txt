@@ -1,0 +1,23 @@
+Greenlight / project                                     ● blocked · investigate
+
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox 2                     [h] Help
+
+╭ Activity / investigate / Agents ─────────────────────────────────────────────╮
+│2 agents created by this stage · reports are model-authored advice            │
+╰──────────────────────────────────────────────────────────────────────────────╯
+› correctness agent · Paused
+  local-test · correctness.md
+  safety agent · Paused
+  local-test · safety.md
+
+
+
+
+
+
+
+
+
+╭─────────────────────────╮ ╭────────────────────────╮ ╭──────╮ ╭──────────╮
+│ [Enter] Chat with agent │ │ [Right] Agent activity │ │ Back │ │ [.] More │
+╰─────────────────────────╯ ╰────────────────────────╯ ╰──────╯ ╰──────────╯

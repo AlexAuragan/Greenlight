@@ -1,0 +1,38 @@
+Greenlight / project                                                                             ● blocked · investigate
+
+[1] A╭ Conversation · Esc postpones ──────────────────────────────────────────────────────────────────────────────╮elp
+     │╭ Inbox / correctness agent / Conversation ────────────────────────────────────────────────────────────────╮│
+╭ Inb││correctness agent · Paused · stage investigate                                                            ││────╮
+│corr││Type guidance for this agent · Enter saves it · Esc returns without sending                               ││    │
+│Type│╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯│    │
+╰────│Send guidance to this agent                                             [w] Save text  [h] Help             │────╯
+╭ Pro│╭ Conversation · PgUp/PgDn scroll ─────────────────────────────────────────────────────────────────────────╮│────╮
+│  ▸ │││   Code · text                                                                                           ││    │
+│    │││   read returned:                                                                                        ││    │
+│  ▸ │││   file body                                                                                             ││    │
+│    │││                                                                                                         ││    │
+│› ▸ ││╰────────────────────                                                                                     ││    │
+│    ││                                                                                                          ││    │
+│    ││╭ [!] Error · Response format error · no action executed                                                  ││    │
+│    │││ unknown action in RESPONSE_5                                                                            ││    │
+│    ││╰────────────────────                                                                                     ││    │
+│    ││                                                                                                          ││    │
+│    ││╭ [!] Error · Agent paused · recorded reason                                                              ││    │
+│    │││ Action-format recovery paused. No rejected action was executed.                                         ││    │
+│    ││╰────────────────────                                                                                     ││    │
+│    ││                                                                                                          ││    │
+│    │╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯│    │
+│    │╭ [U] You · Draft ─────────────────────────────────────────────────────────────────────────────────────────╮│    │
+│    ││Please inspect the actual error; do not retry yet.                                                        ││    │
+│    ││                                                                                                          ││    │
+│    ││                                                                                                          ││    │
+│    ││                                                                                                          ││    │
+│    ││                                                                                                          ││    │
+│    ││                                                                                                          ││    │
+│    │╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯│    │
+│    │Enter sends · Alt+Enter newline · PgUp/PgDn question · Esc keeps draft                                      │    │
+│    │╭────────────────────────╮ ╭──────────╮ ╭───────────────╮ ╭────────────╮                                    │    │
+│    ││ [Enter] Queue guidance │ │ [C] Copy │ │ [c] Copy code │ │ [Esc] Back │                                    │    │
+╰────│╰────────────────────────╯ ╰──────────╯ ╰───────────────╯ ╰────────────╯                                    │────╯
+     │                                                                                                            │
+     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

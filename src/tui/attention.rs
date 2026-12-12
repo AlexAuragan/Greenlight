@@ -325,7 +325,7 @@ impl App {
         self.blocker_card = false;
         self.attention_return = false;
         self.result_open = false;
-        self.view = View::Conversation;
+        self.set_content_view(View::Conversation);
         self.focus = Focus::Events;
         self.inspector_open = false;
         self.follow_activity = false;
@@ -338,7 +338,7 @@ impl App {
                 self.event_index = index;
                 self.blocker_card = false;
                 self.follow_activity = false;
-                self.view = View::Conversation;
+                self.set_content_view(View::Conversation);
                 self.focus = Focus::Detail;
                 self.inspector_open = true;
                 self.attention_return = true;

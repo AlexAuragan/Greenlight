@@ -111,12 +111,9 @@ impl App {
     pub(super) fn review_document_text(&self) -> Option<String> {
         let r = self.human_review()?;
         let mut text = format!(
-            "{}\nSession: {}\nBranch: {}\nStep: {}\nAttempt: {}\n\nReview question\n{}\n\n",
+            "{}\nStep: {}\n\nReview question\n{}\n\n",
             title(r.kind),
-            r.session,
-            r.branch,
             r.step,
-            r.attempt,
             r.question
         );
         if let Some(error) = &self.checkpoint.error {
@@ -136,6 +133,10 @@ impl App {
             HumanReviewKind::StepResult => "These are available result artifacts, not a pinned-input approval contract. The backend records verification.human for this decision.",
             HumanReviewKind::ChildCheckpoint => explanation(r.kind),
         });
+        text.push_str(&format!(
+            "\n\nTechnical references\nSession: {}\nBranch: {}\nAttempt: {}\n",
+            r.session, r.branch, r.attempt
+        ));
         Some(text)
     }
 }
@@ -205,7 +206,7 @@ pub(super) fn draw(
         ]),
         panels[0],
     );
-    let compact = area.width < 60 || area.height < 16;
+    let compact = area.width < 60 || area.height < 15;
     let mut lines = vec![Line::styled(
         "Review question · excerpt",
         Style::default().add_modifier(Modifier::BOLD),

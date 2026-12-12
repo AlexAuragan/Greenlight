@@ -17,7 +17,7 @@ Use `c` → Technical details, or enter `/context`, for a scrollable snapshot of
 
 Blocked sessions show a concise cause, impact and next-action overview; Inspect evidence opens the exact recorded cause and Full diagnostic preserves the complete message. `e` opens its exact event, `H` returns to activity, `b` reopens the card, `2` opens artifacts, `i` composes resume instructions, and `r` opens the guarded restart flow. These controls never automatically retry. A live external owner is observation-only; interrupted ownership needs `/recover`, and unfinished native writes need CLI `recover-writes`. Context and evidence remain scrollable with arrows; Escape closes context.
 
-Activity defaults to recorded workflow stages and child stages; Space expands supporting records. Enter or a row click opens the selected stage summary or exact event evidence in the available pane, and Enter/Left/Escape returns to the list. Sidebar entries lead with the session goal. The session picker supports search and workflow creation as described below.
+Activity defaults to recorded workflow stages and named agents. Enter/click on a current unfinished agent opens its conversation; Right drills into boxed activity records and Left goes up. Space expands supporting records. Enter on a record opens exact evidence, and Enter/Left/Escape returns to the list. Sidebar entries lead with the session goal. The session picker supports search and workflow creation as described below.
 
 ## Finding and creating sessions
 
@@ -286,11 +286,11 @@ Usage and Technical details show configured session model budgets and accounted/
 The [GL-018 restore assessment](58-restore-failure-assessment.md) details partial application, publication/crash limits and inspection steps. Restore previews warn that files are applied one at a time; a failure is not automatically compensated.
 
 
-Targeted reviewer guidance: More → [B] Reviewers → arrows select an unfinished reviewer → [g] Guide selected reviewer. The composer identifies its recipient; Queue guidance records the note without inference. An in-flight reviewer finishes locally and pauses for explicit continuation; siblings continue independently. After it pauses, [t] Retry selected reviewer sends its updated saved messages. Stale targets retain the draft. See [delivery, limits and recovery](60-parallel-review-orchestration.md#targeted-reviewer-guidance--2026-12-09).
+Targeted reviewer guidance: More → [B] Agents → arrows select an unfinished agent → Enter to chat. The composer identifies its recipient; Queue guidance records the note without inference. An in-flight reviewer finishes locally and pauses for explicit continuation; siblings continue independently. After it pauses, [t] Retry selected reviewer sends its updated saved messages. Stale targets retain the draft. See [delivery, limits and recovery](60-parallel-review-orchestration.md#targeted-reviewer-guidance--2026-12-09).
 
 ### Child workspace review and imports
 
-Open **More → [w] Workspaces**, or select an eligible writer in **Reviewers → [w] Workspaces** to enable **[p] Prepare copy**. Bind and Continue are separate actions. Arrows browse copies/files; Enter opens a frozen diff; Space selects files; **[i] Review import** opens confirmation. Conflicts require **[o] Choose this copy** and then **[y] Confirm** or a fresh click; Enter is inert. Help remains available above the confirmation. The compact footer shows immediate actions and More holds secondary controls.
+Open **More → [w] Workspaces**, or select an eligible writer in **Agents → More → [w] Workspaces** to enable **[p] Prepare copy**. Bind and Continue are separate actions. Arrows browse copies/files; Enter opens a frozen diff; Space selects files; **[i] Review import** opens confirmation. Conflicts require **[o] Choose this copy** and then **[y] Confirm** or a fresh click; Enter is inert. Help remains available above the confirmation. The compact footer shows immediate actions and More holds secondary controls.
 
 **[u] Import status** explains durable partial results. **[R] Refresh** clears selections and captures a fresh proposal; passive polling never replaces the reviewed head. Switching session/branch clears the review. **[x] Discard copy** pins current permitted source bytes/identity and never reverts live imports. See the [complete workspace contract and recovery limits](65-child-execution-contract.md#tui-workspace-controls).
 
@@ -302,11 +302,11 @@ A selected child's question opens as a styled Markdown message headed **[A] Assi
 
 **[4] Inbox** lists unresolved questions, human/tool decisions, provider pauses, recovery and manager clarifications. Enter/click opens the existing scoped conversation or decision; opening never answers, grants or retries. **[p] Scope** switches this-session/project scope and **[R] Refresh** reloads. Project scope loads up to 128 sessions with explicit truncation. Other-process live permissions have an unknown count and cannot be answered here. Expired selections clear rather than retargeting another request.
 
-Activity defaults to grouped recorded stages/children. **Space** expands records; **Enter** opens stage context or exact evidence. **More → Raw events [v]** switches to the technical stream; **Raw evidence [z]** opens the unchanged event. Filtering and partial-history views use individual records. These summaries count host records, not inferred plans, private reasoning or verification.
+Activity defaults to grouped recorded stages/children. **Space** expands records; **Enter** opens a current agent’s chat (or exact evidence for a record). **Right** makes the selected stage/agent the activity root; **Left** goes up. Tool requests, outputs, agent text and response-format errors have separately labelled cards. **More → Raw events [v]** switches to the technical stream; **Raw evidence [z]** opens the unchanged event. Filtering and partial-history views use individual records. These summaries count host records, not inferred plans, private reasoning or verification.
 
 In a question modal, **History [b]** toggles bounded previous Assistant/You exchanges, labelled saved versus delivered. **Copy code [c]** lists explicit marked code blocks/spans; arrows/click select and Enter copies the exact text. **Save text [w]** writes an exact snapshot under `.greenlight` state blobs when clipboard copying is unavailable. Neither operation runs commands. While typing, letters remain literal: click controls or Tab to their shortcuts. Esc from the code picker returns to the preserved draft. Full conversation/dump access remains under Details → More.
 
-When a step is blocked on child input, Needs attention exposes **[B] Reviewers**
+When a step is blocked on child input, Needs attention exposes **[B] Agents**
 directly rather than generic Continue saved work. Its More menu also includes
 Reviewers, and displayed letter shortcuts work within that menu. Opening Reviewers
 clears any covering diagnostic/reader before showing the saved child panel; it
@@ -335,3 +335,11 @@ a opens the first in configured child order; Reviewers allows choosing another.
 An answered-but-queued reply is not counted as another unanswered question.
 
 The banner is the direct current-session question shortcut. The Inbox separately lists other request types and offers project scope. Reading/dismissing either surface does not resolve a request; only recorded host decisions do.
+
+### Screen banners and agent navigation
+
+Every main tab and its detail screens has a location banner describing the current screen, scope and available action. Short terminals use a compact banner. Inbox uses the same selected/inactive tab styling as Activity/Artifacts/Edits; its nonzero pending count is red, with an explicit unknown marker when needed. Esc restores the originating tab rather than deriving selection from an underlying hidden view.
+
+**Agents** shows who the stage created: for example, “correctness agent” and “safety agent.” Enter on an unfinished agent opens its conversation, including a paused agent with no outstanding question. That case shows the latest recorded pause/error and accepts guidance; it does not invent a question, retry, or execute a tool on open. Esc returns to the originating Inbox or agents/activity view with the draft intact. Reports, full technical transcripts, refresh, continuation and eligible workspace controls remain under More; the separate Guide button is removed from the primary row.
+
+Activity’s **Right** drill-down presents boxed agent responses, questions, user answers, tool requests/results and response errors. Enter opens an exact record without switching the entire view to raw events; Left returns to the previous level. Counters separate requested tools, known returned tools, failed tools and rejected model responses. Six response-format errors therefore do not imply that six tools failed. These counts describe host records, not inferred tool success or goal achievement.

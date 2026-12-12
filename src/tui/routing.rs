@@ -12,6 +12,18 @@ impl App {
         let overlay = self.reading_overlay();
         self.reading.modal = overlay;
         let result = self.route_key(key, root, store);
+        if key.code == KeyCode::Esc
+            && self.location.tab == location::Tab::Inbox
+            && self.details.page.is_none()
+            && !self.composer_active()
+            && !self.approval_visible()
+            && self.diagnostic.is_none()
+            && self.context_detail.is_none()
+            && !self.help
+            && !self.shell.more
+        {
+            self.open_run_details(details::Page::Inbox, store);
+        }
         self.reading.modal = false;
         if overlay && !self.reading_overlay() {
             self.restore_reading();
@@ -200,7 +212,7 @@ impl App {
             }
         }
         if self.composer_active()
-            && self.replying_to_child()
+            && self.conversing_with_child()
             && !self.shell.more
             && self.decision_layer() == actions::DecisionLayer::Workspace
         {
@@ -239,7 +251,9 @@ impl App {
                 _ => {}
             }
         }
-        if key.code == KeyCode::Char('4')
+        if matches!(key.code, KeyCode::Char('4' | 'a'))
+            && (key.code != KeyCode::Char('a')
+                || (self.approval.is_none() && !self.questions.pending.is_empty()))
             && key.kind == KeyEventKind::Press
             && !key
                 .modifiers
@@ -250,7 +264,31 @@ impl App {
             && self.new_session.is_none()
             && self.decision_layer() == actions::DecisionLayer::Workspace
         {
-            return self.activate(shell::Action::Inbox, root, store);
+            return self.activate(
+                if key.code == KeyCode::Char('a') {
+                    shell::Action::AnswerPending
+                } else {
+                    shell::Action::Inbox
+                },
+                root,
+                store,
+            );
+        }
+        if self.grouped_activity()
+            && self.view == View::Conversation
+            && self.focus == Focus::Events
+            && !self.blocking_surface()
+            && !self.composer_active()
+            && !self.shell.actions_focus
+        {
+            if key.code == KeyCode::Right {
+                self.drill_progress();
+                return Ok(false);
+            }
+            if matches!(key.code, KeyCode::Left | KeyCode::Esc) && !self.progress.zoom.is_empty() {
+                self.progress_up();
+                return Ok(false);
+            }
         }
         if self.grouped_activity()
             && self.view == View::Conversation
@@ -323,7 +361,7 @@ impl App {
                         self.shell.action_index = if reverse { actions.len() - 1 } else { 0 };
                     }
                 }
-                KeyCode::Esc if self.replying_to_child() => {
+                KeyCode::Esc if self.conversing_with_child() => {
                     self.shell.actions_focus = false;
                     self.close_surface(store)?;
                 }
@@ -333,7 +371,7 @@ impl App {
                         self.clear_diagnostic();
                     }
                 }
-                KeyCode::Char(_) if self.shell.actions_focus && self.replying_to_child() => {
+                KeyCode::Char(_) if self.shell.actions_focus && self.conversing_with_child() => {
                     if let Some(action) = shell::Action::for_key(key.code, &actions) {
                         return self.activate(action, root, store);
                     }
@@ -883,6 +921,10 @@ impl App {
                         self.refresh_run_details(store);
                         return Ok(false);
                     }
+                    KeyCode::Right => return self.activate(shell::Action::DrillAgent, root, store),
+                    KeyCode::Char('e') => {
+                        return self.activate(shell::Action::InspectAgent, root, store)
+                    }
                     KeyCode::Enter => {
                         return self.activate(shell::Action::OpenReviewer, root, store);
                     }
@@ -906,6 +948,11 @@ impl App {
                     }
                     _ => {}
                 }
+            }
+            if self.details.page == Some(details::Page::ReviewerReport)
+                && key.code == KeyCode::Enter
+            {
+                return self.activate(shell::Action::OpenReviewer, root, store);
             }
             match key.code {
                 KeyCode::Esc => self.back_run_details(store),
@@ -1173,6 +1220,7 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.focus = self.focus_before_compose;
+                    self.return_from_agent_chat(store);
                 }
                 KeyCode::Enter
                     if !key
@@ -1256,12 +1304,12 @@ impl App {
                 self.attention_return = false;
                 self.result_open = false;
                 self.blocker_card = false;
-                self.view = View::Conversation;
+                self.set_content_view(View::Conversation);
                 self.focus = Focus::Events;
             }
             KeyCode::Char('b') => {
                 self.blocker_card = true;
-                self.view = View::Conversation;
+                self.set_content_view(View::Conversation);
                 self.focus = Focus::Events;
             }
             KeyCode::Char('r') => self.open_restart(root, store),

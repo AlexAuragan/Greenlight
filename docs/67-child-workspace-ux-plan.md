@@ -8,6 +8,12 @@ Implemented on `feat/ollama-local-test-kit`, unmerged: dedicated **[4] Inbox**, 
 
 Project Inbox loads up to 128 sessions and says when truncated. Live decisions owned by another process are explicitly unavailable with unknown count; their authorizations cannot be recreated from saved history. Conversation previews retain at most nine exchanges/64 KiB, with an omission notice and full dump access. Legacy/partial history is labelled and never supplies inferred progress. User acceptance testing and merge remain pending; this package does not add a scheduler or automatic tool retries.
 
+## Manual feedback follow-up — 2026-12-12
+
+The first full pass passed automated checks but the user’s real screenshots showed ambiguous request/process navigation and insufficient hierarchy. The follow-up adds shared location banners across tabs/readers/conversation modals, explicitly named agents, Right/Left drill-down with boxed activity records, and distinct tool/result/format-error counts. Enter on a current unfinished agent consistently opens its chat; paused agents without a question receive a guidance editor showing their latest recorded reason. Esc returns to the same Inbox/request or originating agents/activity view. Requests and agents are labelled separately, the Inbox badge is red and its tab uses the shared style. Primary agents actions omit Guide; reports and technical transcripts stay in More. The selected tab is explicit navigation state, with originating tabs carried in the Back stack.
+
+Automated coverage includes the two-paused-agent case, truthful failure counts, exact evidence surviving polling, no tool/model dispatch on navigation, draft preservation, and tab/badge rendering. **Manual acceptance remains open; this follow-up is unmerged.** It does not repair the local model’s protocol compatibility by pretending failed responses succeeded.
+
 ## What the normal view should answer
 
 1. What meaningful part of my request is being worked on?

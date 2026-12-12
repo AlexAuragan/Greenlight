@@ -3,6 +3,7 @@ use super::*;
 
 impl App {
     pub(super) fn switch_view(&mut self, view: View) {
+        self.location.tab = view.into();
         if self.view == view {
             return;
         }

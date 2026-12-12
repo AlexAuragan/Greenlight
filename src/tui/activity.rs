@@ -16,7 +16,7 @@ impl App {
         }
         self.follow_activity = false;
         self.blocker_card = false;
-        self.view = View::Conversation;
+        self.set_content_view(View::Conversation);
         self.focus = Focus::Detail;
         self.detail_scroll = 0;
     }

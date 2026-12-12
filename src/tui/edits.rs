@@ -555,7 +555,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
             "Native journal only · shell/manual changes are outside coverage",
             Style::default().fg(theme::MUTED),
         ),
-        Line::styled(status, Style::default().fg(theme::MUTED)),
+        Line::styled(status.clone(), Style::default().fg(theme::MUTED)),
         Line::styled(
             if app.shell.sessions {
                 "Workspace remains open · session browser owns navigation"
@@ -572,7 +572,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
             format!(
                 "Edits · {view} · {}",
                 if app.edits.overview {
-                    format!("{changed} changed")
+                    status.clone()
                 } else {
                     app.edits
                         .files

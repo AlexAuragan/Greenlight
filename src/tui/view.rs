@@ -125,7 +125,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), area);
         return;
     }
-    let reply_modal = ((app.composer_active() && app.replying_to_child())
+    let reply_modal = ((app.composer_active() && app.conversing_with_child())
         || app.compose.code.is_some())
         && !app.approval_visible();
     let outer = Layout::vertical([
@@ -146,7 +146,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         } else {
             0
         }),
-        Constraint::Length(4),
+        Constraint::Length(if area.height < 18 { 2 } else { 4 }),
     ])
     .split(area);
     let (_workflow, raw_status, step) = match app.session() {
@@ -337,64 +337,63 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         } else {
             action.label().len() as u16 + 1
         };
-        if compact {
-            let rect = ratatui::layout::Rect::new(x, outer[0].y + 2, width, 1);
-            frame.render_widget(
-                Paragraph::new(label).style(Style::default().fg(
-                    if app.view == view && app.details.page != Some(details::Page::Inbox) {
-                        theme::FOCUS
-                    } else {
-                        theme::TEXT
-                    },
-                )),
-                rect,
-            );
-            app.shell.hit(rect, action);
-            x += width;
-            continue;
-        }
-        shell::tab(
+        shell::tab_label(
             frame,
             app,
             ratatui::layout::Rect::new(x, outer[0].y + 2, width, 1),
             action,
-            app.view == view && app.details.page != Some(details::Page::Inbox),
+            Line::from(if compact { label } else { action.label() }),
+            app.location.tab == location::Tab::from(view),
         );
         x += width;
     }
     if app.session().is_some() {
-        x += 1;
         let count = app.inbox.pending_count();
         let label = if area.width < 70 {
             "[4] Inbox".into()
         } else {
             format!(
-                "[4] Inbox{} · {}{}",
-                if app.inbox.project { " (project)" } else { "" },
-                count,
-                if app.inbox.availability_unknown() {
-                    "+?"
-                } else {
-                    ""
-                }
+                "[4] Inbox{}",
+                if app.inbox.project { " (project)" } else { "" }
             )
         };
-        let width = label.len() as u16 + 1;
+        let badge = format!(
+            " {}{}",
+            count,
+            if app.inbox.availability_unknown() {
+                "+?"
+            } else {
+                ""
+            }
+        );
+        let width = label.len() as u16 + badge.len() as u16 + 1;
         let rect = ratatui::layout::Rect::new(
             x,
             outer[0].y + 2,
             width.min(outer[0].right().saturating_sub(x)),
             1,
         );
-        frame.render_widget(
-            Paragraph::new(label).style(Style::default().fg(
-                if app.details.page == Some(details::Page::Inbox) {
-                    theme::FOCUS
-                } else {
-                    theme::TEXT
-                },
-            )),
+        shell::tab_label(
+            frame,
+            app,
             rect,
+            shell::Action::Inbox,
+            Line::from(vec![
+                Span::raw(label),
+                Span::styled(
+                    badge,
+                    Style::default()
+                        .fg(if count > 0 {
+                            theme::ERROR
+                        } else if app.inbox.availability_unknown() {
+                            theme::ATTENTION
+                        } else {
+                            theme::MUTED
+                        })
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            app.location.tab == location::Tab::Inbox,
         );
         app.shell.hit(rect, shell::Action::Inbox);
         x += width;
@@ -447,7 +446,17 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
     } else {
         [Constraint::Length(40), Constraint::Min(1)]
     };
-    let columns = Layout::horizontal(widths).split(outer[1]);
+    let content = Layout::vertical([
+        Constraint::Length(if app.approval_visible() {
+            1
+        } else {
+            location::banner_height(area.height)
+        }),
+        Constraint::Min(1),
+    ])
+    .split(outer[1]);
+    location::draw_banner(frame, app, content[0]);
+    let columns = Layout::horizontal(widths).split(content[1]);
 
     if show_sessions {
         navigation::draw(frame, app, columns[0]);
@@ -675,7 +684,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
             [Constraint::Min(1), Constraint::Length(0)]
         })
         .split(columns[1]);
-        let heading = Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).split(panes[0]);
+        let heading = Layout::vertical([Constraint::Length(0), Constraint::Min(1)]).split(panes[0]);
         frame.render_widget(
             Paragraph::new(format!("Artifacts · {} saved", app.artifacts.len()))
                 .style(Style::default().add_modifier(Modifier::BOLD)),
@@ -895,12 +904,14 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         let inside = block.inner(popup);
         frame.render_widget(block, popup);
         let panels = Layout::vertical([
+            Constraint::Length(location::banner_height(area.height)),
             Constraint::Min(1),
             Constraint::Length(if area.height < 18 { 2 } else { 4 }),
         ])
         .split(inside);
-        compose::draw_composer(frame, app, panels[0]);
-        panels[1]
+        location::draw_banner(frame, app, panels[0]);
+        compose::draw_composer(frame, app, panels[1]);
+        panels[2]
     } else {
         compose::draw_composer(frame, app, outer[2]);
         outer[3]

@@ -160,7 +160,7 @@ impl App {
                         {
                             add(
                                 q.id.clone(),
-                                format!("{} · answer needed", job.id),
+                                format!("{} agent · answer needed", job.id),
                                 q.text.clone(),
                                 Target::Question {
                                     child: job.id.clone(),
@@ -178,8 +178,13 @@ impl App {
                         {
                             add(
                                 format!("child:{}:{}", snapshot.checkpoint.id, job.id),
-                                format!("{} · {state}", job.id),
-                                snapshot.display(index, true),
+                                format!("{} agent · {state}", job.id),
+                                snapshot.errors[index].clone().unwrap_or_else(|| {
+                                    format!(
+                                        "{} agent · {state} · Enter opens its conversation",
+                                        job.id
+                                    )
+                                }),
                                 Target::Child {
                                     child: job.id.clone(),
                                     attempt: snapshot.checkpoint.attempt.clone(),
@@ -302,6 +307,8 @@ impl App {
                     .context("Question changed or answered")?;
                 self.details.reviewers = Some(snapshot);
                 self.details.reviewer_index = index;
+                self.location.chat_return =
+                    Some((location::Tab::Inbox, Some(details::Page::Inbox), None));
                 return self.activate(shell::Action::ReplyChild, root, store);
             }
             Target::Child { child, attempt } => {
@@ -319,7 +326,9 @@ impl App {
                     .iter()
                     .position(|j| j.id == child)
                     .context("Child unavailable")?;
-                self.open_run_details(details::Page::ReviewerReport, store);
+                self.location.chat_return =
+                    Some((location::Tab::Inbox, Some(details::Page::Inbox), None));
+                return self.activate(shell::Action::OpenReviewer, root, store);
             }
             Target::Live(id) => {
                 if !self
@@ -367,8 +376,7 @@ impl App {
     }
 }
 pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
-    let rows = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).split(area);
-    frame.render_widget(Paragraph::new(format!("Inbox · {} · {} pending entries\n{}\nEnter opens the scoped conversation/decision; it never answers or approves.",if app.inbox.project{"Project (up to 128 sessions)"}else{"This session"},app.inbox.rows.len(),app.inbox.note)).style(Style::default().fg(theme::ATTENTION)),rows[0]);
+    let rows = Layout::vertical([Constraint::Length(0), Constraint::Min(1)]).split(area);
     if app.inbox.rows.is_empty() {
         frame.render_widget(
             Paragraph::new("No pending requests in this scope. [p] changes scope; [R] refreshes."),

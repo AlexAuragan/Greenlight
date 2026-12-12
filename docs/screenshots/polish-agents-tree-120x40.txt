@@ -1,0 +1,39 @@
+Greenlight / project                                                                             ● blocked · investigate
+
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox 2                                [f] Sessions    [c] Details  [h] Help
+
+╭ Activity / correctness agent · collect / gather ─────────────────────────────────────────────────────────────────────╮
+│Paused · 6 tool requests · 5 returned · 1 failed · 6 format errors                                                    │
+│Enter chats with the agent · Right opens activity cards · Space expands records                                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭ Progress · Right drills in · Enter chats ────────────────────────────────────────────────────────────────────────────╮
+│  ▸ Session / other records                                                                                           │
+│    Recorded work · 0 tools · 0 response errors                                                                       │
+│  ▸ Session / other records                                                                                           │
+│    Recorded work · 0 tools · 0 response errors                                                                       │
+│  ▸ investigate                                                                                                       │
+│    Started · 0 tools · 0 response errors                                                                             │
+│›   ▸ correctness agent · collect / gather                                                                            │
+│      Paused · 6 tools · 6 response errors                                                                            │
+│    ▸ safety agent · collect / gather                                                                                 │
+│      Paused · 1 tools · 1 response errors                                                                            │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─────────────────────────╮ ╭──────────────────╮ ╭──────────╮
+│ [t] Continue saved work │ │ Inspect evidence │ │ [.] More │
+╰─────────────────────────╯ ╰──────────────────╯ ╰──────────╯

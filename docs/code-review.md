@@ -1,5 +1,16 @@
 # Code review
 
+## GL-037 navigation and information hierarchy follow-up — 2026-12-12
+
+A shared location projection renders banners and owns selected-tab/return destinations. The underlying content view can change inside an Inbox request without changing its request scope; Back restores the recorded originating tab. Agent conversations retain their own read position instead of overwriting workspace reading positions. This fixes the reported Inbox → diagnostic → agents detour and the misleading selected-tab state.
+
+Current unfinished agents reuse the existing captured question reply or scoped guidance editor. No synthetic question, new retry protocol, scheduler or authorization is introduced. Reports/transcripts/continuation/workspace controls are retained in secondary actions; primary Enter consistently opens the agent conversation. Completed/historical reports remain read-only. Responses lacking an attempt field are included only inside authoritative recorded attempt bounds; system messages and sibling exchanges stay outside the normal chat preview.
+
+Progress retains all event identities, presents named agents and supports an explicit Right/Left subtree stack. User-facing records use labelled boxes; exact inspection reads the original scoped event without toggling the entire stream to raw mode. Tool results/failures and response-format errors are counted separately from host records. A shared neutral tab style reserves red for a nonzero Inbox badge. Typed status cards replace the metadata-heavy pause page; human review readers put evidence before technical identifiers. Saved-text notices now show their real blobs directory.
+
+Validation: full 778-test suite and focused render/navigation assertions; unchanged backend approval and replay guards. This is the follow-up to user screenshots, with manual acceptance still pending and no merge.
+
+
 ## GL-037 full presentation pass — 2026-12-12
 
 Inbox and progress are flat read-only projections over existing saved checkpoints, attempt ranges, host events and this process’s addressed live prompts. Inbox selection keeps request identity across polling and clears on expiry; opening delegates to the original reply/review/recovery controls and never resolves or grants anything. Pending live requests are queued for display without changing backend request addressing. Other clients’ decisions cannot be reconstructed; that state is labelled unknown. Project scanning is explicitly capped at 128 sessions.

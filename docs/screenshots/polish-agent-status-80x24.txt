@@ -1,0 +1,23 @@
+Greenlight / project                                     ● blocked · investigate
+
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox 2                     [h] Help
+
+╭ Activity / Agent report ─────────────────────────────────────────────────────╮
+│Selected agent's saved result or diagnostic                                   │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ Agent status ────────────────────────────────────────────────────────────────╮
+│correctness agent · Paused                                                    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ Why this agent paused ───────────────────────────────────────────────────────╮
+│Action-format recovery paused. No rejected action was executed.               │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+Model: local-test · Report: correctness.md
+Enter opens this agent's conversation · detailed provenance stays in the transcr
+╭─────────────────────────╮ ╭──────╮ ╭──────────╮ ╭──────────╮
+│ [Enter] Chat with agent │ │ Back │ │ [C] Copy │ │ [.] More │
+╰─────────────────────────╯ ╰──────╯ ╰──────────╯ ╰──────────╯

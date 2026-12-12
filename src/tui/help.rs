@@ -12,7 +12,8 @@ Requests and progress
 [4] Inbox lists this session's pending requests; p toggles project scope, R refreshes.
 Enter opens the exact conversation or decision; it never answers or approves.
 [a] Answer needed opens the next current child question directly; Esc postpones.
-Activity groups recorded stages and children. Space expands; Enter inspects.
+Activity groups recorded stages and agents. Enter chats; Right drills into cards.
+Left goes up one level; Space expands supporting records.
 More > v Raw events and z Raw evidence preserve technical records.
 Child chat: b History, c Copy code, w Save text; click or Tab while typing.
 Code copying/saving never executes commands. Arrows select a marked block.
@@ -22,7 +23,8 @@ Edits: [ and ] open the previous/next recorded hunk; D returns to the full file 
 Tab still cycles files. Hunk navigation changes no files or review decisions.
 Edits g opens optional grouped review; [ / ] select groups, t toggles step/attempt.
 Grouped review is a frozen read-only snapshot; reopen it to refresh. C/E exports its full text.
-B opens reviewer status. Arrows select; Enter/click reads a report or diagnostic.
+B opens Agents. Arrows select; Enter/click opens an unfinished agent’s conversation.
+Right opens agent activity cards; Left goes up. More holds reports and transcripts.
 In Reviewers, v opens the selected child conversation; R refreshes that captured reader.
 The full report/question reader also offers v. Copy/editor preserve the opened body.
 In Reviewers, t retries the selected unfinished reviewer while idle.
@@ -71,11 +73,12 @@ Evidence and actions
 Copy exports full selected text. Editor opens a private snapshot while idle.
 [R] Run tool again reruns the selected historical call while idle.
 Exact arguments; no extra approval; side effects may repeat. Results are linked in history.
-[4] Answer question or its banner opens the next pending child's conversation modal.
+[4] Inbox lists requests; [a] Answer question opens the next pending conversation.
 Esc postpones with the draft retained; pending counts stay visible. New questions
 notify without stealing an editor or bypassing permission/human decisions.
-More > Reviewers: arrows select; Enter/click on an unanswered child opens Reply directly.
-g queues guidance; r replies to an exact child question.
+More > Agents: Enter/click chats, including when a protocol error paused the agent.
+The chat edits a captured question reply or queues guidance when there is no question.
+Esc returns to the originating Inbox/agent list, preserving the draft.
 Reply is also available in the full question reader. Its full Assistant bubble stays
 visible above the You draft; PgUp/PgDn scrolls the question without editing the reply.
 Copy question exports the original body without metadata. While typing, C/E stay

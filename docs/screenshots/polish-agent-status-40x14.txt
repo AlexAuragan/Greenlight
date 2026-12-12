@@ -1,0 +1,13 @@
+Greenlight / p…  ● blocked · investigate
+
+ [1] Act[2] Docs  [3] Edits [4] Inbox 2
+                              [h] Help
+Activity / Agent report
+╭ Agent status ────────────────────────╮
+│correctness agent · Paused            │
+╰──────────────────────────────────────╯
+╭ Why this agent paused ───────────────╮
+╰──────────────────────────────────────╯
+Model: local-test · Report: correctness.
+Enter opens this agent's conversation ·
+[Enter] C…   Back    [C] Copy  [.] More

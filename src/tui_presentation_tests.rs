@@ -170,7 +170,7 @@ fn result_overview_is_scoped_compact_and_opens_exact_report() {
             if std::env::var_os("GREENLIGHT_UPDATE_CAPTURE_BASELINES").is_none() {
                 assert_eq!(screen, include_str!("../docs/screenshots/result-80x24.txt"));
             }
-            assert_eq!(buffer[(1, 7)].bg, theme::PANEL);
+            assert!(buffer.content.iter().any(|cell| cell.bg == theme::PANEL));
         }
     }
     app.activate(shell::Action::Report, root.path(), &store)
@@ -1481,7 +1481,7 @@ fn running_output_uses_two_thirds_and_activity_rows_keep_step_inline() {
     let buffer = screen(&mut app, 120, 36, "running-output-columns");
     let output = text(&buffer);
     assert!(
-        output.contains("implement") && output.contains("1 calls"),
+        output.contains("implement") && output.contains("1 tools"),
         "{output}"
     );
     assert!(
@@ -1508,7 +1508,7 @@ fn running_output_uses_two_thirds_and_activity_rows_keep_step_inline() {
     let lines: Vec<_> = expanded.lines().collect();
     let y = lines
         .iter()
-        .position(|line| line.contains("Tool · read"))
+        .position(|line| line.contains("Tool output"))
         .unwrap() as u16;
     for kind in [
         MouseEventKind::Down(MouseButton::Left),

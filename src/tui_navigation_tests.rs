@@ -1039,13 +1039,17 @@ async fn reviewer_panel_preserves_selection_and_does_not_retarget_a_new_attempt(
     assert_eq!(app.details.page, Some(details::Page::Reviewers));
     assert!(screen(&mut app, 120, 36).contains("correctness"));
     key(&mut app, &engine.store, root.path(), KeyCode::Down);
-    key(&mut app, &engine.store, root.path(), KeyCode::Enter);
+    key(&mut app, &engine.store, root.path(), KeyCode::Char('e'));
     assert_eq!(app.details.page, Some(details::Page::ReviewerReport));
     assert!(app.details.text.contains("full diagnostic B"));
     assert_eq!(script.lock().unwrap().requests.len(), 2);
     key(&mut app, &engine.store, root.path(), KeyCode::Esc);
     app.activate(shell::Action::Reviewer(0), root.path(), &engine.store)
         .unwrap();
+    assert!(app.conversing_with_child());
+    assert!(app.compose.chat.as_ref().unwrap().1.contains("error A"));
+    key(&mut app, &engine.store, root.path(), KeyCode::Esc);
+    key(&mut app, &engine.store, root.path(), KeyCode::Char('e'));
     assert_eq!(app.details.page, Some(details::Page::ReviewerReport));
     assert!(app.details.text.contains("error A"));
     key(&mut app, &engine.store, root.path(), KeyCode::Esc);
@@ -1073,7 +1077,7 @@ async fn reviewer_panel_preserves_selection_and_does_not_retarget_a_new_attempt(
     assert_eq!(app.details.reviewer_index, 0);
     assert_eq!(script.lock().unwrap().requests.len(), 5);
     // Guidance is a distinct, snapshot-bound recipient and sends no model call.
-    assert!(app.footer_actions().contains(&shell::Action::GuideReviewer));
+    assert!(app.footer_actions().contains(&shell::Action::OpenReviewer));
     key(&mut app, &engine.store, root.path(), KeyCode::Char('g'));
     assert_eq!(app.compose.mode, compose::Mode::Reviewer);
     assert_eq!(app.focus, Focus::Compose);

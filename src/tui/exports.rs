@@ -38,6 +38,36 @@ impl App {
             ("diagnostic".into(), text.clone())
         } else if let Some((child, question)) = self.opened_child_question() {
             (format!("question from {child}"), question.text.clone())
+        } else if self.composer_active() && self.conversing_with_child() {
+            let text = self
+                .compose
+                .chat
+                .as_ref()
+                .and_then(|(_, body)| serde_json::from_str::<Vec<compose::ChatMessage>>(body).ok())
+                .map(|messages| {
+                    messages
+                        .into_iter()
+                        .map(|message| {
+                            format!(
+                                "{} · {}\n{}\n",
+                                if message.user {
+                                    "You"
+                                } else if message.kind == "tool" {
+                                    "Tool"
+                                } else if message.kind == "error" {
+                                    "Error"
+                                } else {
+                                    "Agent"
+                                },
+                                message.status,
+                                message.text
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+                .unwrap_or_default();
+            ("agent conversation".into(), text)
         } else if let Some(page) = self.details.page {
             (
                 format!("{page:?} · selected session/branch snapshot"),

@@ -17,6 +17,7 @@ pub(super) enum Action {
     RawEvidence,
     RawEvents,
     ExpandProgress,
+    ProgressUp,
     ProgressRow(usize),
     CodeRow(usize),
     AnswerPending,
@@ -46,6 +47,8 @@ pub(super) enum Action {
     Reviewers,
     RefreshReviewers,
     OpenReviewer,
+    DrillAgent,
+    InspectAgent,
     ChildConversation,
     RefreshChildConversation,
     RetryReviewer,
@@ -172,6 +175,9 @@ impl Action {
             return binding.label;
         }
         match self {
+            Self::ProgressUp => "[Left] Up one level",
+            Self::DrillAgent => "[Right] Agent activity",
+            Self::OpenReviewer => "[Enter] Chat with agent",
             Self::InspectAttention => "Inspect evidence",
             Self::ConversationDump => "Conversation dump",
             Self::FullDiagnostic => "Full diagnostic",
@@ -192,7 +198,7 @@ impl Action {
             Self::SendStep => "Send & resume",
             Self::SendQuestion => "Send question",
             Self::SendCommand => "Run command",
-            Self::SendReviewer => "Queue guidance",
+            Self::SendReviewer => "[Enter] Queue guidance",
             Self::SendChildReply => "Send reply",
             Self::Commands => "Commands",
             Self::ManagerReplies => "Manager replies",
@@ -247,6 +253,7 @@ macro_rules! binding {
 
 pub(super) const BINDINGS: &[Binding] = &[
     binding!(ChatHistory, 'b', "History"),
+    binding!(InspectAgent, 'e', "Agent report / status"),
     binding!(CopyCode, 'c', "Copy code"),
     binding!(SaveText, 'w', "Save text"),
     Binding {
@@ -350,10 +357,24 @@ pub(super) const BINDINGS: &[Binding] = &[
     binding!(New, 'n', "New session"),
     binding!(Preview, 'P', "Toggle preview"),
     binding!(Expand, 'Z', "Expand preview"),
-    binding!(Reviewers, 'B', "Reviewers"),
-    binding!(RefreshReviewers, 'R', "Refresh reviewers"),
-    binding!(OpenReviewer, 'o', "Read reviewer report"),
-    binding!(ChildConversation, 'v', "Child conversation"),
+    binding!(Reviewers, 'B', "Agents"),
+    binding!(RefreshReviewers, 'R', "Refresh agents"),
+    Binding {
+        action: Action::OpenReviewer,
+        key: KeyCode::Enter,
+        label: "[Enter] Chat with agent",
+    },
+    Binding {
+        action: Action::DrillAgent,
+        key: KeyCode::Right,
+        label: "[Right] Agent activity",
+    },
+    Binding {
+        action: Action::ProgressUp,
+        key: KeyCode::Left,
+        label: "[Left] Up one level",
+    },
+    binding!(ChildConversation, 'v', "Full agent transcript"),
     binding!(RefreshChildConversation, 'R', "Refresh child conversation"),
     binding!(GuideReviewer, 'g', "Guide selected reviewer"),
     binding!(ReplyChild, 'r', "Reply to selected child"),
@@ -438,7 +459,7 @@ impl App {
                             String::new(),
                         ));
                     }
-                    self.view = View::Conversation;
+                    self.set_content_view(View::Conversation);
                     self.follow_activity = true;
                     self.activity_query.clear();
                     self.compose.creation_goal.clear();
@@ -484,7 +505,7 @@ impl App {
         } else if self.focus == Focus::Detail {
             self.focus_left();
         } else if self.view == View::Conversation && self.grouped_activity() {
-            self.progress_open(store)?;
+            self.open_progress_selection(root, store)?;
         } else if self.focus == Focus::Sessions {
             self.open_candidate(store)?;
         } else {
@@ -546,6 +567,7 @@ impl App {
             self.notice = "Restart cancelled; no files modified.".into();
         } else if self.focus == Focus::Compose {
             self.focus = self.focus_before_compose;
+            self.return_from_agent_chat(store);
         } else if self.result_open && self.view == View::Conversation {
             self.result_open = false;
             self.focus = Focus::Events;

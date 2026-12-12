@@ -1,0 +1,23 @@
+Greenlight / project                                     ● blocked · investigate
+╭ Conversation · Esc postpones ────────────────────────────────────────────────╮
+│╭ Inbox / correctness agent / Conversation ──────────────────────────────────╮│
+││correctness agent · Paused · stage investigate                              ││
+│╰────────────────────────────────────────────────────────────────────────────╯│
+│Send guidance to this agent               [w] Save text  [h] Help             │
+│╭ Conversation · PgUp/PgDn scroll ───────────────────────────────────────────╮│
+││                                                                            ││
+││╭ [!] Error · Agent paused · recorded reason                                ││
+│││ Action-format recovery paused. No rejected action was executed.           ││
+││╰────────────────────                                                       ││
+││                                                                            ││
+│╰────────────────────────────────────────────────────────────────────────────╯│
+│╭ [U] You · Draft ───────────────────────────────────────────────────────────╮│
+││Please inspect the actual error; do not retry yet.                          ││
+││                                                                            ││
+│╰────────────────────────────────────────────────────────────────────────────╯│
+│Enter sends · Alt+Enter newline · PgUp/PgDn question · Esc keeps draft        │
+│╭────────────────────────╮ ╭──────────╮ ╭───────────────╮ ╭────────────╮      │
+││ [Enter] Queue guidance │ │ [C] Copy │ │ [c] Copy code │ │ [Esc] Back │      │
+│╰────────────────────────╯ ╰──────────╯ ╰───────────────╯ ╰────────────╯      │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯

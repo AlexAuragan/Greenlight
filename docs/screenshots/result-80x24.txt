@@ -1,10 +1,10 @@
 Greenlight / bar-project                                   ● Finished · evaluate
 
-[1] Activity  [2] Artifacts [3] Edits [4] Inbox · 0
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox 0
                                          [f] Sessions    [c] Details  [h] Help
- Result
- Workflow finished. Review the conclusion and evidence.
-
+╭ Activity / Overview ─────────────────────────────────────────────────────────╮
+│Workflow result and recorded evidence                                         │
+╰──────────────────────────────────────────────────────────────────────────────╯
   Agent-reported conclusion
   Performance evaluation recorded. Status: measurement_failure (benchmark
   unavailable). No numeric before/after pair exists. The optimization remains

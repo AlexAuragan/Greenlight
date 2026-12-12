@@ -100,62 +100,71 @@ impl App {
                 .page
                 .and(self.details.report.as_ref())
                 .map(|r| r.calls.iter().map(|c| c.id.as_str()).collect::<Vec<_>>())
-        ) + &format!(
-            ":inbox:{:?}:questions:{:?}",
-            self.inbox
-                .rows
-                .iter()
-                .map(|row| &row.id)
-                .collect::<Vec<_>>(),
-            self.questions
-                .pending
-                .iter()
-                .map(|t| (&t.job, t.question.as_ref().map(|q| &q.id)))
-                .collect::<Vec<_>>()
-        ) + &format!(
-            ":groups:{}:{}:{:?}",
-            self.details.group_index,
-            self.details.groups_by_step,
-            self.details.groups.as_ref().and_then(|g| g.cutoff)
-        ) + &format!(
-            ":{:?}:{}:{}",
-            self.compose.mode, self.checkpoint.reading, self.checkpoint.index
-        ) + &format!(
-            ":chat:{:?}:code:{:?}",
-            self.opened_child_question().map(|(_, q)| &q.id),
-            self.compose
-                .code
-                .as_ref()
-                .map(|p| (p.index, p.blocks.len()))
-        ) + &format!(
-            ":{}:{:?}:{:?}:{:?}",
-            self.edits.overview,
-            self.edits.hunk,
-            self.navigation.selected,
-            self.navigation
-                .candidates
-                .iter()
-                .map(|s| s.id.as_str())
-                .collect::<Vec<_>>()
-        ) + &format!(
-            ":{}:{}:{}",
-            self.navigation.error.is_some(),
-            self.navigation.load_error.is_some(),
-            self.navigation.missing.is_some()
-        ) + &format!(
-            ":{:?}",
-            self.sessions
-                .iter()
-                .map(|s| s.id.as_str())
-                .collect::<Vec<_>>()
-        ) + &format!(
-            ":{:?}",
-            self.edits
-                .files
-                .iter()
-                .map(|f| (&f.path, f.revision, f.kept))
-                .collect::<Vec<_>>()
-        ) + &format!(":workspaces:{}", self.child_workspaces.revision)
+        ) + &format!(":tab:{:?}:zoom:{:?}", self.location.tab, self.progress.zoom)
+            + &format!(
+                ":inbox:{:?}:questions:{:?}",
+                self.inbox
+                    .rows
+                    .iter()
+                    .map(|row| &row.id)
+                    .collect::<Vec<_>>(),
+                self.questions
+                    .pending
+                    .iter()
+                    .map(|t| (&t.job, t.question.as_ref().map(|q| &q.id)))
+                    .collect::<Vec<_>>()
+            )
+            + &format!(
+                ":groups:{}:{}:{:?}",
+                self.details.group_index,
+                self.details.groups_by_step,
+                self.details.groups.as_ref().and_then(|g| g.cutoff)
+            )
+            + &format!(
+                ":{:?}:{}:{}",
+                self.compose.mode, self.checkpoint.reading, self.checkpoint.index
+            )
+            + &format!(
+                ":chat:{:?}:code:{:?}",
+                self.opened_child_question().map(|(_, q)| &q.id),
+                self.compose
+                    .code
+                    .as_ref()
+                    .map(|p| (p.index, p.blocks.len()))
+            )
+            + &format!(
+                ":{}:{:?}:{:?}:{:?}",
+                self.edits.overview,
+                self.edits.hunk,
+                self.navigation.selected,
+                self.navigation
+                    .candidates
+                    .iter()
+                    .map(|s| s.id.as_str())
+                    .collect::<Vec<_>>()
+            )
+            + &format!(
+                ":{}:{}:{}",
+                self.navigation.error.is_some(),
+                self.navigation.load_error.is_some(),
+                self.navigation.missing.is_some()
+            )
+            + &format!(
+                ":{:?}",
+                self.sessions
+                    .iter()
+                    .map(|s| s.id.as_str())
+                    .collect::<Vec<_>>()
+            )
+            + &format!(
+                ":{:?}",
+                self.edits
+                    .files
+                    .iter()
+                    .map(|f| (&f.path, f.revision, f.kept))
+                    .collect::<Vec<_>>()
+            )
+            + &format!(":workspaces:{}", self.child_workspaces.revision)
     }
     pub(super) fn begin_frame(&self) {
         self.shell.hits.borrow_mut().clear();
@@ -191,6 +200,42 @@ impl App {
         self.focus == Focus::Compose && !self.blocking_surface()
     }
     pub(super) fn more_actions(&self) -> Vec<Action> {
+        if self.details.page == Some(details::Page::Reviewers) {
+            let mut actions = vec![
+                Action::InspectAgent,
+                Action::ChildConversation,
+                Action::RefreshReviewers,
+            ];
+            if let Some(snapshot) = &self.details.reviewers {
+                if snapshot
+                    .jobs()
+                    .get(self.details.reviewer_index)
+                    .and_then(|job| job.agent.as_ref())
+                    .is_some_and(|agent| agent.writer)
+                {
+                    actions.push(Action::Workspaces);
+                }
+                if snapshot.stoppable.get(self.details.reviewer_index) == Some(&true) {
+                    actions.push(Action::StopReviewer);
+                }
+                if snapshot.can_continue(self.details.reviewer_index) {
+                    actions.push(Action::RetryReviewer);
+                }
+            }
+            return actions;
+        }
+
+        if matches!(
+            self.details.page,
+            Some(details::Page::ReviewerReport | details::Page::ChildConversation)
+        ) {
+            return vec![
+                Action::ChildConversation,
+                Action::Editor,
+                Action::CopyCode,
+                Action::SaveText,
+            ];
+        }
         if matches!(
             self.details.page,
             Some(details::Page::Run | details::Page::Technical)
@@ -560,8 +605,17 @@ impl App {
                 compose::Mode::Reviewer if self.replying_to_child() => Action::SendChildReply,
                 compose::Mode::Reviewer => Action::SendReviewer,
             };
-            if self.replying_to_child() {
-                return vec![send, Action::CopyQuestion, Action::CopyCode, Action::Close];
+            if self.conversing_with_child() {
+                return vec![
+                    send,
+                    if self.replying_to_child() {
+                        Action::CopyQuestion
+                    } else {
+                        Action::Copy
+                    },
+                    Action::CopyCode,
+                    Action::Close,
+                ];
             }
             return vec![
                 send,
@@ -617,6 +671,20 @@ impl App {
         }
         if self.session().is_none() {
             return vec![Action::New, Action::More];
+        }
+        if self.view == View::Conversation
+            && self.grouped_activity()
+            && !self.progress.zoom.is_empty()
+        {
+            return vec![
+                if self.focus == Focus::Detail {
+                    Action::Close
+                } else {
+                    Action::Open
+                },
+                Action::ProgressUp,
+                Action::More,
+            ];
         }
         if self.saved_workflow_request
             && self.runner.is_none()
@@ -785,11 +853,11 @@ impl App {
             return actions;
         }
         if self.composer_active()
-            && self.replying_to_child()
+            && self.conversing_with_child()
             && self.decision_layer() == actions::DecisionLayer::Workspace
         {
             if self.compose.code.is_none() {
-                actions.extend([Action::ChatHistory, Action::SaveText, Action::Help]);
+                actions.extend(self.chat_header_actions());
             }
             return actions;
         }
@@ -965,7 +1033,7 @@ impl App {
                 self.notice = format!(
                     "Saved {} to {} · no command executed",
                     source.label,
-                    store.directory.join(name).display()
+                    store.directory.join("blobs").join(name).display()
                 );
             }
             Inbox => {
@@ -1022,9 +1090,10 @@ impl App {
                         .min(self.progress.rows().len().saturating_sub(1));
                 }
             }
+            ProgressUp => self.progress_up(),
             ProgressRow(index) => {
                 self.progress.index = index;
-                self.progress_open(store)?;
+                self.open_progress_selection(root, store)?;
             }
             ContinueGuidance => {
                 let session = self.session().context("No selected session")?.id.clone();
@@ -1138,13 +1207,69 @@ impl App {
                 self.context_detail = None;
                 self.clear_diagnostic();
                 self.open_run_details(details::Page::Reviewers, store);
+                self.location.tab = location::Tab::Activity;
             }
             RefreshReviewers => {
                 self.details.reviewers = None;
                 self.details.reviewer_index = 0;
                 self.refresh_run_details(store);
             }
+            InspectAgent => self.open_run_details(details::Page::ReviewerReport, store),
+            DrillAgent => {
+                let selected = self.details.reviewers.as_ref().and_then(|s| {
+                    s.jobs()
+                        .get(self.details.reviewer_index)
+                        .map(|job| (job.id.clone(), s.checkpoint.attempt.clone()))
+                });
+                if let Some((child, attempt)) = selected {
+                    if let Some(group) = self
+                        .progress
+                        .groups
+                        .iter()
+                        .rev()
+                        .find(|g| g.child.as_ref() == Some(&child) && g.attempt == attempt)
+                    {
+                        let id = group.id;
+                        self.progress.zoom = group
+                            .parent
+                            .into_iter()
+                            .chain(std::iter::once(id))
+                            .collect();
+                        self.progress.index = 0;
+                        self.progress.inspect_group = false;
+                        self.details.close();
+                        self.clear_diagnostic();
+                        self.location.tab = location::Tab::Activity;
+                        self.set_content_view(View::Conversation);
+                        self.focus = Focus::Events;
+                        self.inspector_open = false;
+                        self.result_open = false;
+                        self.follow_activity = false;
+                    } else {
+                        self.notice="No scoped activity records available; open the exact agent transcript.".into();
+                    }
+                }
+            }
             OpenReviewer => {
+                if self.details.reviewers.as_ref().is_some_and(|snapshot| {
+                    snapshot.current
+                        && snapshot
+                            .jobs()
+                            .get(self.details.reviewer_index)
+                            .is_some_and(|job| job.report.is_none())
+                }) {
+                    let question = self.details.reviewers.as_ref().is_some_and(|s| {
+                        s.states
+                            .get(self.details.reviewer_index)
+                            .is_some_and(|state| state == "Waiting for your reply")
+                    });
+                    return self.activate(
+                        if question { ReplyChild } else { GuideReviewer },
+                        root,
+                        store,
+                    );
+                }
+
                 if self.details.reviewers.as_ref().is_some_and(|snapshot| {
                     snapshot.current
                         && snapshot
@@ -1161,7 +1286,7 @@ impl App {
                     .and_then(|s| s.jobs().get(self.details.reviewer_index))
                     .is_some()
                 {
-                    self.open_run_details(details::Page::ReviewerReport, store);
+                    self.open_run_details(details::Page::ChildConversation, store);
                 }
             }
             ChildConversation => {
@@ -1215,6 +1340,20 @@ impl App {
                 self.refresh_run_details(store);
             }
             GuideReviewer | ReplyChild => {
+                if self.location.chat_return.is_none() {
+                    let child = self
+                        .details
+                        .reviewers
+                        .as_ref()
+                        .and_then(|s| s.jobs().get(self.details.reviewer_index))
+                        .map(|j| j.id.clone());
+                    self.location.chat_return = Some((
+                        self.location.tab,
+                        self.details.page.map(|_| details::Page::Reviewers),
+                        child,
+                    ));
+                }
+
                 let snapshot = self
                     .details
                     .reviewers
@@ -1260,12 +1399,31 @@ impl App {
                     return Ok(false);
                 }
                 let session = self.session().cloned().context("No selected session")?;
+                self.compose.chat_state = self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .map(|s| {
+                        format!(
+                            "{} agent · {} · stage {}",
+                            target.job,
+                            s.states[self.details.reviewer_index],
+                            s.jobs()[self.details.reviewer_index]
+                                .agent
+                                .as_ref()
+                                .and_then(|a| a.source.as_ref())
+                                .map(|source| source.step.as_str())
+                                .unwrap_or(&s.checkpoint.step)
+                        )
+                    })
+                    .unwrap_or_default();
                 self.capture_child_chat(store, &session, &target)?;
+                let answering_question = target.question.is_some();
                 self.compose
                     .reviewer_targets
                     .insert(self.compose.scope.clone(), target);
                 self.details.close();
-                self.detail_scroll = 0;
+                self.detail_scroll = if answering_question { 0 } else { u16::MAX };
                 self.focus_composer();
                 self.shell.actions_focus = false;
             }
@@ -1546,7 +1704,7 @@ impl App {
             }
             ManagerReplies => {
                 self.result_open = false;
-                self.view = View::Conversation;
+                self.set_content_view(View::Conversation);
                 self.activity_query = "manager.".into();
                 self.filter_activity();
                 self.commit_activity_filter();
@@ -2098,7 +2256,14 @@ impl App {
     }
 }
 /// Selection in the main view tabs is separate from action-button focus.
-pub(super) fn tab(frame: &mut Frame, app: &App, area: Rect, action: Action, selected: bool) {
+pub(super) fn tab_label(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    action: Action,
+    label: Line<'_>,
+    selected: bool,
+) {
     let style = if selected {
         Style::default()
             .fg(theme::FOCUS)
@@ -2108,7 +2273,7 @@ pub(super) fn tab(frame: &mut Frame, app: &App, area: Rect, action: Action, sele
         Style::default().fg(theme::TEXT).bg(theme::PANEL)
     };
     frame.render_widget(
-        Paragraph::new(action.label())
+        Paragraph::new(label)
             .alignment(ratatui::layout::Alignment::Center)
             .style(style),
         area,

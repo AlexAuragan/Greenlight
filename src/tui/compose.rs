@@ -22,6 +22,8 @@ pub(super) struct ChatMessage {
     pub user: bool,
     pub text: String,
     pub status: String,
+    #[serde(default)]
+    pub kind: String,
 }
 pub(super) struct CodePicker {
     pub blocks: Vec<String>,
@@ -40,6 +42,7 @@ pub(super) struct Composer {
     pub chat: Option<(String, String)>,
     pub code: Option<CodePicker>,
     pub show_history: bool,
+    pub chat_state: String,
 }
 impl App {
     pub(super) fn capture_child_chat(
@@ -48,11 +51,10 @@ impl App {
         session: &Session,
         target: &ReviewerTarget,
     ) -> Result<()> {
-        let Some(question) = &target.question else {
-            self.compose.chat = None;
-            return Ok(());
-        };
+        let question = target.question.as_ref();
         let history = store.history(session)?;
+        let start = target.attempt.as_ref().and_then(|attempt|store.db.query_row("SELECT start_event FROM step_attempts WHERE id=?1 AND session=?2 AND branch=?3", rusqlite::params![attempt,session.id,session.active_branch], |r|r.get::<_,i64>(0)).ok());
+        let next = start.and_then(|start|store.db.query_row("SELECT min(start_event) FROM step_attempts WHERE session=?1 AND branch=?2 AND step=?3 AND start_event>?4",rusqlite::params![session.id,session.active_branch,session.current_step,start],|r|r.get::<_,Option<i64>>(0)).ok().flatten());
         let applied = history
             .iter()
             .filter(|e| e.2 == "parallel.child-answer-applied")
@@ -64,46 +66,129 @@ impl App {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
                 continue;
             };
-            if v["job"] != target.job || v["attempt"].as_str() != target.attempt.as_deref() {
+            if v["job"] != target.job {
                 continue;
             }
-            if kind == "parallel.child-question" {
-                if let Some(text) = v["question"]["text"].as_str() {
-                    messages.push(ChatMessage {
-                        user: false,
-                        text: text.into(),
-                        status: if v["question"]["id"] == question.id {
+            if let Some(attempt) = v["attempt"].as_str() {
+                if Some(attempt) != target.attempt.as_deref() {
+                    continue;
+                }
+            } else if start.is_none_or(|start| *id < start) || next.is_some_and(|next| *id >= next)
+            {
+                continue;
+            }
+            let entry = if kind == "parallel.child-question" {
+                v["question"]["text"].as_str().map(|text| {
+                    (
+                        false,
+                        "question",
+                        if question.is_some_and(|q| v["question"]["id"] == q.id) {
                             "Awaiting your answer"
                         } else {
                             "Earlier question"
-                        }
-                        .into(),
-                    });
-                }
-            } else if kind == "parallel.child-answer" {
-                if let Some(text) = v["message"].as_str() {
-                    messages.push(ChatMessage {
-                        user: true,
-                        text: text.into(),
-                        status: if applied.contains(id) {
+                        },
+                        text.to_owned(),
+                    )
+                })
+            } else if kind == "parallel.child-answer" || kind == "parallel.guidance" {
+                v["message"].as_str().map(|text| {
+                    (
+                        true,
+                        "message",
+                        if applied.contains(id) {
                             "Delivered · user-supplied evidence"
                         } else {
                             "Saved · awaiting delivery"
-                        }
-                        .into(),
+                        },
+                        text.to_owned(),
+                    )
+                })
+            } else if kind == "parallel.child-tool-requested" {
+                Some((
+                    false,
+                    "tool",
+                    "Tool request",
+                    activity::code(
+                        &serde_yaml::to_string(&v["action"]).unwrap_or_default(),
+                        "yaml",
+                    ),
+                ))
+            } else if let Some(error) = v["validation_error"].as_str() {
+                Some((
+                    false,
+                    "error",
+                    "Response format error · no action executed",
+                    error.to_owned(),
+                ))
+            } else if kind == "parallel.child-turn" {
+                v["result"].as_str().map(|text| {
+                    (
+                        false,
+                        if text.starts_with("read failed:") || text.starts_with("write failed:") {
+                            "error"
+                        } else {
+                            "tool"
+                        },
+                        if text.starts_with("read failed:") || text.starts_with("write failed:") {
+                            "Tool failed"
+                        } else {
+                            "Tool / host response"
+                        },
+                        activity::code(text, "text"),
+                    )
+                })
+            } else if kind == "parallel.child-response" {
+                v["response"].as_str().map(|text| {
+                    (
+                        false,
+                        "message",
+                        "Agent response · recorded output",
+                        activity::code(text, "yaml"),
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some((user, kind, status, text)) = entry {
+                messages.push(ChatMessage {
+                    user,
+                    text,
+                    status: status.into(),
+                    kind: kind.into(),
+                });
+            }
+        }
+        if let Some(question) = question {
+            if messages
+                .last()
+                .is_none_or(|m| m.user || m.text != question.text)
+            {
+                messages.push(ChatMessage {
+                    user: false,
+                    text: question.text.clone(),
+                    status: "Awaiting your answer".into(),
+                    kind: "question".into(),
+                });
+            }
+        }
+        if question.is_none() {
+            if let Some(snapshot) = &self.details.reviewers {
+                if let Some(error) = snapshot
+                    .errors
+                    .get(self.details.reviewer_index)
+                    .and_then(|e| e.as_ref())
+                {
+                    messages.push(ChatMessage {
+                        user: false,
+                        text: error.clone(),
+                        status: "Agent paused · recorded reason".into(),
+                        kind: "error".into(),
                     });
                 }
             }
         }
-        if messages
-            .last()
-            .is_none_or(|m| m.user || m.text != question.text)
-        {
-            messages.push(ChatMessage {
-                user: false,
-                text: question.text.clone(),
-                status: "Awaiting your answer".into(),
-            });
+        if messages.is_empty() {
+            messages.push(ChatMessage{user:false,text:"No user-facing exchanges recorded for this agent yet. Full technical evidence remains available in the agent transcript.".into(),status:"Agent conversation".into(),kind:"notice".into()});
         }
         let mut omitted = false;
         while messages.len() > 1
@@ -114,12 +199,42 @@ impl App {
             omitted = true;
         }
         if omitted {
-            messages.insert(0,ChatMessage{user:false,text:"Earlier exchanges omitted from this preview. Child conversation/dump retains the full record.".into(),status:"Preview limit".into()});
+            messages.insert(0,ChatMessage{user:false,text:"Earlier records omitted from this preview. Right on the agent opens its activity; the full transcript retains original evidence.".into(),status:"Preview limit".into(),kind:"notice".into()});
         }
-        self.compose.chat = Some((question.id.clone(), serde_json::to_string(&messages)?));
+        let key = question
+            .map(|q| q.id.clone())
+            .unwrap_or_else(|| format!("{}:{}", target.job, target.checkpoint));
+        self.compose.chat = Some((key, serde_json::to_string(&messages)?));
         self.compose.code = None;
-        self.compose.show_history = false;
+        self.compose.show_history = question.is_none();
         Ok(())
+    }
+    pub(super) fn return_from_agent_chat(&mut self, store: &Store) {
+        if !self.conversing_with_child() {
+            return;
+        }
+        if let Some((tab, page, child)) = self.location.chat_return.take() {
+            if self.session().is_some_and(|s| {
+                Some(&s.id) == self.compose.scope.0.as_ref()
+                    && Some(&s.active_branch) == self.compose.scope.1.as_ref()
+            }) {
+                self.location.tab = tab;
+                if let Some(page) = page {
+                    self.open_run_details(page, store);
+                    if let Some(child) = child {
+                        if let Some(index) = self
+                            .details
+                            .reviewers
+                            .as_ref()
+                            .and_then(|s| s.jobs().iter().position(|j| j.id == child))
+                        {
+                            self.details.reviewer_index = index;
+                            self.refresh_run_details(store);
+                        }
+                    }
+                }
+            }
+        }
     }
     pub(super) fn opened_child_question(&self) -> Option<(&str, &crate::child_agent::Question)> {
         if self.composer_active() && self.replying_to_child() {
@@ -136,6 +251,24 @@ impl App {
         } else {
             None
         }
+    }
+    pub(super) fn chat_header_actions(&self) -> Vec<shell::Action> {
+        if self.replying_to_child() {
+            vec![
+                shell::Action::ChatHistory,
+                shell::Action::SaveText,
+                shell::Action::Help,
+            ]
+        } else {
+            vec![shell::Action::SaveText, shell::Action::Help]
+        }
+    }
+    pub(super) fn conversing_with_child(&self) -> bool {
+        self.compose.mode == Mode::Reviewer
+            && self
+                .compose
+                .reviewer_targets
+                .contains_key(&self.compose.scope)
     }
     pub(super) fn replying_to_child(&self) -> bool {
         self.compose.mode == Mode::Reviewer
@@ -371,7 +504,7 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
         draw_code_picker(frame, app, area);
         return;
     }
-    if app.replying_to_child() {
+    if app.conversing_with_child() {
         draw_child_reply(frame, app, area);
         return;
     }
@@ -516,6 +649,13 @@ pub(super) fn draw_child_question(
             markdown: true,
             headers: if history {
                 Vec::new()
+            } else if app.composer_active() {
+                vec![Line::styled(
+                    format!("[A] Assistant · {} agent", super::safe_display(child)),
+                    Style::default()
+                        .fg(theme::TEXT)
+                        .add_modifier(Modifier::BOLD),
+                )]
             } else {
                 vec![
                     Line::styled(
@@ -611,9 +751,7 @@ fn draw_child_reply(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let Some(target) = app.compose.reviewer_targets.get(&app.compose.scope) else {
         return;
     };
-    let Some(question) = &target.question else {
-        return;
-    };
+    let question = target.question.as_ref();
     let rows = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
@@ -624,8 +762,12 @@ fn draw_child_reply(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let heading = Layout::horizontal([Constraint::Min(0), Constraint::Length(37.min(area.width))])
         .split(rows[0]);
     frame.render_widget(
-        Paragraph::new("Reply · permissions stay separate")
-            .style(Style::default().fg(theme::MUTED)),
+        Paragraph::new(if app.replying_to_child() {
+            "Reply to this agent"
+        } else {
+            "Send guidance to this agent"
+        })
+        .style(Style::default().fg(theme::MUTED)),
         heading[0],
     );
     let tools = Layout::horizontal([
@@ -634,14 +776,7 @@ fn draw_child_reply(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         Constraint::Min(1),
     ])
     .split(heading[1]);
-    for (index, action) in [
-        shell::Action::ChatHistory,
-        shell::Action::SaveText,
-        shell::Action::Help,
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (index, action) in app.chat_header_actions().into_iter().enumerate() {
         shell::button(
             frame,
             app,
@@ -650,14 +785,31 @@ fn draw_child_reply(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
             app.shell.actions_focus && app.shell.action_index == app.footer_actions().len() + index,
         );
     }
-    draw_child_question(
-        frame,
-        app,
-        rows[1],
-        &target.job,
-        question,
-        "Answering the captured question",
-    );
+    if let Some(question) = question {
+        draw_child_question(
+            frame,
+            app,
+            rows[1],
+            &target.job,
+            question,
+            "Answering this agent's captured question",
+        );
+    } else if let Some((key, text)) = &app.compose.chat {
+        reader::draw_document(
+            frame,
+            app,
+            reader::Document {
+                tag: format!("chat:{key}"),
+                source: text,
+                markdown: true,
+                headers: Vec::new(),
+            },
+            Block::bordered()
+                .border_type(ratatui::widgets::BorderType::Rounded)
+                .title(" Conversation · PgUp/PgDn scroll "),
+            rows[1],
+        );
+    }
     let draft = Block::default()
         .borders(Borders::ALL)
         .border_type(ratatui::widgets::BorderType::Rounded)
@@ -1408,7 +1560,7 @@ mod tests {
         assert!(app.runner.is_none());
         assert_eq!(store.history(&blocked).unwrap().len(), before);
         app.runner = fake_worker;
-        assert!(app.details.actions().contains(&shell::Action::ReplyChild));
+        assert!(app.details.actions().contains(&shell::Action::OpenReviewer));
         // A read-only question reader still exists for explicit evidence inspection.
         app.open_run_details(details::Page::ReviewerReport, &store);
         let reader = render(&app, 80, 24);

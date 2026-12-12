@@ -142,3 +142,13 @@ Current actual Ratatui captures (synthetic host records, no model inference):
 - [Typed rejection](typed-response-error-80x24.png), [initial attention focus](attention-initial-focus-80x24.png).
 
 Matching text/SVG grids are beside each image. The conversation, code, error and attention states also have 40×14 and 120×40 captures. Historical captures above describe earlier increments; the current Inbox is [4], with [a] as the direct answer shortcut. Regenerate using `GREENLIGHT_CAPTURE_DIR=DIR cargo test tui::`; use the explicit baseline-update flag only when updating the two checked-in result/artifact text expectations. Keyboard/expiry/file-export assertions are automated separately; these images do not claim a live Ollama acceptance test.
+
+## GL-037 screenshot feedback polish — 2026-12-12
+
+Current follow-up captures, generated from actual Ratatui cells with saved synthetic agent state:
+
+- [Named agents](polish-agents-list-80x24.png) and [agent status cards](polish-agent-status-80x24.png).
+- [Requests in Inbox](polish-inbox-paused-agents-80x24.png) and [direct paused-agent conversation](polish-paused-agent-chat-80x24.png).
+- [Workflow/agent hierarchy](polish-agents-tree-120x40.png) and [boxed agent activity](polish-agent-activity-cards-120x40.png).
+
+Matching text and SVG files preserve each terminal grid. Named agents, status, Inbox, chat and activity cards also have 40×14 and 120×40 captures. The model/tool data is synthetic; it includes actual host-shaped format errors separately from tool results. The chat opens at the latest recorded pause, and Enter/Right/Left/Esc behavior is tested separately. Earlier captures above document earlier iterations; these follow-up captures show the current banners, selected-tab style and direct conversation route.

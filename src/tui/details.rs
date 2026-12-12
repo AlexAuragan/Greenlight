@@ -39,7 +39,7 @@ pub(super) struct Details {
     pub dump: Option<crate::conversation_dump::Dump>,
     pub revision: u64,
     scope: Option<(String, String)>,
-    back: Vec<(Page, u16)>,
+    back: Vec<(Page, u16, location::Tab)>,
     pub return_scroll: u16,
 }
 impl Details {
@@ -71,77 +71,25 @@ impl Details {
                 RefreshInbox,
                 DetailsBack,
             ],
-            Some(Page::Reviewers) => {
-                let mut actions = vec![DetailsBack, RefreshReviewers];
-                if let Some(snapshot) = &self.reviewers {
-                    if snapshot.jobs().get(self.reviewer_index).is_some() {
-                        actions.push(OpenReviewer);
-                        actions.push(ChildConversation);
-                        if snapshot.jobs()[self.reviewer_index]
-                            .agent
-                            .as_ref()
-                            .is_some_and(|state| state.writer)
-                        {
-                            actions.push(Workspaces);
-                        }
-                    }
-                    if snapshot.current
-                        && snapshot
-                            .jobs()
-                            .get(self.reviewer_index)
-                            .is_some_and(|job| job.report.is_none())
-                    {
-                        actions.push(GuideReviewer);
-                        if snapshot
-                            .states
-                            .get(self.reviewer_index)
-                            .is_some_and(|state| state == "Waiting for your reply")
-                            && snapshot
-                                .jobs()
-                                .get(self.reviewer_index)
-                                .and_then(|job| job.agent.as_ref())
-                                .is_some_and(|state| state.question.is_some())
-                        {
-                            actions.push(ReplyChild);
-                        }
-                    }
-                    if snapshot.stoppable.get(self.reviewer_index) == Some(&true) {
-                        actions.push(StopReviewer);
-                    }
-                    if snapshot.can_continue(self.reviewer_index) {
-                        actions.push(RetryReviewer);
-                    }
-                }
-                actions
-            }
-            Some(Page::ReviewerReport) | Some(Page::ChildConversation) => {
-                let question = self.page == Some(Page::ReviewerReport)
-                    && self
-                        .reviewers
-                        .as_ref()
-                        .and_then(|snapshot| snapshot.jobs().get(self.reviewer_index))
-                        .and_then(|job| job.agent.as_ref())
-                        .is_some_and(|state| state.question.is_some());
-                let mut actions = vec![
-                    DetailsBack,
-                    if question { CopyQuestion } else { Copy },
-                    Editor,
-                ];
-                if self.page == Some(Page::ChildConversation) {
-                    actions.push(RefreshChildConversation);
+            Some(Page::Reviewers) => vec![OpenReviewer, DrillAgent, DetailsBack, More],
+            Some(Page::ReviewerReport) => vec![
+                OpenReviewer,
+                DetailsBack,
+                if self
+                    .reviewers
+                    .as_ref()
+                    .and_then(|s| s.jobs().get(self.reviewer_index))
+                    .and_then(|j| j.agent.as_ref())
+                    .is_some_and(|a| a.question.is_some())
+                {
+                    CopyQuestion
                 } else {
-                    actions.push(ChildConversation);
-                }
-                if self.reviewers.as_ref().is_some_and(|snapshot| {
-                    snapshot.current
-                        && snapshot
-                            .states
-                            .get(self.reviewer_index)
-                            .is_some_and(|state| state == "Waiting for your reply")
-                }) {
-                    actions.push(ReplyChild);
-                }
-                actions
+                    Copy
+                },
+                More,
+            ],
+            Some(Page::ChildConversation) => {
+                vec![DetailsBack, Copy, RefreshChildConversation, More]
             }
             Some(Page::GroupedEdits) => vec![
                 PreviousGroup,
@@ -409,8 +357,13 @@ impl App {
             self.details.scope = Some(scope);
         } else if let Some(previous) = self.details.page {
             if previous != page {
-                self.details.back.push((previous, self.detail_scroll));
+                self.details
+                    .back
+                    .push((previous, self.detail_scroll, self.location.tab));
             }
+        }
+        if page == Page::Inbox {
+            self.location.tab = location::Tab::Inbox;
         }
         self.details.page = Some(page);
         self.detail_scroll = 0;
@@ -418,7 +371,8 @@ impl App {
         self.refresh_run_details(store);
     }
     pub(super) fn back_run_details(&mut self, store: &Store) {
-        if let Some((page, scroll)) = self.details.back.pop() {
+        if let Some((page, scroll, tab)) = self.details.back.pop() {
+            self.location.tab = tab;
             self.details.page = Some(page);
             if page == Page::ChildConversation {
                 if let Some(text) = &self.details.child_conversation {
@@ -428,6 +382,9 @@ impl App {
             self.detail_scroll = scroll;
             self.refresh_run_details(store);
         } else {
+            if self.details.page == Some(Page::Inbox) {
+                self.location.tab = self.view.into();
+            }
             self.details.close();
             self.detail_scroll = self.details.return_scroll;
             self.restore_reading();
@@ -735,11 +692,58 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
             }
         }
     }
+    if page == Page::ReviewerReport {
+        if let Some(snapshot) = &app.details.reviewers {
+            if let Some(job) = snapshot.jobs().get(app.details.reviewer_index) {
+                let state = &snapshot.states[app.details.reviewer_index];
+                let regions = Layout::vertical([
+                    Constraint::Length(3),
+                    Constraint::Min(1),
+                    Constraint::Length(2),
+                ])
+                .split(area);
+                frame.render_widget(
+                    Paragraph::new(format!("{} agent · {state}", safe_display(&job.id)))
+                        .style(
+                            Style::default()
+                                .fg(theme::ATTENTION)
+                                .add_modifier(Modifier::BOLD),
+                        )
+                        .block(
+                            Block::bordered()
+                                .border_type(ratatui::widgets::BorderType::Rounded)
+                                .title(" Agent status "),
+                        ),
+                    regions[0],
+                );
+                let body = snapshot.errors.get(app.details.reviewer_index).and_then(|e|e.as_deref()).or(job.report.as_deref()).unwrap_or("No report has been returned. Open the conversation or inspect the agent's activity for recorded responses and tools.");
+                reader::draw_document(
+                    frame,
+                    app,
+                    reader::Document {
+                        tag: format!("agent-report:{}:{}", snapshot.checkpoint.id, job.id),
+                        source: body,
+                        markdown: job.report.is_some(),
+                        headers: Vec::new(),
+                    },
+                    Block::bordered()
+                        .border_type(ratatui::widgets::BorderType::Rounded)
+                        .title(if job.report.is_some() {
+                            " Agent report · model-authored "
+                        } else {
+                            " Why this agent paused "
+                        }),
+                    regions[1],
+                );
+                frame.render_widget(Paragraph::new(format!("Model: {} · Report: {}\nEnter opens this agent's conversation · detailed provenance stays in the transcript",job.model,job.output)).style(Style::default().fg(theme::MUTED)),regions[2]);
+                return;
+            }
+        }
+    }
     if let Some(snapshot) = app.details.reviewers.as_ref().filter(|_| {
         page == Page::Reviewers && !app.details.text.starts_with("Reviewers unavailable")
     }) {
-        let rows = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).split(area);
-        frame.render_widget(Paragraph::new(format!("Reviewers · {} · model-authored advice\n↑/↓ select · Enter/click reads report or diagnostic · R refreshes\n{}",snapshot.checkpoint.step,if snapshot.current {"Saved group; retry only while idle"}else{"Retained group · read-only"})).style(Style::default().fg(theme::MUTED)),rows[0]);
+        let rows = Layout::vertical([Constraint::Length(0), Constraint::Min(1)]).split(area);
         let items = snapshot
             .jobs()
             .iter()
@@ -760,7 +764,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                 ListItem::new(vec![
                     Line::from(vec![
                         Span::raw(super::view::fit(
-                            &job.id,
+                            &format!("{} agent", job.id),
                             rows[1].width.saturating_sub(30) as usize,
                         )),
                         Span::styled(format!(" · {state}"), Style::default().fg(color)),
@@ -1511,8 +1515,7 @@ mod diagnostic_tests {
         app.approval = None;
         app.open_run_details(Page::Reviewers, &store);
         assert!(app
-            .details
-            .actions()
+            .more_actions()
             .contains(&shell::Action::ChildConversation));
         app.activate(shell::Action::ChildConversation, root.path(), &store)
             .unwrap();

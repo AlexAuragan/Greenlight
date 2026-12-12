@@ -31,6 +31,7 @@ mod exports;
 mod focus;
 mod help;
 mod inbox;
+mod location;
 #[cfg(test)]
 #[path = "tui_manager_tests.rs"]
 mod manager_tests;
@@ -158,6 +159,7 @@ struct App {
     details: details::Details,
     child_workspaces: workspaces::Workspaces,
     questions: child_notifications::Questions,
+    location: location::Location,
     progress: progress::Progress,
     inbox: inbox::Inbox,
     approval_queue: std::collections::VecDeque<ApprovalPrompt>,
@@ -262,6 +264,7 @@ impl App {
             artifact_diagnostic_key: None,
             details: details::Details::default(),
             questions: Default::default(),
+            location: Default::default(),
             progress: Default::default(),
             inbox: Default::default(),
             approval_queue: Default::default(),
@@ -315,6 +318,15 @@ impl App {
     }
 
     fn event(&self) -> Option<&EventRow> {
+        if self.grouped_activity() && self.inspector_open && !self.progress.inspect_group {
+            if let Some(event) = self.exact_event.as_ref().filter(|e| {
+                self.progress
+                    .selected()
+                    .is_some_and(|(_, id)| id == Some(e.id))
+            }) {
+                return Some(event.as_ref());
+            }
+        }
         let selected = self.events.get(self.event_index)?;
         Some(
             self.exact_event
@@ -563,7 +575,12 @@ impl App {
                 }
             };
             self.partial_history = false;
-            self.exact_event = None;
+            if !self.inspector_open
+                || self.progress.scope.as_ref()
+                    != Some(&(session.id.clone(), session.active_branch.clone()))
+            {
+                self.exact_event = None;
+            }
             self.preview_generation = None;
             for (manager, pending) in [
                 (
@@ -877,7 +894,7 @@ impl App {
                 if let Some(id) = self.activity_cards.tools.keys().max() {
                     if let Some(index) = self.events.iter().position(|event| event.id == *id) {
                         self.event_index = index;
-                        self.view = View::Conversation;
+                        self.set_content_view(View::Conversation);
                         self.result_open = false;
                         self.follow_activity = false;
                         self.inspector_open = true;
@@ -1102,7 +1119,7 @@ impl App {
             return;
         }
         if instruction == "/manager" {
-            self.view = View::Conversation;
+            self.set_content_view(View::Conversation);
             self.activity_query = "manager.".into();
             self.filter_activity();
             self.commit_activity_filter();

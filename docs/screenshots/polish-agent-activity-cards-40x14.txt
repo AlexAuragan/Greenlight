@@ -1,0 +1,13 @@
+Greenlight / p…  ● blocked · investigate
+
+ [1] Act[2] Docs  [3] Edits [4] Inbox 2
+ [f] Sessions    [c] Details  [h] Help
+Activity / correctness agent · collect …
+╭ Agent activity · Left goes up · Enter╮
+│› ╭ Agent response ────────────────╮  │
+│  │ BROKEN_RESPONSE_0              │  │
+│  ╰────────────────────────────────╯  │
+│                                      │
+│                                      │
+╰──────────────────────────────────────╯
+[Enter] Open  [Left] Up on…   [.] More
