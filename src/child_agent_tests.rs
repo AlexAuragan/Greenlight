@@ -2428,3 +2428,76 @@ async fn child_format_repair_keeps_failed_output_and_exact_error_without_repeati
         .any(|e| e.2 == "parallel.child-tool-requested"));
     assert_eq!(calls.lock().unwrap().requests.len(), 4);
 }
+
+#[tokio::test]
+async fn child_unknown_tool_repair_is_profile_scoped_and_retains_original_diagnostic() {
+    const FAILED: &str = "action: tool\ntool: listdir\npath: .";
+    fn response(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] == SYSTEM {
+            return Ok("SIBLING_REPORT".into());
+        }
+        match messages.len() {
+            2 => Ok(FAILED.into()),
+            4 => {
+                assert_eq!(messages[2]["content"], FAILED);
+                let feedback = messages[3]["content"].as_str().unwrap();
+                assert!(feedback.contains("child-enabled tool names: read"));
+                assert!(feedback.contains("Active child tools: read."));
+                assert!(!feedback.contains("write, shell, web, check"));
+                Ok("action: tool\ntool: read\npath: probe.txt".into())
+            }
+            6 => {
+                assert!(messages[5]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("NATIVE_READ_EVIDENCE"));
+                Ok(
+                    "action: artifact\nname: correctness.md\ncontent: Report from native read"
+                        .into(),
+                )
+            }
+            8 => Ok("action: finish".into()),
+            _ => panic!("Unexpected prepared child conversation"),
+        }
+    }
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    fs::write(root.path().join("probe.txt"), "NATIVE_READ_EVIDENCE").unwrap();
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let history = engine.store.history(&done).unwrap();
+    let original = crate::tools::parse_action(FAILED)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(history.iter().any(|e| e.2 == "parallel.child-response"
+        && serde_json::from_str::<Value>(&e.3).unwrap()["response"] == FAILED));
+    let rejected = history
+        .iter()
+        .filter(|e| e.2 == "parallel.child-turn")
+        .filter_map(|e| serde_json::from_str::<Value>(&e.3).ok())
+        .find(|v| v["validation_error"].is_string())
+        .unwrap();
+    assert_eq!(rejected["validation_error"], original);
+    assert!(rejected["result"]
+        .as_str()
+        .unwrap()
+        .contains("Active child tools: read."));
+    assert!(!rejected["result"]
+        .as_str()
+        .unwrap()
+        .contains("write, shell, web, check"));
+    let requests = history
+        .iter()
+        .filter(|e| e.2 == "parallel.child-tool-requested")
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), 1, "rejected listdir must not dispatch");
+    assert_eq!(
+        serde_json::from_str::<Value>(&requests[0].3).unwrap()["action"]["tool"],
+        "read"
+    );
+    assert_eq!(calls.lock().unwrap().requests.len(), 5);
+}

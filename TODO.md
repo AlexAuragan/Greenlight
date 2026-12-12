@@ -7,9 +7,12 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
 ## Next: local-model protocol reliability
 
 - [ ] **GL-022** — Provider flexibility, context compaction, bounded code retrieval/indexing and opt-in MCP tool integrations. First bounded slice: local Ollama OpenAI transport with explicit keyless authentication, optional reasoning effort and a prepared manual test project implemented on `feat/ollama-local-test-kit`, pending merge. Broader provider selection/compaction/retrieval/MCP remain open.
-  - **Local-model protocol compatibility, next bounded investigation:** [review of the supplied qwen3.5:9b trace](docs/68-local-model-protocol-review.md). Prioritize child-scoped repair diagnostics (the shared parser advertises the global tool catalog), one canonical model-facing output name across nested stages, and a simpler structured report/completion contract. Compare models/protocols on a fixed task; preserve strict rejection and exact failed-output/error evidence. The supplied run delivered feedback but repeated an identical malformed artifact+finish response three times. Do not treat this as a tool outage or fix it by executing partial parses.
+  - **Local-model protocol compatibility:** [review of the supplied qwen3.5:9b trace](docs/68-local-model-protocol-review.md).
+    - [x] Child-scoped repair diagnostics implemented on `feat/ollama-local-test-kit`, unmerged (2026-12-12). Model-facing tool/action names and syntax examples follow the active read-only, private-writer or tool-free profile. Original parser errors and rejected output remain recorded; parsing/permissions are unchanged.
+    - [ ] Make the current nested stage and one canonical model-facing output name explicit, keeping export mappings/provenance separate.
+    - [ ] Evaluate a simpler structured report/completion contract and compare model/protocol combinations on a fixed task. Preserve strict rejection and exact failed-output/error evidence; repeated malformed output is not a tool outage and must not be executed partially.
 
-**Next bounded coding slice:** scope repair diagnostics to the active child capabilities, then make the current nested stage/output contract explicit. Keep the broader provider/compaction/retrieval/MCP work separate; do not replace strict validation with partial action execution.
+**Next bounded coding slice:** make the current nested stage/output contract explicit; scoped child diagnostics are complete. Keep the broader provider/compaction/retrieval/MCP work separate; do not replace strict validation with partial action execution.
 
 ## Before further UI experiments
 

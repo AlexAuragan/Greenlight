@@ -1,5 +1,11 @@
 # Code review
 
+## GL-022 child-specific diagnostics — 2026-12-12
+
+The shared action parser now tags unknown action/tool names with a typed error whose Display preserves the existing diagnostic. Child repair rendering uses that type to select a profile-specific catalog/example rather than scraping error strings or changing parsing. Raw errors are still captured before model-facing feedback is rendered. The current stage kind determines capabilities before the writer flag, so a tool-free stage is never advertised as a writer. Forbidden/unknown actions still fail the original parser/child checks; no command is inferred or dispatched from an error.
+
+This is one backend error-presentation function reused across child profiles, with no scheduler, frontend state or new permission mechanism. Generic malformed YAML feedback remains concise and gains the current child tool scope. Root parser diagnostics and all raw trace evidence stay intact. The nested task/output contract remains the next bounded GL-022 item; frontend separation and chat-first UX remain separate GL-038/039 work.
+
 ## Conversation details discoverability — 2026-12-12
 
 The visible [D] action in chat and grouped activity evidence reuses the bounded child transcript. It rechecks the selected agent and recorded attempt against the scoped snapshot before loading; an expired/unavailable identity never falls back to another agent. The explicit read-only context reader preserves the active chat draft and reading position on Esc. Copy code stays in the top controls, so the complete Conversation details label fits an 80-column modal. Inspection starts no worker and appends no history.

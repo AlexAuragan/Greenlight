@@ -777,7 +777,9 @@ impl Engine {
                         },
                     );
                 }
-                Err(error) => crate::agent_protocol::format_error(&error),
+                Err(error) => {
+                    crate::child_agent::repair_feedback(&error, job.agent.as_ref().unwrap())
+                }
             };
             job.messages
                 .push(json!({"role":"assistant","content":report}));

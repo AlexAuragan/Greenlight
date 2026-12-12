@@ -168,6 +168,37 @@ pub(crate) enum Action {
     Artifact(String),
     Finish,
 }
+
+/// Only model-facing guidance is scoped here. Callers record the original error
+/// separately, and `parse` remains the execution/acceptance boundary.
+pub(crate) fn repair_feedback(error: &anyhow::Error, state: &State) -> String {
+    let enabled: &[&str] = match (state.kind(), state.writer) {
+        (StageKind::Agent, true) => &["read", "write"],
+        (StageKind::Agent, false) => &["read"],
+        _ => &[],
+    };
+    let tools = if enabled.is_empty() {
+        "none".into()
+    } else {
+        enabled.join(", ")
+    };
+    let actions = if enabled.is_empty() {
+        "artifact, ask_user, finish"
+    } else {
+        "tool, artifact, ask_user, finish"
+    };
+    let detail = match error.downcast_ref::<crate::tools::ActionNameError>() {
+        Some(crate::tools::ActionNameError::Tool(name)) => Some(format!("unknown tool {name}; child-enabled tool names: {tools}")),
+        Some(crate::tools::ActionNameError::Action(name)) if enabled.contains(&name.as_str()) => Some(format!("unknown action {name}: use action: tool and a separate tool: {name} field. Syntax example (not a permission grant):\n{}",crate::agent_protocol::tool_example(name).unwrap_or_default())),
+        Some(crate::tools::ActionNameError::Action(name)) => Some(format!("unknown action {name}; valid child action names: {actions}; child-enabled tool names: {tools}")),
+        None => None,
+    };
+    let feedback = match detail {
+        Some(detail) => crate::agent_protocol::format_error(&anyhow::anyhow!(detail)),
+        None => crate::agent_protocol::format_error(error),
+    };
+    format!("{feedback}\nActive child tools: {tools}. Host permissions and path/workspace restrictions still apply; repair feedback grants no additional capabilities.")
+}
 pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
     let envelope = crate::action_envelope::yaml(raw)?;
     let value: serde_yaml::Value = serde_yaml::from_str(envelope)?;
@@ -183,9 +214,6 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
         .as_ref()
         .filter(|source| !source.steps.is_empty() && state.completed.len() + 1 < source.steps.len())
         .map_or(output, |source| source.output.as_str());
-    // TODO(GL-022): the shared unknown-tool diagnostic lists the global tool
-    // catalog. Keep the original error in evidence, but scope model-facing repair
-    // feedback to this child's actual profile (see docs/68-local-model-protocol-review.md).
     let action = crate::tools::parse_action(raw)?;
     match action.action.as_str() {
         "tool" if state.kind() == StageKind::Agent && (action.tool.as_deref() == Some("read") || (state.writer && action.tool.as_deref() == Some("write"))) => Ok(Action::Tool(action)),
@@ -400,5 +428,95 @@ impl Engine {
             self.frame.replace(original);
         }
         saved
+    }
+}
+
+#[cfg(test)]
+mod repair_tests {
+    use super::*;
+
+    fn profile(kind: StageKind, writer: bool) -> State {
+        State {
+            writer,
+            source: Some(Source {
+                workflow: "child".into(),
+                step: "work".into(),
+                output: "report.md".into(),
+                steps: vec![Stage {
+                    kind,
+                    id: "work".into(),
+                    prompt: "Work".into(),
+                    output: "report.md".into(),
+                    model: None,
+                    inputs: vec![],
+                    command: None,
+                    definition: None,
+                    review: None,
+                }],
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn name_diagnostics_follow_the_active_child_profile_without_changing_raw_errors() {
+        let raw = "action: tool\ntool: listdir\npath: .";
+        let original = crate::tools::parse_action(raw).err().unwrap().to_string();
+        assert_eq!(
+            original,
+            "unknown tool; supported tool names are read, write, shell, web, check, prepare_check"
+        );
+        for (kind, writer, expected) in [
+            (StageKind::Agent, false, "Active child tools: read."),
+            (StageKind::Agent, true, "Active child tools: read, write."),
+            (StageKind::ToolFreeAgent, false, "Active child tools: none."),
+            (StageKind::ToolFreeAgent, true, "Active child tools: none."),
+        ] {
+            let state = profile(kind, writer);
+            let error = parse(raw, "report.md", &state).err().unwrap();
+            let feedback = repair_feedback(&error, &state);
+            assert_eq!(error.to_string(), original);
+            assert!(feedback.contains(expected), "{feedback}");
+            assert!(feedback.contains("unknown tool listdir"));
+            assert!(!feedback.contains("supported tool names are read, write, shell"));
+            assert!(!feedback.contains("tool: shell"));
+            assert!(!feedback.contains("tool: check"));
+            assert!(!feedback.contains(SYSTEM));
+            assert!(feedback.len() < 700);
+        }
+    }
+
+    #[test]
+    fn syntax_examples_only_offer_tools_that_the_child_can_use() {
+        for (kind, writer, tool, example) in [
+            (StageKind::Agent, false, "read", true),
+            (StageKind::Agent, false, "write", false),
+            (StageKind::Agent, true, "write", true),
+            (StageKind::ToolFreeAgent, false, "read", false),
+            (StageKind::Agent, false, "shell", false),
+        ] {
+            let state = profile(kind, writer);
+            let raw = format!("action: {tool}\npath: test.txt\ninput: pwd\ncontent: value");
+            let error = parse(&raw, "report.md", &state)
+                .err()
+                .unwrap()
+                .context("Child parse failed");
+            let feedback = repair_feedback(&error, &state);
+            assert_eq!(
+                feedback.contains(&format!("tool: {tool}")),
+                example,
+                "{feedback}"
+            );
+            assert!(!feedback.contains("Valid action names: tool, artifact, deviation, finish"));
+            assert!(!feedback.contains("unknown action read. Valid action"));
+        }
+        let state = profile(StageKind::Agent, false);
+        assert!(parse("action: tool\ntool: shell\ninput: pwd", "report.md", &state).is_err());
+        assert!(parse(
+            "action: tool\ntool: write\npath: test.txt\ncontent: value",
+            "report.md",
+            &state
+        )
+        .is_err());
     }
 }

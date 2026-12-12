@@ -2,6 +2,12 @@
 
 Review of the user-supplied GL-021 audit trace using `qwen3.5:9b` through local Ollama. This document retains findings and event references, not the uploaded conversation or private project contents. The underlying run is evidence of this model/protocol combination, not a general model benchmark.
 
+## Child-diagnostic follow-up implemented — 2026-12-12
+
+The first GL-022 slice now scopes model-facing repair guidance to the active child profile: read-only gets read, an agent writer gets read/private-workspace write, and tool-free stages get no tools. Only enabled tools receive syntax examples. Typed parser name errors preserve the original diagnostic text while allowing child-specific presentation without matching strings. The original failed response and exact parser error remain in `parallel.child-response` / `parallel.child-turn.validation_error`; root parser messages, rejection rules and permission checks are unchanged. The global catalog therefore remains visible as original forensic evidence, not as the child's repaired capability list.
+
+This does not resolve nested naming, report/finish serialization or establish improved live qwen3.5 behavior. Those remain the next GL-022 work described below. The historical findings refer to the supplied pre-fix run.
+
 ## What the trace establishes
 
 | Agent | Responses | Successful reads | Failed reads | Rejected response formats/actions |

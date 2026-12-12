@@ -26,18 +26,35 @@ pub struct AgentAction {
     pub deviation_id: Option<String>,
 }
 
+/// Parser diagnostics retain their original text; restricted callers can render
+/// capability-specific repair guidance without matching error strings.
+#[derive(Debug)]
+pub(crate) enum ActionNameError {
+    Action(String),
+    Tool(String),
+}
+impl std::fmt::Display for ActionNameError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Tool(_) => f.write_str("unknown tool; supported tool names are read, write, shell, web, check, prepare_check"),
+            Self::Action(name) => {
+                if let Some(example) = crate::agent_protocol::tool_example(name) {
+                    write!(f,"unknown action {name}: this is a tool name, not an action. Syntax example (not a permission grant):\n{example}")
+                } else {
+                    write!(f,"unknown action {name}. Valid action names: tool, artifact, deviation, finish")
+                }
+            }
+        }
+    }
+}
+impl std::error::Error for ActionNameError {}
+
 pub fn parse_action(text: &str) -> Result<AgentAction> {
     let yaml = crate::action_envelope::yaml(text)?;
     let action: AgentAction =
         serde_yaml::from_str(yaml).context("model output must be a single YAML action")?;
     if !["tool", "artifact", "finish", "deviation"].contains(&action.action.as_str()) {
-        if let Some(example) = crate::agent_protocol::tool_example(&action.action) {
-            bail!("unknown action {}: this is a tool name, not an action. Syntax example (not a permission grant):\n{example}",action.action);
-        }
-        bail!(
-            "unknown action {}. Valid action names: tool, artifact, deviation, finish",
-            action.action
-        );
+        return Err(ActionNameError::Action(action.action.clone()).into());
     }
     let required = |field: Option<&str>, name: &str| -> Result<()> {
         if field.is_none_or(|s| s.trim().is_empty()) {
@@ -56,8 +73,10 @@ pub fn parse_action(text: &str) -> Result<AgentAction> {
                         bail!("write requires content (an empty string is allowed)");
                     }
                 }
-                "shell" | "web" | "check" | "prepare_check" => required(action.input.as_deref(), "input")?,
-                _ => bail!("unknown tool; supported tool names are read, write, shell, web, check, prepare_check"),
+                "shell" | "web" | "check" | "prepare_check" => {
+                    required(action.input.as_deref(), "input")?
+                }
+                name => return Err(ActionNameError::Tool(name.into()).into()),
             }
         }
         "artifact" => {

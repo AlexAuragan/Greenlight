@@ -1,5 +1,15 @@
 # Validation
 
+## GL-022 child-scoped repair diagnostics — 2026-12-12
+
+**782 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass.
+
+Unit coverage checks read-only/private-writer/tool-free profiles, including a tool-free stage with a writer flag: model-facing diagnostics still expose no tools. Enabled read/write action-name mistakes get only their permitted syntax example; forbidden shell/write examples and the root action/tool catalogs are not advertised. The original parser error text is unchanged, including through an anyhow context.
+
+A scripted engine regression rejects an invented `listdir`, retains its exact output and original parser error, supplies read-only feedback in the next prepared request, then completes through one real native read and separate artifact/finish actions. Only the valid read reaches tool dispatch; no parser intent recovery or capability expansion is added. Existing tool-free rejection, repair, writer/workspace and forbidden-action tests remain covered. This is scripted protocol validation, not a live model quality benchmark.
+
+The first parallel full run hit the pre-existing pipeline cleanup assertion; the isolated cancellation/deadline case and subsequent full suite passed on rerun. No sandbox code or cleanup deadline was changed for this patch.
+
 ## Conversation details and local-model trace review — 2026-12-12
 
 **779 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass.
