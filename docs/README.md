@@ -72,3 +72,5 @@ Files under [prompts](prompts/) are compiled runtime resources, not disposable p
 - [Local Ollama setup and compatibility](66-ollama.md) — keyless local models and the prepared GL-021 test kit.
 
 - [GL-037 UX/UI proposal](67-child-workspace-ux-plan.md) — semantic activity, Inbox, message bubbles, copying and focus cleanup; see the explicit partial-delivery status.
+
+- [Chat-first interaction and frontend/backend boundary](69-chat-first-ui-boundary.md) — GL-038 architecture audit/test seam and the deferred GL-039 product direction; the current GL-037 pass is accepted for now and remains unmerged.

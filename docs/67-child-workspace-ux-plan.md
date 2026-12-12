@@ -2,6 +2,10 @@
 
 **Design and delivery plan, 2026-12-11. Implementation is incremental; the delivery status below distinguishes implemented slices from planned ones.** This is the next usability and recovery cleanup package, before broader GL-022 features. It consolidates the manual Ollama audit feedback into one reviewable plan. [Current controls](11-tui.md) describe what works today; [TODO](../TODO.md) tracks delivery.
 
+## Acceptance update — 2026-12-12
+
+The user accepts the current pass as good enough for now. GL-037 is ready for review/merge; `feat/ollama-local-test-kit` remains unmerged. Further changes to the primary interaction model are a separate [chat-first and application-boundary brief](69-chat-first-ui-boundary.md), tracked as GL-039 after the GL-038 decoupling prerequisite. Earlier pending-acceptance notes below describe intermediate checkpoints, not the current backlog status.
+
 ## Delivery status
 
 Implemented on `feat/ollama-local-test-kit`, unmerged: dedicated **[4] Inbox**, current-session/project scope, identity-based request counts and direct scoped actions; default recorded-stage/child activity grouping with expandable supporting records; typed evidence and exact raw access; Assistant/You question/reply messages with captured prior exchanges; explicit code copying and private text-file fallback; uniform resting buttons and initial Inspect evidence focus; compact navigation and child-only workflow labels. **[a] Answer question** remains the direct current-session shortcut. Esc preserves drafts and unresolved requests.
