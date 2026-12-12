@@ -1,5 +1,9 @@
 # Validation
 
+## GL-022 transport-owned dispatch accounting — 2026-12-12
+
+**789 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. A prepared-dispatch regression supplies a different transport from the engine default with the same model name, a distinct endpoint, conflicting configured rates and opposing service tiers. Usage records the actual transport origin/metadata, standard-tier costs remain available only for standard priced requests, priority costs remain unknown, and an unpriced transport never borrows default rates. Reported token counts remain intact. The default engine transport is deliberately not scripted while the selected transport is scripted, proving discovery/test behavior follows the selected transport. Existing tier coverage now configures the transport that actually sends the request. No inference or external catalog call is used. Named-provider configuration is still pending; see [the delivery plan](71-provider-routing-plan.md).
+
 ## GL-022 phase-guided child integration — 2026-12-12
 
 **788 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Request projection checks reader/writer/tool-free profiles, saved-draft versus unprocessed-response phases, deterministic input and unchanged literal human messages. Scripted engine acceptance rejects combined fenced artifact/finish, preserves the exact failure, registers a Markdown/code-fence report, pauses on a provider failure and reopens with the identical prepared completion input. Budget checks include host guidance bytes. Nested read/synthesis tests assert canonical current-stage registration guidance after every stage reset and completion guidance only after accepted registration. Existing ask_user/reply, private-writer isolation and recovery tests remain passing.

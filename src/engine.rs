@@ -764,18 +764,18 @@ impl Engine {
             }
             let discover = true;
             #[cfg(test)]
-            let discover = discover && self.provider.script.is_none();
+            let discover = discover && transport.script.is_none();
             let metadata = if discover {
                 tokio::select! {
                     biased;
                     _ = crate::provider_failure::cancelled(&transport.retry_cancel) => {
                         return Err(Failure::local(Kind::Cancelled).into());
                     }
-                    metadata = crate::pricing::resolve(&self.root, &self.cfg.provider, model, false) => metadata,
+                    metadata = crate::pricing::resolve(&self.root, &transport.cfg, model, false) => metadata,
                 }
             } else {
-                self.cfg
-                    .provider
+                transport
+                    .cfg
                     .model_metadata
                     .get(model)
                     .cloned()
@@ -815,7 +815,7 @@ impl Engine {
             } else {
                 None
             };
-            let provider = reqwest::Url::parse(&self.cfg.provider.base_url)
+            let provider = reqwest::Url::parse(&transport.cfg.base_url)
                 .map(|url| url.origin().ascii_serialization())
                 .unwrap_or_else(|_| "unknown provider".into());
             let mut call =
@@ -824,12 +824,7 @@ impl Engine {
                 call.manager_message_id = Some(message.into());
                 call.manager_snapshot_id = Some(snapshot.into());
             }
-            if let Some(tier) = transport.cfg.service_tier.as_ref().or(self
-                .cfg
-                .provider
-                .service_tier
-                .as_ref())
-            {
+            if let Some(tier) = transport.cfg.service_tier.as_ref() {
                 call.counts.notes.push(format!("Requested service_tier: {tier}. Standard-tier catalog pricing is not verified for this request."));
             }
             let registration = (|| -> Result<()> {
@@ -842,8 +837,7 @@ impl Engine {
                     &self.cfg.budgets,
                     &mut call,
                     transport.cfg.max_tokens,
-                    transport.cfg.service_tier.is_some()
-                        || self.cfg.provider.service_tier.is_some(),
+                    transport.cfg.service_tier.is_some(),
                 )?;
                 self.store.begin_model_call(s, &mut call)?;
                 crate::conversation_dump::record_request(
@@ -923,7 +917,7 @@ impl Engine {
                     call.estimated_cost = None;
                 }
             }
-            if transport.cfg.service_tier.is_some() || self.cfg.provider.service_tier.is_some() {
+            if transport.cfg.service_tier.is_some() {
                 call.estimated_cost = None;
             }
             self.store

@@ -15,7 +15,14 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
     - [x] Review the three-repetition rotated-order comparison: 3/3 completed for each candidate; current YAML has 3 combined-action rejections across 12 requests, phased YAML 0 across 9, JSON 0 across 6. All reports have the correct finding. Select phase-guided YAML for the next integration slice; fixed-task results are not general model reliability evidence.
     - [x] Phase-guided YAML integrated for child requests on `feat/ollama-local-test-kit`, unmerged (2026-12-12). Host context derives inspection/registration versus completion from the saved draft; literal replies/tool results remain unchanged. Engine acceptance covers combined-action rejection, Markdown reports, identical completion input after reopen and nested phase resets; existing question/private-writer/recovery tests pass. Guidance counts toward the byte budget. JSON terminal completion stays experimental.
 
-**Next GL-022 scope:** review the integrated protocol-reliability slice, then bound the remaining provider-selection/context-compaction work. Scoped child diagnostics, the current-stage/output contract and phase-guided YAML integration are complete. Keep the broader provider/compaction/retrieval/MCP work separate; do not replace strict validation with partial action execution.
+  - **Provider selection:** [scope, risks and delivery order](docs/71-provider-routing-plan.md).
+    - [x] Make prepared-dispatch accounting follow its selected transport: endpoint attribution, metadata/catalog resolution and service-tier pricing guards. Same-model/different-provider regression keeps default rates/tier from leaking into another transport. Named profiles are not implemented yet.
+    - [ ] Add validated named provider profiles and explicit project-level selection, preserving the existing default config; wire credentials display, effective defaults, model listing/pricing and continuation identity together.
+    - [ ] Add per-role/workflow/child provider routing with persisted resolved identity and no automatic fallback.
+    - [ ] Design and implement context compaction after route identity and context measurements; original evidence and exact prepared retries remain intact.
+    - [ ] Bound code retrieval and opt-in MCP separately, preserving project scope, permissions and resource budgets.
+
+**Next bounded coding slice:** named provider configuration and explicit project-level selection. The protocol-reliability implementation and transport-accounting prerequisite are complete on the unmerged feature branch. No automatic fallback, compaction or MCP is enabled.
 
 ## Before further UI experiments
 

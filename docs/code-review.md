@@ -1,5 +1,9 @@
 # Code review
 
+## GL-022 selected-transport accounting prerequisite — 2026-12-12
+
+Prepared dispatch already accepts a Provider; metadata discovery, safe origin attribution and service-tier cost guards must use that Provider's captured configuration. Removed default-provider fallbacks from those fields so another endpoint cannot inherit the default's pricing or tier. Token reservation already used the transport output cap and continues to do so. Session-wide budgets, cancellation, ownership, retry and trace recording remain on the existing engine path. Scripted discovery detection likewise follows the selected transport. No routing registry, config schema or credentials policy is added here. The next profile-selection slice is bounded in docs/71-provider-routing-plan.md.
+
 ## GL-022 phase-guided request projection — 2026-12-12
 
 One child-state projection derives phase and canonical output at dispatch from the saved draft, without appending durable messages or rewriting human/tool evidence. It updates a cloned host context packet; malformed/legacy context falls back to one explicitly labelled host message. Automatic retries reuse the prepared slice, reopen deterministically reconstructs it, and pending completed responses bypass new dispatch. The existing model-request trace captures the actual sent context. Conversation limits reserve the serialized guidance overhead, including across nested retained state. The benchmark shares this projection rather than owning separate phase logic. Parser authority, capability checks, checkpoint schema and registration/completion transactions remain unchanged. New engine tests cover rejected combined output, Markdown draft preservation and exact input after reopen; nested tests assert resets. The original live experiment used a different guidance placement, explicitly documented as an inference-validation limit.
