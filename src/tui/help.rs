@@ -8,6 +8,15 @@ Sessions opens search; arrows select candidates, Enter opens the selected sessio
 Back/Esc cancels browsing; Clear search resets the filter.
 Search letters and paste stay literal. Compose closes without discarding its draft.
 
+Requests and progress
+[4] Inbox lists this session's pending requests; p toggles project scope, R refreshes.
+Enter opens the exact conversation or decision; it never answers or approves.
+[a] Answer needed opens the next current child question directly; Esc postpones.
+Activity groups recorded stages and children. Space expands; Enter inspects.
+More > v Raw events and z Raw evidence preserve technical records.
+Child chat: b History, c Copy code, w Save text; click or Tab while typing.
+Code copying/saving never executes commands. Arrows select a marked block.
+
 Diff review
 Edits: [ and ] open the previous/next recorded hunk; D returns to the full file diff.
 Tab still cycles files. Hunk navigation changes no files or review decisions.

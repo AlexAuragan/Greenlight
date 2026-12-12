@@ -131,3 +131,14 @@ count. Its Help button is inside the modal; Esc preserves the draft and pending
 question. A direct [4] action and persistent banner open it from the workspace.
 The current notification scope is unanswered child questions in the selected
 session, not all project requests.
+
+## GL-037 full UX pass — 2026-12-12
+
+Current actual Ratatui captures (synthetic host records, no model inference):
+
+- [Inbox](inbox-question-80x24.png), [wide](inbox-question-120x40.png), [narrow](inbox-question-40x14.png).
+- [Question/reply](child-conversation-80x24.png), [history](child-message-history-120x40.png), [code selection](child-code-copy-80x24.png).
+- [Grouped progress and live output](running-output-columns-120x36.png), [expanded supporting records](running-progress-expanded-120x36.png).
+- [Typed rejection](typed-response-error-80x24.png), [initial attention focus](attention-initial-focus-80x24.png).
+
+Matching text/SVG grids are beside each image. The conversation, code, error and attention states also have 40×14 and 120×40 captures. Historical captures above describe earlier increments; the current Inbox is [4], with [a] as the direct answer shortcut. Regenerate using `GREENLIGHT_CAPTURE_DIR=DIR cargo test tui::`; use the explicit baseline-update flag only when updating the two checked-in result/artifact text expectations. Keyboard/expiry/file-export assertions are automated separately; these images do not claim a live Ollama acceptance test.

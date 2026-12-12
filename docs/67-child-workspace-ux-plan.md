@@ -4,9 +4,9 @@
 
 ## Delivery status
 
-Implemented on `feat/ollama-local-test-kit`, pending merge: full captured child-question message reader and separate reply draft, question scrolling while typing, original-body copying/export, persistent current-session child-answer notifications with a direct [4] conversation modal, and concise format-repair feedback with failed output/error retained in history. Selecting an unanswered child now opens the reply modal directly, and Esc preserves the draft without answering. This covers the immediate question/read/answer path, not all of packages A/C/D.
+Implemented on `feat/ollama-local-test-kit`, unmerged: dedicated **[4] Inbox**, current-session/project scope, identity-based request counts and direct scoped actions; default recorded-stage/child activity grouping with expandable supporting records; typed evidence and exact raw access; Assistant/You question/reply messages with captured prior exchanges; explicit code copying and private text-file fallback; uniform resting buttons and initial Inspect evidence focus; compact navigation and child-only workflow labels. **[a] Answer question** remains the direct current-session shortcut. Esc preserves drafts and unresolved requests.
 
-Still planned: dedicated Inbox and its unified request badge across request types, semantic activity grouping, generalized typed event/error inspectors, prior/sent-message bubbles, command-only copying, button/focus unification and remaining integration captures. The Inbox direction below is accepted; no Inbox tab/count is claimed in this first increment. The child-input blocker now offers [4] Answer question when a current pending question is known; Reviewers remains an inspection/selection fallback. Other Inbox request types and project-wide scope remain planned.
+Project Inbox loads up to 128 sessions and says when truncated. Live decisions owned by another process are explicitly unavailable with unknown count; their authorizations cannot be recreated from saved history. Conversation previews retain at most nine exchanges/64 KiB, with an omission notice and full dump access. Legacy/partial history is labelled and never supplies inferred progress. User acceptance testing and merge remain pending; this package does not add a scheduler or automatic tool retries.
 
 ## What the normal view should answer
 
@@ -76,7 +76,7 @@ At narrow widths, show a full-width progress list, with Enter opening a full-wid
 
 ### Dedicated Inbox tab — accepted direction
 
-The Inbox is the intended single place to find everything the project is waiting for the user to do. As an implemented interim path, [4] Answer question opens a current child question directly in a dismissible conversation modal, with a persistent banner/count; this is not yet a multi-type Inbox. It is not another view of every technical event. **[4] Inbox (N)** opens it directly; the count represents unresolved requests, deduplicated by actual request/question identity. Keep it visible alongside Activity/Artifacts/Edits, using an explicit labelled overflow at narrow widths rather than silently dropping it.
+The Inbox is the intended single place to find everything the project is waiting for the user to do. The direct [a] Answer question action opens a current child question in a dismissible conversation modal, with a persistent banner/count. It is not another view of every technical event. **[4] Inbox (N)** opens it directly; the count represents unresolved requests, deduplicated by actual request/question identity. Keep it visible alongside Activity/Artifacts/Edits, using an explicit labelled overflow at narrow widths rather than silently dropping it.
 
 Group entries by session and requester, with the meaningful stage, request type, age/status and a short question/decision excerpt. Default to the current session initially, explicitly labelled; eventual project-wide visibility must also expose pending requests from other sessions rather than claiming that a current-session count covers the whole project. Project scope needs bounded loading over current saved states, not full history scans on repaint. Show source freshness/unavailable state when another session cannot be inspected.
 
@@ -84,7 +84,7 @@ Include child and parent questions/clarifications, human checkpoints, live tool 
 
 Opening an Inbox row selects the exact session/branch/request and opens its existing question, review or diagnostic surface. It never replies, resumes, changes grants or confirms by itself. A permission/human dialog keeps its input priority. New entries can update the badge and notify without stealing an active editor or moving a selection; held clicks and stale drafts must not retarget. Dismissing a notice or reading a row does not resolve its underlying request. Resolution follows host evidence, not a local “mark done” flag.
 
-The persistent attention entry below is a shortcut into this Inbox; Children remains the place for child progress/conversation/guidance. This replaces the earlier assumption that an expanded More/Reviewers menu alone would make questions discoverable. Inbox delivery is still planned; do not claim a tab/count exists until it is implemented and tested.
+The persistent attention entry below is a shortcut into this Inbox; Children remains the place for child progress/conversation/guidance. This replaces the earlier assumption that an expanded More/Reviewers menu alone would make questions discoverable. The Inbox is implemented as a read-only projection of saved requests and this process’s live decisions.
 
 
 The compact workspace header shows the overall status plus an attention count, for example **Running · 1 answer needed**. A sibling may still be running while another child waits. An in-app notice announces a new question once; a persistent labelled indicator remains until the recorded state changes. No desktop service, external notification or permission is required for this increment.

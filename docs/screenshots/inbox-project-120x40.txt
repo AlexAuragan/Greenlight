@@ -1,0 +1,39 @@
+Greenlight / project                                                                                      ● ready · work
+
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox (project) · 2                                                 [h] Help
+
+Inbox · Project (up to 128 sessions) · 2 pending entries
+
+Enter opens the scoped conversation/decision; it never answers or approves.
+  B · Manager clarification
+  Which target?
+› A · Manager clarification
+  Which target?
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+╭──────────────────────╮ ╭─────────────────────╮ ╭───────────────────────╮ ╭───────────────────╮ ╭──────╮
+│ [Enter] Open request │ │ [e] Inspect request │ │ [p] Session / project │ │ [R] Refresh Inbox │ │ Back │
+╰──────────────────────╯ ╰─────────────────────╯ ╰───────────────────────╯ ╰───────────────────╯ ╰──────╯

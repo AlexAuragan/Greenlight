@@ -3,6 +3,7 @@ use super::*;
 use crate::provider_failure::{Failure, Kind as ProviderKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
+    ChangedInputs,
     ChildInput,
     Blocked,
     Provider,
@@ -35,6 +36,7 @@ impl State {
     pub(super) fn actions(&self) -> Vec<shell::Action> {
         use shell::Action::*;
         match self.kind {
+            Kind::ChangedInputs => vec![InspectAttention, GiveInstructions, More],
             Kind::ChildInput => vec![Reviewers, InspectAttention, More],
             Kind::Owner => vec![RecoverOwner, InspectAttention, More],
             Kind::Writes => vec![WriteGuidance, RecordedActivity, More],
@@ -193,6 +195,13 @@ pub(super) fn project(
     }
     if session.status != "blocked" {
         return None;
+    }
+    if state.reason.contains(crate::continuation::INPUT_CHANGED) {
+        state.kind = Kind::ChangedInputs;
+        state.title = "Saved inputs changed".into();
+        state.next = "Inspect the changes, then Compose fresh instructions to start a new attempt.";
+        state.impact="The saved request cannot resume against changed inputs. Earlier history is retained; new instructions deliberately create a fresh attempt.";
+        return Some(state);
     }
     if state.reason == crate::parallel_review::INPUT_PENDING {
         state.kind = Kind::ChildInput;

@@ -138,6 +138,8 @@ fn paused_evidence_survives_polling_and_new_activity_until_explicit_follow() {
         .unwrap();
     let mut app = App::new(Some(&s.id));
     app.refresh(&store).unwrap();
+    app.progress.raw = true; // Exercise individual event evidence explicitly.
+
     key(&mut app, &store, root.path(), KeyCode::Enter);
     assert_eq!(app.focus, Focus::Detail);
     assert!(!app.follow_activity);
@@ -352,7 +354,7 @@ fn compact_layout_shows_picker_then_activity_and_handles_zero_size() {
     assert!(app.shell_actions().contains(&shell::Action::Sessions));
     key(&mut app, &store, root.path(), KeyCode::Char('f'));
     key(&mut app, &store, root.path(), KeyCode::Enter);
-    assert!(screen(&mut app, 60, 20).contains("Activity evidence"));
+    assert!(screen(&mut app, 60, 20).contains("Progress"));
     for (w, h) in [(0, 0), (1, 1), (30, 10)] {
         screen(&mut app, w, h);
     }
@@ -585,6 +587,8 @@ fn activity_cards_expand_exact_tool_request_and_output_and_keep_raw_audit_mode()
         .unwrap();
     let mut app = App::new(Some(&s.id));
     app.refresh(&store).unwrap();
+    app.progress.raw = true; // Exercise individual event evidence explicitly.
+
     assert_eq!(app.events.len(), 2);
     assert_eq!(app.event().unwrap().id, output);
     assert!(screen(&mut app, 80, 24).contains("Tool · read · returned"));
@@ -655,6 +659,8 @@ fn invalid_card_correlations_remain_inspectable_in_concise_history() {
         .unwrap();
     let mut app = App::new(Some(&s.id));
     app.refresh(&store).unwrap();
+    app.progress.raw = true; // Exercise individual event evidence explicitly.
+
     assert!(app.diagnostic.as_ref().unwrap().contains("branch-visible"));
     key(&mut app, &store, root.path(), KeyCode::Esc);
     assert_eq!(app.event().unwrap().id, id);
@@ -683,6 +689,8 @@ fn model_intent_cards_are_labelled_searchable_and_expand_original_response() {
         .unwrap();
     let mut app = App::new(Some(&s.id));
     app.refresh(&store).unwrap();
+    app.progress.raw = true; // Exercise individual event evidence explicitly.
+
     assert!(!app.events.iter().any(|e| e.id == source));
     assert_eq!(app.event().unwrap().id, title);
     assert!(screen(&mut app, 100, 24).contains("Agent intent · Exploring call sites"));
@@ -728,6 +736,8 @@ fn malformed_intent_annotation_stays_visible_as_diagnostic() {
         .unwrap();
     let mut app = App::new(Some(&s.id));
     app.refresh(&store).unwrap();
+    app.progress.raw = true; // Exercise individual event evidence explicitly.
+
     assert!(app.diagnostic.as_ref().unwrap().contains("branch-visible"));
     key(&mut app, &store, root.path(), KeyCode::Esc);
     assert_eq!(app.event().unwrap().id, id);
@@ -765,6 +775,8 @@ fn workspace_audit_card_expands_classification_and_scan_metrics_without_mutation
     let count = store.history(&s).unwrap().len();
     let mut app = App::new(Some(&s.id));
     app.refresh(&store).unwrap();
+    app.progress.raw = true; // Exercise individual event evidence explicitly.
+
     assert_eq!(app.event().unwrap().id, id);
     assert!(screen(&mut app, 100, 24).contains("Workspace audit · 0 explained · 1 unexplained"));
     key(&mut app, &store, root.path(), KeyCode::Enter);
@@ -949,6 +961,7 @@ fn checkpoint_and_native_patch_controls_are_explicit_and_preserve_live_files() {
     std::fs::write(root.path().join("a.txt"), "manual contents remain\n").unwrap();
     let mut app = App::new(Some(&session.id));
     app.refresh(&store).unwrap();
+    app.open_run_details(details::Page::Technical, &store);
     app.activate(shell::Action::More, root.path(), &store)
         .unwrap();
     let shown = screen(&mut app, 140, 50);

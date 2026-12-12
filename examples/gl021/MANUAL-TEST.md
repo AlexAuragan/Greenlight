@@ -45,7 +45,7 @@ Open `greenlight`, use **[f] Sessions → [n] New session**, and select
 - At each human gate, read the saved evidence, then use its displayed approval
   key. Enter opens evidence, never approves the gate.
 - When a child asks a question, a persistent amber banner and answer count appear,
-  even while its sibling runs. Press **[4] Answer question** to open its conversation
+  even while its sibling runs. Press **[a] Answer question** to open its conversation
   modal directly. For a particular child, select it in Reviewers and Enter/click
   also opens its reply conversation. Esc postpones without answering and keeps a
   draft; pressing 4 reopens it. To correctness, reply:
@@ -126,3 +126,7 @@ Imports commit per file: inspect status after an error; no batch rollback is pro
 Useful feedback: model/Ollama version, which step failed, the conversation dump,
 exact diagnostic, whether the live source changed before import, and test output
 before/after. Dumps can contain project text; inspect before sharing.
+
+### Completed UX pass checks
+
+Use **[4] Inbox** to find every pending request in this session; **p** toggles project scope. Open a question with Enter, answer in the Assistant/You modal, or Esc to postpone. The draft stays intact. History **b**, Copy code **c**, and Save text **w** are visible controls (Tab focuses them while typing). Copying never executes a command. Activity now groups recorded stages/children: Space expands records, Enter opens evidence, More → Raw events preserves technical diagnostics. Initial Needs attention focus belongs to Inspect evidence; Esc dismisses it in one press.

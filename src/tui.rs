@@ -30,11 +30,13 @@ mod edits;
 mod exports;
 mod focus;
 mod help;
+mod inbox;
 #[cfg(test)]
 #[path = "tui_manager_tests.rs"]
 mod manager_tests;
 mod manager_ui;
 mod navigation;
+mod progress;
 mod reader;
 mod reading;
 #[cfg(test)]
@@ -156,6 +158,9 @@ struct App {
     details: details::Details,
     child_workspaces: workspaces::Workspaces,
     questions: child_notifications::Questions,
+    progress: progress::Progress,
+    inbox: inbox::Inbox,
+    approval_queue: std::collections::VecDeque<ApprovalPrompt>,
     usage_line: String,
     usage_error: Option<String>,
     workspace: Option<crate::workspace_view::SessionWorkspace>,
@@ -257,6 +262,9 @@ impl App {
             artifact_diagnostic_key: None,
             details: details::Details::default(),
             questions: Default::default(),
+            progress: Default::default(),
+            inbox: Default::default(),
+            approval_queue: Default::default(),
             child_workspaces: workspaces::Workspaces::default(),
             usage_line: "Usage: no recorded model requests".into(),
             usage_error: None,
@@ -680,6 +688,7 @@ impl App {
                 show_all: self.show_all,
             };
             if self.activity_generation.as_ref() != Some(&generation) {
+                self.rebuild_progress(store, &session, &history);
                 self.activity_cards = crate::activity_cards::Projection::build(&history);
                 self.activity_generation = Some(generation);
                 self.activity_rows = history
@@ -769,6 +778,16 @@ impl App {
                         });
                     self.raise_diagnostic(message);
                     self.diagnostic_attention = from_attention;
+                    if from_attention && !self.approval_visible() {
+                        if let Some(index) = self
+                            .footer_actions()
+                            .iter()
+                            .position(|a| *a == shell::Action::InspectAttention)
+                        {
+                            self.shell.actions_focus = true;
+                            self.shell.action_index = index;
+                        }
+                    }
                     if from_attention {
                         self.notice =
                             "Workflow needs attention. Review the evidence before continuing."
@@ -910,6 +929,9 @@ impl App {
             self.detail_scroll = 0;
         }
         self.load_selected_artifact(store);
+        if let Err(error) = self.refresh_inbox(store, false) {
+            self.inbox.note = format!("Inbox availability unknown: {error:#}");
+        }
         if let Some(message) = self.questions.announcement.take() {
             self.notice = message;
         }
@@ -928,12 +950,20 @@ impl App {
             self.detail_scroll = self.approval_return_scroll;
             self.shell.actions_focus = false;
         }
+        self.approval_queue.retain(|p| p.live.is_pending());
+        while self.approval_queue.len() < 32 {
+            match runner.prompts.try_recv() {
+                Ok(prompt) if prompt.live.is_pending() => self.approval_queue.push_back(prompt),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
         if self.approval.is_none() {
             let question = loop {
-                match runner.prompts.try_recv() {
-                    Ok(question) if question.live.is_pending() => break Some(question),
-                    Ok(_) => continue,
-                    Err(TryRecvError::Disconnected | TryRecvError::Empty) => break None,
+                match self.approval_queue.pop_front() {
+                    Some(question) if question.live.is_pending() => break Some(question),
+                    Some(_) => continue,
+                    None => break None,
                 }
             };
             if let Some(question) = question {

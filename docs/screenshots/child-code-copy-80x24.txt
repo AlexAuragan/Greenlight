@@ -1,0 +1,23 @@
+Greenlight / project                   ● blocked · investigate · 1 answer needed
+╭ Conversation · Esc postpones ────────────────────────────────────────────────╮
+│Copy code · ↑/↓ chooses the exact marked block                                │
+│Copying/saving never executes it.                                             │
+│› 1 · python3 -m unittest -v                                                  │
+│┌ Exact code / command text ─────────────────────────────────────────────────┐│
+││python3 -m unittest -v                                                      ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+││                                                                            ││
+│└────────────────────────────────────────────────────────────────────────────┘│
+│╭──────────────╮ ╭───────────────╮ ╭────────────╮ ╭──────────╮                │
+││ [Enter] Copy │ │ [w] Save text │ │ [Esc] Back │ │ [h] Help │                │
+│╰──────────────╯ ╰───────────────╯ ╰────────────╯ ╰──────────╯                │
+│Workflow needs attention. Review the evidence before continuing.              │
+╰──────────────────────────────────────────────────────────────────────────────╯

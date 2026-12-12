@@ -1,5 +1,14 @@
 # Validation
 
+## GL-037 completed UX implementation — 2026-12-12
+
+The full pass is implemented on `feat/ollama-local-test-kit`, unmerged. **775 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy and formatting pass. Actual Ratatui captures cover Inbox, grouped/expanded progress, typed rejected responses, current question/history/code-copy modals and initial attention focus at narrow/wide sizes. No real model inference was used for this pass.
+
+Inbox tests cover this-session/project scope, manager clarification resolution, stable identity after expiry, explicit unknown other-process permissions, and selecting a second queued live prompt without deciding either. Interleaved child stages retain every source event and exact read-only inspection. Message regression tests cover sibling isolation, prior saved replies, long question scrolling, code selection, literal drafts, dismissal and stale-send refusal. Explicit-code extraction and exact private-file export never execute commands or append a reply. Existing clipboard failure/timeouts, held-click expiry, permission precedence and multiline editor checks remain passing. The 40×14 reply modal uses compact controls to retain question-reading space.
+
+Project Inbox is bounded to 128 sessions with truncation stated; other-process live permission counts remain unknown. Chat previews retain nine exchanges/64 KiB with full dump access. No new scheduler, authorization, schema migration or tool replay is introduced. User acceptance and merge remain separate.
+
+
 ## GL-037 pending-answer notifications and conversation modal — 2026-12-11
 
 **766 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Expanded synthetic acceptance observes a pending question while the owner is live, verifies a human decision cannot be bypassed by its notification, and checks notification deduplication without focus capture. The attention footer exposes direct Answer question; opening a waiting child skips the intermediate report reader and opens the modal. Help/Esc return without sending; Esc from modal actions dismisses it and preserves the draft/history/pending count; 4 reopens the same question with the draft. The existing verbatim-copy, literal-paste storage and stale-send guards remain covered.

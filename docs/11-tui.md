@@ -17,7 +17,7 @@ Use `c` → Technical details, or enter `/context`, for a scrollable snapshot of
 
 Blocked sessions show a concise cause, impact and next-action overview; Inspect evidence opens the exact recorded cause and Full diagnostic preserves the complete message. `e` opens its exact event, `H` returns to activity, `b` reopens the card, `2` opens artifacts, `i` composes resume instructions, and `r` opens the guarded restart flow. These controls never automatically retry. A live external owner is observation-only; interrupted ownership needs `/recover`, and unfinished native writes need CLI `recover-writes`. Context and evidence remain scrollable with arrows; Escape closes context.
 
-Activity uses concise rows; Enter or a row click opens the selected event's evidence in the available pane, and Enter/Left/Escape returns to the list. Sidebar entries lead with the session goal. The session picker supports search and workflow creation as described below.
+Activity defaults to recorded workflow stages and child stages; Space expands supporting records. Enter or a row click opens the selected stage summary or exact event evidence in the available pane, and Enter/Left/Escape returns to the list. Sidebar entries lead with the session goal. The session picker supports search and workflow creation as described below.
 
 ## Finding and creating sessions
 
@@ -209,7 +209,7 @@ The compact workspace, focused readers, All-files/file cycling, revision-scoped 
 
 ## Rendered presentation and contextual controls
 
-The TUI uses a shared dark background/panel palette and rounded, framed action buttons, with an accent border/text for primary actions. Only the keyboard-focused control receives a solid cyan fill and a `›` marker. The active Overview button stays visible with bold cyan text and a double border; this current-view state is separate from keyboard focus. The active main tab uses a separate selection style. The bottom row depends on the current screen: results expose `[o] Read final report` (or `[e] Full result`), `[3] Review edits`, `[s] Overview` and `[.] More`; artifacts expose Open selected / Versions / More, or Back / Versions / More while reading. Sessions, Details and Help remain in the header, reachable through the same keyboard focus cycle. Artifact lists use one row per document, with producer and size columns when width allows. Full metadata and version references remain inspectable.
+The TUI uses a shared dark background/panel palette and rounded, framed action buttons, with the same neutral resting style for all actions. Only the keyboard-focused control receives a solid cyan fill and a `›` marker. The Overview button stays available; it receives the same neutral resting style as other buttons. The active main tab uses a separate selection style. The bottom row depends on the current screen: results expose `[o] Read final report` (or `[e] Full result`), `[3] Review edits`, `[s] Overview` and `[.] More`; artifacts expose Open selected / Versions / More, or Back / Versions / More while reading. Sessions, Details and Help remain in the header, reachable through the same keyboard focus cycle. Artifact lists use one row per document, with producer and size columns when width allows. Full metadata and version references remain inspectable.
 
 [Actual Ratatui captures](screenshots/README.md) show the current code at explicit cell dimensions. Completed proportional design studies have been removed; Git retains their history. Text snapshots guard the default 80×24 result and artifact list against accidental return to the older layout.
 
@@ -300,7 +300,11 @@ A selected child's question opens as a styled Markdown message headed **[A] Assi
 
 **Copy question** exports the complete original message body, including text outside the viewport, without role labels/IDs/profile metadata. **Editor** exports that same body while idle. In the draft, letters including C/E stay literal: click a button, or Tab to the action row and use its displayed key/Enter. Paste never sends. Sending is still bound to the exact saved child/question; a stale send keeps its draft. Existing queued/automatic-idle-continuation rules remain unchanged.
 
-The dedicated Inbox and grouped semantic progress in [GL-037's plan](67-child-workspace-ux-plan.md) are not yet implemented. This increment improves reading/replying after a question is opened; pending questions still use the existing child navigation.
+**[4] Inbox** lists unresolved questions, human/tool decisions, provider pauses, recovery and manager clarifications. Enter/click opens the existing scoped conversation or decision; opening never answers, grants or retries. **[p] Scope** switches this-session/project scope and **[R] Refresh** reloads. Project scope loads up to 128 sessions with explicit truncation. Other-process live permissions have an unknown count and cannot be answered here. Expired selections clear rather than retargeting another request.
+
+Activity defaults to grouped recorded stages/children. **Space** expands records; **Enter** opens stage context or exact evidence. **More → Raw events [v]** switches to the technical stream; **Raw evidence [z]** opens the unchanged event. Filtering and partial-history views use individual records. These summaries count host records, not inferred plans, private reasoning or verification.
+
+In a question modal, **History [b]** toggles bounded previous Assistant/You exchanges, labelled saved versus delivered. **Copy code [c]** lists explicit marked code blocks/spans; arrows/click select and Enter copies the exact text. **Save text [w]** writes an exact snapshot under `.greenlight` state blobs when clipboard copying is unavailable. Neither operation runs commands. While typing, letters remain literal: click controls or Tab to their shortcuts. Esc from the code picker returns to the preserved draft. Full conversation/dump access remains under Details → More.
 
 When a step is blocked on child input, Needs attention exposes **[B] Reviewers**
 directly rather than generic Continue saved work. Its More menu also includes
@@ -315,7 +319,7 @@ uses that selected child's Continue action when execution is idle.
 The selected session's current unanswered child questions produce a persistent
 amber **Answer needed** banner and an answer count in the header, even while a
 sibling runs. A new-question notice identifies the child once; background refresh
-does not steal focus or repeatedly announce the same question. **[4] Answer
+does not steal focus or repeatedly announce the same question. **[a] Answer
 question**, or clicking the banner, opens the next pending child's conversation
 directly. Selecting an unanswered child in Reviewers also skips the intermediate
 report screen and opens that conversation.
@@ -323,16 +327,11 @@ report screen and opens that conversation.
 The conversation is a modal above the workspace. Its question, draft, copy/export
 and Send controls retain their captured question identity. Esc postpones without
 saving an answer or granting a permission; the unsent draft and pending indicator
-remain. Press 4 after dismissing to reopen it. The modal has its own visible Help
+remain. Press a after dismissing to reopen it. The modal has its own visible Help
 control/focus cycle; Help's Esc returns to the modal. A newly arriving question
 never replaces a draft for another question. Existing send-time guards still
 refuse stale/answered requests and retain the draft. With several pending children,
-4 opens the first in configured child order; Reviewers allows choosing another.
+a opens the first in configured child order; Reviewers allows choosing another.
 An answered-but-queued reply is not counted as another unanswered question.
 
-These are in-app notifications for current-session child questions, not a complete
-Inbox or desktop notification service. Historical questions and other sessions do
-not inflate this count. Unavailable source state is labelled unavailable rather
-than displayed as a reliable zero. The planned Inbox will collect the other
-request types as well. Permission/human decisions keep their original input
-priority; opening a conversation never sends a reply or starts inference.
+The banner is the direct current-session question shortcut. The Inbox separately lists other request types and offers project scope. Reading/dismissing either surface does not resolve a request; only recorded host decisions do.

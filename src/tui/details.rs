@@ -4,6 +4,7 @@ use crate::usage::{Call, Report, TokenCount, TokenTotals};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Page {
+    Inbox,
     Workspaces,
     Reviewers,
     ReviewerReport,
@@ -63,6 +64,13 @@ impl Details {
     pub fn actions(&self) -> Vec<shell::Action> {
         use shell::Action::*;
         match self.page {
+            Some(Page::Inbox) => vec![
+                InboxOpen,
+                InboxEvidence,
+                InboxScope,
+                RefreshInbox,
+                DetailsBack,
+            ],
             Some(Page::Reviewers) => {
                 let mut actions = vec![DetailsBack, RefreshReviewers];
                 if let Some(snapshot) = &self.reviewers {
@@ -147,7 +155,7 @@ impl Details {
             ],
             Some(Page::Conversation) => vec![Close, RefreshDump, SaveDump, CopyDump],
             Some(Page::Run) => vec![DetailsBack, Provider, Usage, Technical, ExportVerification],
-            Some(Page::Technical) => vec![DetailsBack, Usage, Copy, ExportVerification],
+            Some(Page::Technical) => vec![DetailsBack, Copy, SaveText, More],
             Some(Page::Usage) => {
                 let mut actions = vec![DetailsBack];
                 if self.report.as_ref().is_some_and(|r| !r.calls.is_empty()) {
@@ -454,6 +462,12 @@ impl App {
             self.child_workspaces = workspaces::Workspaces::default();
             return;
         }
+        if page == Page::Inbox {
+            if let Err(error) = self.refresh_inbox(store, false) {
+                self.inbox.note = format!("Inbox unavailable: {error:#}");
+            }
+            return;
+        }
         if page == Page::Workspaces {
             if self.child_workspaces.scope.as_ref()
                 != Some(&(session.id.clone(), session.active_branch.clone()))
@@ -571,6 +585,7 @@ impl App {
             }
         };
         let mut text = match page {
+            Page::Inbox=>unreachable!("Inbox handled above"),
             Page::Workspaces => unreachable!("workspace page handled above"),
             Page::GroupedEdits => unreachable!("grouped snapshots render above"),
             Page::Conversation => self.details.dump.as_ref().map(|d|format!("Conversation snapshot · previews limited to 800 characters per body\n[R] Refresh · [w] Save full dump · [C] Copy full dump\n\n{}",d.preview())).unwrap_or_else(||"Conversation dump not loaded; R refreshes the snapshot.".into()),
@@ -690,6 +705,10 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let Some(page) = app.details.page else {
         return;
     };
+    if page == Page::Inbox {
+        inbox::draw(frame, app, area);
+        return;
+    }
     if page == Page::Workspaces {
         workspaces::draw(frame, app, area);
         return;

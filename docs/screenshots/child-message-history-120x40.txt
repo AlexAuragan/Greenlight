@@ -1,0 +1,38 @@
+Greenlight / project                                                           ● blocked · investigate · 1 answer needed
+[a] Answer needed · reader · 1 pending
+[1] A╭ Conversation · Esc postpones ──────────────────────────────────────────────────────────────────────────────╮elp
+     │Reply · permissions stay separate                                        [b] History [w] Save text [h] Help │
+ Need│╭ Conversation history · PgUp/PgDn scroll ─────────────────────────────────────────────────────────────────╮│
+     ││╭ [A] Assistant · Earlier question                                                                        ││
+  A c││Can you check the tests?                                                                                  ││
+     ││╰────────────────────                                                                                     ││
+ Work││                                                                                                          ││
+ Edit││╭ [U] You · Saved · awaiting delivery                                                                     ││side
+ this││Earlier tests passed locally.                                                                             ││
+     ││╰────────────────────                                                                                     ││
+  Chi││                                                                                                          ││y.
+     ││╭ [A] Assistant · Awaiting your answer                                                                    ││
+ What││Run this command:                                                                                         ││
+ Open││                                                                                                          ││
+ perm││  Code · sh                                                                                               ││
+     ││  python3 -m unittest -v                                                                                  ││
+ Next││                                                                                                          ││
+ B / ││Question context line 00                                                                                  ││s.
+     ││Question context line 01                                                                                  ││
+     │╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+     │╭ [U] You · Draft ─────────────────────────────────────────────────────────────────────────────────────────╮│
+     ││Type your reply…                                                                                          ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     ││                                                                                                          ││
+     │╰──────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+     │Enter sends · Alt+Enter newline · PgUp/PgDn question · Esc keeps draft                                      │
+     │╭────────────╮ ╭───────────────────╮ ╭───────────────╮ ╭────────────╮                                       │
+     ││ Send reply │ │ [C] Copy question │ │ [c] Copy code │ │ [Esc] Back │                                       │
+     │╰────────────╯ ╰───────────────────╯ ╰───────────────╯ ╰────────────╯                                       │
+     │Workflow needs attention. Review the evidence before continuing.                                            │
+     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

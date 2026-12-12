@@ -11,6 +11,7 @@ pub struct WorkflowChoice {
     pub id: String,
     pub title: String,
     pub error: Option<String>,
+    pub child_only: bool,
     pub summary: String,
 }
 #[derive(Default)]
@@ -34,15 +35,40 @@ impl NewSession {
                     let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
                         continue;
                     };
-                    let (title, error, summary) = match config::load_workflow(root, &id) {
-                        Ok(wf) => (wf.definition.title, None, wf.definition.steps.join(" → ")),
-                        Err(error) => (id.clone(), Some(format!("{error:#}")), String::new()),
+                    let (title, error, summary, child_only) = match config::load_workflow(root, &id)
+                    {
+                        Ok(wf) => (
+                            wf.definition.title,
+                            None,
+                            wf.definition.steps.join(" → "),
+                            false,
+                        ),
+                        Err(error) => match config::load_workflow_inner(
+                            root,
+                            &id,
+                            &[],
+                            config::WorkflowUse::ExecutableChild,
+                        ) {
+                            Ok(wf) => (
+                                wf.definition.title,
+                                Some(
+                                    "Reusable child definition; start its parent workflow instead."
+                                        .into(),
+                                ),
+                                "Reusable child definition · started by a parent".into(),
+                                true,
+                            ),
+                            Err(_) => {
+                                (id.clone(), Some(format!("{error:#}")), String::new(), false)
+                            }
+                        },
                     };
                     workflows.push(WorkflowChoice {
                         id,
                         title,
                         error,
                         summary,
+                        child_only,
                     });
                 }
             }
@@ -140,6 +166,26 @@ mod tests {
         }
         filter_and_sort(&mut sessions, "no matches", &activity);
         assert!(sessions.is_empty());
+    }
+    #[test]
+    fn reusable_child_is_labelled_and_cannot_start_as_a_root_workflow() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/gl021");
+        let mut picker = NewSession::discover(&examples).unwrap();
+        let index = picker
+            .workflows
+            .iter()
+            .position(|w| w.id == "gl021-worker")
+            .unwrap();
+        assert!(picker.workflows[index].child_only);
+        assert!(picker.workflows[index]
+            .summary
+            .contains("started by a parent"));
+        picker.cursor = index;
+        picker.goal = Some("Should not start".into());
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        assert!(picker.create(&examples, &store).is_err());
+        assert!(store.list().unwrap().is_empty());
     }
     #[test]
     fn discovery_exposes_invalid_workflows_and_creation_revalidates_files() {

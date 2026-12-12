@@ -1,12 +1,12 @@
 Greenlight / project                                                                               ● running · implement
 
-[1] Activity  [2] Artifacts [3] Edits                                            [f] Sessions    [c] Details  [h] Help
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox · 0                              [f] Sessions    [c] Details  [h] Help
 
-╭ Activity · following ────────────────╮╭─ Live model output · unvalidated preview ────────────────────────────────────╮
-│  implement · Session started         ││MODEL_OUTPUT_00 · work in progress                                            │
-│  implement · runner.started          ││MODEL_OUTPUT_01 · work in progress                                            │
-│  implement · Step started            ││MODEL_OUTPUT_02 · work in progress                                            │
-│▶ implement · Tool · read · returned  ││MODEL_OUTPUT_03 · work in progress                                            │
+╭ Progress · Space expands · Enter insp╮╭─ Live model output · unvalidated preview ────────────────────────────────────╮
+│  ▸ Session / other records           ││MODEL_OUTPUT_00 · work in progress                                            │
+│    Recorded work · 0 calls · 0 errors││MODEL_OUTPUT_01 · work in progress                                            │
+│› ▸ implement                         ││MODEL_OUTPUT_02 · work in progress                                            │
+│    Started · 1 calls · 0 errors      ││MODEL_OUTPUT_03 · work in progress                                            │
 │                                      ││MODEL_OUTPUT_04 · work in progress                                            │
 │                                      ││MODEL_OUTPUT_05 · work in progress                                            │
 │                                      ││MODEL_OUTPUT_06 · work in progress                                            │
@@ -29,7 +29,7 @@ Greenlight / project                                                            
 │                                      ││                                                                              │
 │                                      ││                                                                              │
 │                                      ││                                                                              │
-╰ 4 records · F filter ────────────────╯╰fixture-model · Receiving model output…───────────────────────────────────────╯
-╭───────────────────────╮ ╭─────────────╮ ╭──────────╮
-│ [Enter] Open selected │ │ [i] Compose │ │ [.] More │
-╰───────────────────────╯ ╰─────────────╯ ╰──────────╯
+╰──────────────────────────────────────╯╰fixture-model · Receiving model output…───────────────────────────────────────╯
+╭───────────────────────╮ ╭──────────╮ ╭──────────╮
+│ [Enter] Open selected │ │ [k] Stop │ │ [.] More │
+╰───────────────────────╯ ╰──────────╯ ╰──────────╯

@@ -63,7 +63,7 @@ impl App {
                         .as_ref()
                         .is_some_and(|q| !previous.contains(&q.id))
                 }) {
-                    self.questions.announcement = Some(format!("{} needs your answer · {} pending · [4] opens the conversation. Esc postpones without answering.", super::safe_display(&target.job), self.questions.pending.len()));
+                    self.questions.announcement = Some(format!("{} needs your answer · {} pending · [a] opens the conversation. Esc postpones without answering.", super::safe_display(&target.job), self.questions.pending.len()));
                 }
             }
             Ok(_) => {}

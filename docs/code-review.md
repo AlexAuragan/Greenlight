@@ -1,5 +1,16 @@
 # Code review
 
+## GL-037 full presentation pass — 2026-12-12
+
+Inbox and progress are flat read-only projections over existing saved checkpoints, attempt ranges, host events and this process’s addressed live prompts. Inbox selection keeps request identity across polling and clears on expiry; opening delegates to the original reply/review/recovery controls and never resolves or grants anything. Pending live requests are queued for display without changing backend request addressing. Other clients’ decisions cannot be reconstructed; that state is labelled unknown. Project scanning is explicitly capped at 128 sessions.
+
+Semantic grouping uses recorded attempts/declared child stages and retains all supporting event IDs. Partial/filtered/raw views remain individual records. Typed inspectors preserve exact raw access, manager citations and workspace audit metrics. Rejected response/error evidence is retained without displaying system-prompt JSON by default. No model prose creates verification or execution authority.
+
+Conversation previews reuse the bounded Markdown reader and existing grapheme editor/draft identity. Original question export, explicit marked-code selection and private text-file fallback are separate from sending or execution. Saved/delivered labels follow host records; previews exclude sibling child/attempt exchanges. One shared neutral button style has one actual focus treatment; initial Inspect evidence focus and one-press Esc are covered. Technical controls remain under Details → More, while Inbox and the direct answer action are visible. Reusable child definitions cannot start as root workflows. Read-only prompts now explicitly reject requesting unavailable write permission and accept honestly missing optional evidence.
+
+Validation: 775 ordinary tests, strict all-target Clippy, formatting and actual Ratatui captures. No live Ollama/user acceptance or merge is claimed for this pass.
+
+
 ## GL-037 direct answer path and modal input — 2026-12-11
 
 A small read-only projection of the selected session's current child snapshot identifies unanswered questions; saved replies and retained historical groups do not count as new unanswered requests. Cached data revision/scope avoids rescanning on repaint. A persistent labelled amber banner, count and [4] action advertise the pending work while siblings can still run; a new-question notice does not steal focus. Snapshot failures display unknown availability rather than a reliable zero. Opening 4 rechecks session/branch/attempt/child/question against current saved state, then reuses ReplyChild. Selecting an unanswered child also takes that direct path. No inference, answer or approval occurs on open.

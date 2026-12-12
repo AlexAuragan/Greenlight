@@ -1,0 +1,553 @@
+//! Pending requests projected from current host state; opening never decides.
+use super::*;
+
+#[derive(Clone)]
+pub(super) enum Target {
+    Question {
+        child: String,
+        attempt: Option<String>,
+        question: String,
+    },
+    Child {
+        child: String,
+        attempt: Option<String>,
+    },
+    Live(uuid::Uuid),
+    Attention,
+    Clarification(i64),
+    Unavailable,
+}
+#[derive(Clone)]
+pub(super) struct Item {
+    pub id: String,
+    pub session: String,
+    pub branch: String,
+    pub title: String,
+    pub body: String,
+    pub target: Target,
+}
+#[derive(Default)]
+pub(super) struct Inbox {
+    pub rows: Vec<Item>,
+    pub selected: Option<String>,
+    pub project: bool,
+    generation: Option<String>,
+    pub note: String,
+}
+impl Inbox {
+    pub fn pending_count(&self) -> usize {
+        self.rows
+            .iter()
+            .filter(|row| !matches!(row.target, Target::Unavailable))
+            .count()
+    }
+    pub fn availability_unknown(&self) -> bool {
+        self.rows
+            .iter()
+            .any(|row| matches!(row.target, Target::Unavailable))
+            || self.note.contains("unavailable")
+            || self.note.contains("unknown")
+    }
+    pub fn index(&self) -> Option<usize> {
+        self.selected
+            .as_ref()
+            .and_then(|id| self.rows.iter().position(|row| &row.id == id))
+    }
+    pub fn item(&self) -> Option<&Item> {
+        self.index().and_then(|i| self.rows.get(i))
+    }
+}
+impl App {
+    pub(super) fn refresh_inbox(&mut self, store: &Store, force: bool) -> Result<()> {
+        let session = self.session().cloned();
+        let live = self
+            .approval
+            .iter()
+            .chain(self.approval_queue.iter())
+            .filter(|p| p.live.is_pending())
+            .cloned()
+            .collect::<Vec<_>>();
+        let key = format!(
+            "{:?}:{:?}:{}:{:?}",
+            store.data_revision()?,
+            session.as_ref().map(|s| (&s.id, &s.active_branch)),
+            self.inbox.project,
+            live.iter().map(|p| p.request_id).collect::<Vec<_>>()
+        );
+        if !force && self.inbox.generation.as_ref() == Some(&key) {
+            return Ok(());
+        }
+        let previous = self.inbox.selected.clone();
+        let mut rows = Vec::new();
+        let mut sessions = if self.inbox.project {
+            store.list()?
+        } else {
+            session.into_iter().collect()
+        };
+        self.inbox.note = if sessions.len() > 128 {
+            "Project scope limited to 128 sessions; additional sessions not loaded.".into()
+        } else {
+            String::new()
+        };
+        sessions.truncate(128);
+        for s in sessions {
+            let mut add = |id: String, title: String, body: String, target: Target| {
+                rows.push(Item {
+                    id: format!("{}:{}:{id}", s.id, s.active_branch),
+                    session: s.id.clone(),
+                    branch: s.active_branch.clone(),
+                    title: format!("{} · {title}", s.goal),
+                    body,
+                    target,
+                })
+            };
+            if store.execution_state(&s.id)? == crate::session_execution::ExecutionState::Live
+                && self.runner.as_ref().and_then(|r| r.session_id.as_deref()) != Some(s.id.as_str())
+            {
+                add("remote-decisions".into(),"Another process owns live decisions".into(),"Saved requests appear below. Live tool permissions belong to the owning TUI/CLI and cannot be reconstructed here; their count is unknown.".into(),Target::Unavailable);
+            }
+            let history = match store.history(&s) {
+                Ok(history) => history,
+                Err(error) => {
+                    add(
+                        "unavailable".into(),
+                        "Requests unavailable".into(),
+                        format!("{error:#}"),
+                        Target::Unavailable,
+                    );
+                    continue;
+                }
+            };
+            let prompts = live
+                .iter()
+                .filter(|p| {
+                    p.origin
+                        .as_ref()
+                        .map(|o| o.session.as_str())
+                        .or_else(|| p.review.as_ref().map(|r| r.session.as_str()))
+                        .or_else(|| self.runner.as_ref().and_then(|r| r.session_id.as_deref()))
+                        == Some(s.id.as_str())
+                })
+                .collect::<Vec<_>>();
+            for prompt in &prompts {
+                let kind = match prompt.mode {
+                    ApprovalMode::Human => "Human decision",
+                    ApprovalMode::ProviderRetry => "Provider retry / stop",
+                    _ => "Tool permission",
+                };
+                add(
+                    prompt.request_id.to_string(),
+                    kind.into(),
+                    prompt.content.clone(),
+                    Target::Live(prompt.request_id),
+                );
+            }
+            let mut child_waits = false;
+            match store.reviewer_snapshot(&s) {
+                Ok(Some(snapshot)) if snapshot.current => {
+                    child_waits = snapshot.jobs().iter().any(|job| job.report.is_none());
+                    for (index, job) in snapshot.jobs().iter().enumerate() {
+                        let state = &snapshot.states[index];
+                        let live_child = prompts.iter().any(|p| {
+                            p.origin.as_ref().and_then(|o| o.child.as_deref())
+                                == Some(job.id.as_str())
+                        });
+                        if let Some(q) = job
+                            .agent
+                            .as_ref()
+                            .and_then(|a| a.question.as_ref())
+                            .filter(|_| state == "Waiting for your reply")
+                        {
+                            add(
+                                q.id.clone(),
+                                format!("{} · answer needed", job.id),
+                                q.text.clone(),
+                                Target::Question {
+                                    child: job.id.clone(),
+                                    attempt: snapshot.checkpoint.attempt.clone(),
+                                    question: q.id.clone(),
+                                },
+                            );
+                        } else if job.report.is_none()
+                            && !live_child
+                            && (state.contains("Human")
+                                || state.starts_with("Reply saved")
+                                || state.starts_with("Paused")
+                                || state.starts_with("Stopped")
+                                || state.starts_with("Unfinished"))
+                        {
+                            add(
+                                format!("child:{}:{}", snapshot.checkpoint.id, job.id),
+                                format!("{} · {state}", job.id),
+                                snapshot.display(index, true),
+                                Target::Child {
+                                    child: job.id.clone(),
+                                    attempt: snapshot.checkpoint.attempt.clone(),
+                                },
+                            );
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => add(
+                    "children-unavailable".into(),
+                    "Child status unavailable".into(),
+                    format!("{error:#}"),
+                    Target::Unavailable,
+                ),
+            }
+            let answered = history
+                .iter()
+                .filter(|e| e.2 == "manager.message")
+                .filter_map(|e| serde_json::from_str::<serde_json::Value>(&e.3).ok())
+                .flat_map(|v| {
+                    v["clarification_thread"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .filter_map(|v| v["question_event"].as_i64())
+                .collect::<std::collections::BTreeSet<_>>();
+            for event in history
+                .iter()
+                .filter(|e| e.2 == "manager.result" && !answered.contains(&e.0))
+            {
+                if let Ok(reply) = serde_json::from_str::<crate::manager::Reply>(&event.3) {
+                    if let crate::manager::Decision::Clarify { content, .. } = reply.decision {
+                        add(
+                            format!("clarify:{}", event.0),
+                            "Manager clarification".into(),
+                            content,
+                            Target::Clarification(event.0),
+                        );
+                    }
+                }
+            }
+            if let Ok(workspace) =
+                crate::workspace_view::SessionWorkspace::load(store, &s, &history)
+            {
+                if let Some(state) = attention::project(&s, &workspace, &history, false, &[]) {
+                    if !(child_waits && state.kind == attention::Kind::Blocked)
+                        && state.kind != attention::Kind::ChildInput
+                        && state.kind != attention::Kind::Observing
+                        && !(state.kind == attention::Kind::Provider
+                            && prompts
+                                .iter()
+                                .any(|p| p.mode == ApprovalMode::ProviderRetry))
+                    {
+                        add(
+                            format!("attention:{:?}:{:?}", state.kind, state.evidence),
+                            state.title,
+                            state.reason,
+                            Target::Attention,
+                        );
+                    }
+                }
+            }
+        }
+        self.inbox.rows = rows;
+        self.inbox.selected = previous.filter(|id| self.inbox.rows.iter().any(|row| &row.id == id));
+        if force && self.inbox.selected.is_none() {
+            self.inbox.selected = self.inbox.rows.first().map(|row| row.id.clone());
+        }
+        self.inbox.generation = Some(key);
+        Ok(())
+    }
+    pub(super) fn open_inbox_item(&mut self, root: &Path, store: &Store) -> Result<bool> {
+        let row = self
+            .inbox
+            .item()
+            .cloned()
+            .context("Select a pending request")?;
+        self.refresh_inbox(store, false)?;
+        if !self.inbox.rows.iter().any(|item| item.id == row.id) {
+            bail!("Request expired or changed; choose another entry");
+        }
+        let session = store.session(&row.session)?;
+        if session.active_branch != row.branch {
+            bail!("Request branch changed; refresh Inbox");
+        }
+        self.details.close();
+        self.clear_diagnostic();
+        self.context_detail = None;
+        self.artifact_browser = None;
+        self.close_navigator();
+        self.requested_session = Some(session.id.clone());
+        self.refresh(store)?;
+        self.clear_diagnostic();
+        match row.target {
+            Target::Question {
+                child,
+                attempt,
+                question,
+            } => {
+                let snapshot = store
+                    .reviewer_snapshot(&session)?
+                    .context("No current child group")?;
+                let index = snapshot
+                    .jobs()
+                    .iter()
+                    .enumerate()
+                    .find(|(i, j)| {
+                        snapshot.current
+                            && snapshot.checkpoint.attempt == attempt
+                            && j.id == child
+                            && snapshot.states[*i] == "Waiting for your reply"
+                            && j.agent
+                                .as_ref()
+                                .and_then(|a| a.question.as_ref())
+                                .is_some_and(|q| q.id == question)
+                    })
+                    .map(|(i, _)| i)
+                    .context("Question changed or answered")?;
+                self.details.reviewers = Some(snapshot);
+                self.details.reviewer_index = index;
+                return self.activate(shell::Action::ReplyChild, root, store);
+            }
+            Target::Child { child, attempt } => {
+                self.open_run_details(details::Page::Reviewers, store);
+                let snapshot = self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .context("Child group unavailable")?;
+                if !snapshot.current || snapshot.checkpoint.attempt != attempt {
+                    bail!("Child attempt changed");
+                }
+                self.details.reviewer_index = snapshot
+                    .jobs()
+                    .iter()
+                    .position(|j| j.id == child)
+                    .context("Child unavailable")?;
+                self.open_run_details(details::Page::ReviewerReport, store);
+            }
+            Target::Live(id) => {
+                if !self
+                    .approval
+                    .as_ref()
+                    .is_some_and(|p| p.request_id == id && p.live.is_pending())
+                {
+                    let index = self
+                        .approval_queue
+                        .iter()
+                        .position(|p| p.request_id == id && p.live.is_pending())
+                        .context("Decision request expired; no answer sent")?;
+                    let selected = self.approval_queue.remove(index).unwrap();
+                    if let Some(old) = self.approval.take().filter(|p| p.live.is_pending()) {
+                        self.approval_queue.push_front(old);
+                    }
+                    self.approval = Some(selected);
+                    self.checkpoint = Default::default();
+                    self.shell.request_epoch += 1;
+                }
+                self.approval_hidden = false;
+                self.focus = self.main_focus();
+                self.detail_scroll = 0;
+            }
+            Target::Attention => {
+                self.blocker_card = true;
+                self.inspect_attention();
+            }
+            Target::Clarification(id) => {
+                self.progress.raw = true;
+                self.show_all = true;
+                self.refresh(store)?;
+                self.event_index = self
+                    .events
+                    .iter()
+                    .position(|e| e.id == id)
+                    .context("Clarification record unavailable")?;
+                return self.activate(shell::Action::ReplyClarification, root, store);
+            }
+            Target::Unavailable => {
+                self.context_detail = Some(row.body);
+            }
+        }
+        Ok(false)
+    }
+}
+pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
+    let rows = Layout::vertical([Constraint::Length(3), Constraint::Min(1)]).split(area);
+    frame.render_widget(Paragraph::new(format!("Inbox · {} · {} pending entries\n{}\nEnter opens the scoped conversation/decision; it never answers or approves.",if app.inbox.project{"Project (up to 128 sessions)"}else{"This session"},app.inbox.rows.len(),app.inbox.note)).style(Style::default().fg(theme::ATTENTION)),rows[0]);
+    if app.inbox.rows.is_empty() {
+        frame.render_widget(
+            Paragraph::new("No pending requests in this scope. [p] changes scope; [R] refreshes."),
+            rows[1],
+        );
+        return;
+    }
+    let items = app
+        .inbox
+        .rows
+        .iter()
+        .map(|row| {
+            ListItem::new(vec![
+                Line::styled(
+                    super::safe_display(&row.title),
+                    Style::default()
+                        .fg(theme::ATTENTION)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Line::styled(
+                    super::view::fit(
+                        &inline_display(&row.body),
+                        rows[1].width.saturating_sub(3) as usize,
+                    ),
+                    Style::default().fg(theme::TEXT),
+                ),
+            ])
+        })
+        .collect::<Vec<_>>();
+    let mut state = ListState::default().with_selected(app.inbox.index());
+    frame.render_stateful_widget(
+        List::new(items)
+            .highlight_symbol("› ")
+            .highlight_style(Style::default().fg(theme::FOCUS).bg(theme::PANEL)),
+        rows[1],
+        &mut state,
+    );
+    for (index, _) in app
+        .inbox
+        .rows
+        .iter()
+        .enumerate()
+        .skip(state.offset())
+        .take(rows[1].height as usize / 2)
+    {
+        let y = rows[1].y + (index - state.offset()) as u16 * 2;
+        app.shell.hit(
+            ratatui::layout::Rect::new(rows[1].x, y, rows[1].width, 2),
+            shell::Action::InboxRow(index),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn clarification(store: &Store, session: &Session) -> i64 {
+        let reply = crate::manager::Reply {
+            decision: crate::manager::Decision::Clarify {
+                schema_version: 1,
+                message_id: "m".into(),
+                snapshot_id: "s".into(),
+                content: "Which target?".into(),
+                citations: vec![],
+            },
+            status: "clarification".into(),
+            snapshot_changed: false,
+            captured_at: "recorded".into(),
+            sources: vec![],
+        };
+        store
+            .event(
+                session,
+                None,
+                "manager.result",
+                &serde_json::to_string(&reply).unwrap(),
+            )
+            .unwrap()
+    }
+    #[test]
+    fn inbox_scope_resolution_and_selection_are_identity_based_and_read_only() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let a = store.create("demo", "A", "work").unwrap();
+        let b = store.create("demo", "B", "work").unwrap();
+        let question = clarification(&store, &a);
+        clarification(&store, &b);
+        let mut app = App::new(Some(&a.id));
+        app.refresh(&store).unwrap();
+        app.refresh_inbox(&store, true).unwrap();
+        assert_eq!(app.inbox.pending_count(), 1);
+        assert_eq!(app.inbox.item().unwrap().session, a.id);
+        let selected = app.inbox.selected.clone();
+        app.inbox.project = true;
+        app.refresh_inbox(&store, false).unwrap();
+        assert_eq!(app.inbox.pending_count(), 2);
+        assert_eq!(app.inbox.selected, selected);
+        let before = store.history(&a).unwrap();
+        app.open_run_details(details::Page::Inbox, &store);
+        app.refresh_run_details(&store);
+        for (w, h) in [(80, 24), (120, 40)] {
+            crate::tui::presentation_tests::screen(&mut app, w, h, "inbox-project");
+        }
+        assert_eq!(store.history(&a).unwrap(), before);
+        store.event(&a, None, "manager.message", &serde_json::json!({"message_id":"answer", "text":"A", "clarification_thread":[{"question_event":question}]}).to_string()).unwrap();
+        app.refresh_inbox(&store, false).unwrap();
+        assert_eq!(app.inbox.pending_count(), 1);
+        assert!(
+            app.inbox.item().is_none(),
+            "expired selection must not retarget sibling"
+        );
+        assert!(app.open_inbox_item(root.path(), &store).is_err());
+        assert!(app.runner.is_none() && app.manager_job.is_none());
+    }
+    #[test]
+    fn queued_live_decisions_open_by_identity_and_expiry_cannot_retarget() {
+        let (root, store, session, mut app, received, _owner) =
+            crate::tui::checkpoint::tests::fixture();
+        app.approval.as_mut().unwrap().mode = ApprovalMode::Tool;
+        app.approval.as_mut().unwrap().review = None;
+        let first = app.approval.as_ref().unwrap().request_id;
+        let (_answers, receiver) = std::sync::mpsc::channel();
+        let router = crate::approval_prompt::Router::new(receiver);
+        let second = uuid::Uuid::new_v4();
+        let pending = router.register(second, ApprovalMode::Tool, None).unwrap();
+        let mut prompt = app.approval.as_ref().unwrap().clone();
+        prompt.request_id = second;
+        prompt.live = pending.live.clone();
+        app.approval_queue.push_back(prompt);
+        app.dismiss_permission();
+        app.activate(shell::Action::Inbox, root.path(), &store)
+            .unwrap();
+        assert_eq!(
+            app.inbox
+                .rows
+                .iter()
+                .filter(|r| matches!(r.target, Target::Live(_)))
+                .count(),
+            2
+        );
+        app.inbox.selected = app
+            .inbox
+            .rows
+            .iter()
+            .find(|r| matches!(r.target,Target::Live(id) if id == second))
+            .map(|r| r.id.clone());
+        let before = store.history(&session).unwrap();
+        app.open_inbox_item(root.path(), &store).unwrap();
+        assert_eq!(app.approval.as_ref().unwrap().request_id, second);
+        assert_eq!(app.approval_queue.front().unwrap().request_id, first);
+        assert!(received.try_recv().is_err());
+        assert!(pending.receiver.try_recv().is_err());
+        assert_eq!(store.history(&session).unwrap(), before);
+        app.dismiss_permission();
+        drop(pending);
+        app.refresh_inbox(&store, false).unwrap();
+        assert!(app
+            .inbox
+            .rows
+            .iter()
+            .all(|r| !matches!(r.target,Target::Live(id) if id == second)));
+        assert!(app.inbox.item().is_none());
+        assert!(app.open_inbox_item(root.path(), &store).is_err());
+        assert!(received.try_recv().is_err());
+    }
+    #[test]
+    fn another_process_has_explicit_unknown_live_decisions_not_zero() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let s = store.create("demo", "A", "work").unwrap();
+        let owner = store.claim_execution(&s.id, None).unwrap();
+        let mut app = App::new(Some(&s.id));
+        app.refresh(&store).unwrap();
+        assert!(app.inbox.availability_unknown());
+        assert!(app
+            .inbox
+            .rows
+            .iter()
+            .any(|r| matches!(r.target, Target::Unavailable)));
+        store.finish_execution(&s.id, &owner, None).unwrap();
+    }
+}

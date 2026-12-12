@@ -23,6 +23,8 @@ impl App {
     pub(super) fn toggle_verbose(&mut self) {
         self.blocker_card = false;
         self.show_all = !self.show_all;
+        self.progress.raw = self.show_all;
+        self.progress.inspect_group = false;
         self.diff = None;
         self.detail_scroll = 0;
     }
@@ -77,7 +79,10 @@ impl App {
         self.detail_scroll = 0;
         Ok(())
     }
-    fn card<'a>(&'a self, event: &EventRow) -> std::borrow::Cow<'a, crate::activity_cards::Card> {
+    pub(super) fn card<'a>(
+        &'a self,
+        event: &EventRow,
+    ) -> std::borrow::Cow<'a, crate::activity_cards::Card> {
         if event.kind != "event.invalid" {
             if let Some(card) = self.activity_cards.cards.get(&event.id) {
                 return std::borrow::Cow::Borrowed(card);
@@ -91,6 +96,9 @@ impl App {
         ))
     }
     pub(super) fn detail(&self) -> String {
+        if self.grouped_activity() && self.progress.inspect_group {
+            return self.progress.document();
+        }
         if self.partial_history {
             return self.event().map(|e| format!("Limited history view · no workflow conclusion inferred\nEvent #{} · {} · {}\n\n{}",e.id,e.step,e.kind,e.data)).unwrap_or_default();
         }
@@ -101,54 +109,11 @@ impl App {
         }
         match self.event() {
             Some(event) if !self.show_all => {
-                let tool = self.activity_cards.tools.get(&event.id);
                 let card = self.card(event);
-                let mut detail = format!(
-                    "{}\n{}\n\nEvent #{} · step {} · {}\n",
-                    card.title, card.summary, event.id, event.step, event.kind
-                );
-                if let Some(tool) = tool {
-                    detail.push_str("\n[R] Run tool again executes these exact arguments as a user action without another approval. Stop execution first. Side effects can repeat; project/tool boundaries still apply.\n");
-                    detail.push_str(&format!(
-                        "\nRecorded request #{}:\n{}\n\nRecorded output #{}:\n{}",
-                        tool.metadata.request_event, tool.request, event.id, event.data
-                    ));
-                } else if let Some(evidence) = self.activity_cards.titles.get(&event.id) {
-                    detail.push_str(&format!(
-                        "\nModel-authored intent only. This does not establish that the requested action ran or succeeded.\n\nRecorded annotation:\n{}",
-                        event.data
-                    ));
-                    detail.push_str(&format!(
-                        "\n\nRecorded model response #{}:\n{}",
-                        evidence.annotation.model_event, evidence.response
-                    ));
-                } else if event.kind == "manager.result" {
-                    if let Ok(reply) = serde_json::from_str::<crate::manager::Reply>(&event.data) {
-                        detail.push_str(&format!("\n{}", reply.display()));
-                    }
-                } else if event.kind == "manager.message" {
-                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&event.data) {
-                        if let Some(text) = value["text"].as_str() {
-                            detail.push_str(&format!("\nOriginal message (verbatim):\n{text}"));
-                        }
-                    }
-                } else if event.kind == "workspace.correlation" {
-                    if let Ok(audit) =
-                        serde_json::from_str::<crate::workspace_audit::Audit>(&event.data)
-                    {
-                        detail.push_str(&format!("\n{}", audit.display()));
-                    }
-                    detail.push_str(&format!("\nRaw recorded evidence:\n{}", event.data));
-                } else {
-                    detail.push_str(&format!("\nRaw recorded evidence:\n{}", event.data));
+                if let Some(title) = self.activity_cards.titles.get(&event.id) {
+                    return format!("# {}\n\nModel-authored intent only; no execution or verification established.\n\nRecorded model response #{}\n{}", card.title, title.annotation.model_event, code(&title.response, "yaml"));
                 }
-                if event.kind == "artifact.created" {
-                    detail.push_str("\n\no: open this exact artifact version; p in its version browser shows provenance.");
-                }
-                if matches!(event.kind.as_str(), "file.changed" | "workspace.restored") {
-                    detail.push_str("\n\nd: inspect the recorded journal diff.");
-                }
-                detail
+                readable(event, &card, self.activity_cards.tools.get(&event.id))
             }
             Some(event) => format!(
                 "Event #{}  ·  {}  ·  {}\n\n{}",
@@ -282,7 +247,7 @@ pub(super) fn draw(
 ) {
     if (app.inspector_open || app.focus == Focus::Detail) && area.width >= 100 && !app.blocker_card
     {
-        let panes = Layout::horizontal([Constraint::Percentage(48), Constraint::Percentage(52)])
+        let panes = Layout::horizontal([Constraint::Percentage(33), Constraint::Percentage(67)])
             .split(area);
         draw_content(frame, app, workspace, panes[0], Pane::Activity);
         draw_content(frame, app, workspace, panes[1], Pane::Detail);
@@ -376,13 +341,39 @@ pub(super) fn draw_content(
                         app.diff.is_some()
                     ),
                     source: &detail,
-                    markdown: false,
-                    headers: Vec::new(),
+                    markdown: !app.show_all && app.diff.is_none() && !app.partial_history,
+                    headers: app
+                        .event()
+                        .filter(|event| {
+                            !app.show_all
+                                && !app.progress.inspect_group
+                                && (event.kind.contains("error")
+                                    || app.activity_cards.malformed.contains_key(&event.id)
+                                    || serde_json::from_str::<serde_json::Value>(&event.data)
+                                        .ok()
+                                        .is_some_and(|v| v["validation_error"].is_string()))
+                        })
+                        .map(|_| {
+                            vec![
+                                Line::styled(
+                                    "Recorded error · inspect the exact diagnostic below",
+                                    Style::default()
+                                        .fg(theme::ERROR)
+                                        .add_modifier(Modifier::BOLD),
+                                ),
+                                Line::default(),
+                            ]
+                        })
+                        .unwrap_or_default(),
                 },
                 border(title, app.focus == Focus::Detail),
                 right[1],
             );
         } else {
+            if app.grouped_activity() {
+                progress::draw(frame, app, right[1]);
+                return;
+            }
             let compact = compact_list || right[1].height < 6 || right[1].width < 36;
             let events = app.events.iter().map(|event| {
                 if app.show_all {
@@ -512,4 +503,111 @@ pub(super) fn draw_content(
             }
         }
     }
+}
+
+/// Typed user-facing evidence; full transport/event records remain a separate action.
+pub(super) fn readable(
+    event: &EventRow,
+    card: &crate::activity_cards::Card,
+    tool: Option<&crate::activity_cards::ToolEvidence>,
+) -> String {
+    let mut text = format!("# {}\n\n**Stage:** {}\n\n", card.title, event.step);
+    if let Some(tool) = tool {
+        text.push_str(&format!(
+            "**Tool:** {}\n\n## Request\n{}\n## Recorded result\n{}",
+            tool.metadata.tool,
+            code(&tool.request, "yaml"),
+            code(&event.data, "text")
+        ));
+        text.push_str(&format!(
+            "\nRecorded request #{} · Recorded output #{}\n",
+            tool.metadata.request_event, tool.metadata.outcome_event
+        ));
+        return text;
+    }
+    if event.kind == "manager.result" {
+        if let Ok(reply) = serde_json::from_str::<crate::manager::Reply>(&event.data) {
+            return format!("{text}{}", reply.display());
+        }
+    }
+    if event.kind == "workspace.correlation" {
+        if let Ok(audit) = serde_json::from_str::<crate::workspace_audit::Audit>(&event.data) {
+            return format!("{text}{}", audit.display());
+        }
+    }
+    let value = serde_json::from_str::<serde_json::Value>(&event.data).ok();
+    if let Some(v) = value.as_ref().filter(|v| v.is_object()) {
+        for (key, label) in [
+            ("job", "Child"),
+            ("child_step", "Child stage"),
+            ("next_step", "Next stage"),
+            ("path", "File"),
+            ("tool", "Tool"),
+            ("exit_code", "Exit status"),
+        ] {
+            if let Some(field) = v.get(key).filter(|v| !v.is_null()) {
+                let field = field
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| field.to_string());
+                text.push_str(&format!("**{label}:** {}\n\n", super::safe_display(&field)));
+            }
+        }
+        if let Some(question) = v
+            .get("question")
+            .and_then(|q| q.get("text"))
+            .and_then(|s| s.as_str())
+        {
+            text.push_str(&format!("## Assistant question\n\n{question}\n\nOpen Inbox to reply to its captured identity.\n"));
+        } else if let Some(error) = v.get("validation_error").and_then(|s| s.as_str()) {
+            text.push_str(&format!("## Response rejected\n{}\nNo rejected action was executed. Raw evidence retains the original response.",code(error,"text")));
+        } else if let Some(failure) = v.get("failure").and_then(|v| {
+            serde_json::from_value::<crate::provider_failure::Failure>(v.clone()).ok()
+        }) {
+            text.push_str(&format!("## Provider failure\n\n{failure}\n\nOpen Provider / Request details for the exact bounded diagnostic."));
+        } else {
+            let mut shown = false;
+            for key in [
+                "text", "message", "summary", "reason", "error", "result", "output", "response",
+                "note",
+            ] {
+                if let Some(body) = v.get(key).and_then(|v| v.as_str()) {
+                    text.push_str(&format!(
+                        "## {}\n\n{}\n",
+                        key.replace('_', " "),
+                        if matches!(key, "response" | "output" | "error" | "result") {
+                            code(body, "text")
+                        } else {
+                            super::safe_display(body)
+                        }
+                    ));
+                    shown = true;
+                }
+            }
+            if !shown {
+                text.push_str(&format!(
+                    "{}\n\nAdditional technical fields are available in Raw evidence.",
+                    card.summary
+                ));
+            }
+        }
+    } else {
+        text.push_str(&super::safe_display(&event.data));
+    }
+    if event.kind == "activity.title" {
+        text.push_str("\n\nAgent intent only; this does not establish execution or verification.");
+    }
+    text.push_str("\n\nRaw evidence preserves the full original record.");
+    text
+}
+pub(super) fn code(body: &str, language: &str) -> String {
+    let width = body
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0)
+        .max(2)
+        + 1;
+    let fence = "`".repeat(width);
+    format!("{fence}{language}\n{body}\n{fence}\n")
 }

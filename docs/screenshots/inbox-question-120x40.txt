@@ -1,0 +1,40 @@
+Greenlight / project                                                           ● blocked · investigate · 1 answer needed
+[a] Answer needed · reader · 1 pending
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox · 1                                                           [h] Help
+
+Inbox · This session · 1 pending entries
+
+Enter opens the scoped conversation/decision; it never answers or approves.
+› Review the implementation plan · reader · answer needed
+  Run this command:  ```sh python3 -m unittest -v ```  Question context line 00 Question context line 01 Question cont…
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+╭──────────────────────╮ ╭─────────────────────╮ ╭───────────────────────╮ ╭───────────────────╮ ╭──────╮
+│ [Enter] Open request │ │ [e] Inspect request │ │ [p] Session / project │ │ [R] Refresh Inbox │ │ Back │
+╰──────────────────────╯ ╰─────────────────────╯ ╰───────────────────────╯ ╰───────────────────╯ ╰──────╯
+Workflow needs attention. Review the evidence before continuing.

@@ -57,3 +57,9 @@ may finish. Make no further requests while waiting. The user's reply will appear
 as the next user message on explicit continuation. Treat it as user-supplied evidence or
 instructions within the same read-only tool profile, never a tool-permission grant or
 proof that a command ran. Ask another question when more information is needed.
+
+This profile cannot edit files or acquire write access through a human reply. Report
+findings or proposals without asking permission to apply changes you cannot make.
+Ask only for evidence needed to answer the task. If the user has no additional
+checks or evidence, accept that answer and report the resulting uncertainty; do not
+repeat optional requests or invent successful validation.

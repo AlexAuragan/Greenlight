@@ -125,7 +125,9 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), area);
         return;
     }
-    let reply_modal = app.composer_active() && app.replying_to_child() && !app.approval_visible();
+    let reply_modal = ((app.composer_active() && app.replying_to_child())
+        || app.compose.code.is_some())
+        && !app.approval_visible();
     let outer = Layout::vertical([
         Constraint::Length(4),
         Constraint::Min(
@@ -293,7 +295,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         if let Some(target) = app.questions.pending.first() {
             let row = ratatui::layout::Rect::new(outer[0].x, outer[0].y + 1, outer[0].width, 1);
             let text = format!(
-                "[4] Answer needed · {} · {} pending",
+                "[a] Answer needed · {} · {} pending",
                 safe_display(&target.job),
                 app.questions.pending.len()
             );
@@ -324,14 +326,77 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         if app.session().is_none() {
             continue;
         }
-        let width = action.label().len() as u16 + 1;
+        let compact = area.width < 70;
+        let label = match action {
+            shell::Action::Activity => "[1] Act",
+            shell::Action::Artifacts => "[2] Docs",
+            _ => "[3] Edits",
+        };
+        let width = if compact {
+            label.len() as u16 + 1
+        } else {
+            action.label().len() as u16 + 1
+        };
+        if compact {
+            let rect = ratatui::layout::Rect::new(x, outer[0].y + 2, width, 1);
+            frame.render_widget(
+                Paragraph::new(label).style(Style::default().fg(
+                    if app.view == view && app.details.page != Some(details::Page::Inbox) {
+                        theme::FOCUS
+                    } else {
+                        theme::TEXT
+                    },
+                )),
+                rect,
+            );
+            app.shell.hit(rect, action);
+            x += width;
+            continue;
+        }
         shell::tab(
             frame,
             app,
             ratatui::layout::Rect::new(x, outer[0].y + 2, width, 1),
             action,
-            app.view == view,
+            app.view == view && app.details.page != Some(details::Page::Inbox),
         );
+        x += width;
+    }
+    if app.session().is_some() {
+        x += 1;
+        let count = app.inbox.pending_count();
+        let label = if area.width < 70 {
+            "[4] Inbox".into()
+        } else {
+            format!(
+                "[4] Inbox{} · {}{}",
+                if app.inbox.project { " (project)" } else { "" },
+                count,
+                if app.inbox.availability_unknown() {
+                    "+?"
+                } else {
+                    ""
+                }
+            )
+        };
+        let width = label.len() as u16 + 1;
+        let rect = ratatui::layout::Rect::new(
+            x,
+            outer[0].y + 2,
+            width.min(outer[0].right().saturating_sub(x)),
+            1,
+        );
+        frame.render_widget(
+            Paragraph::new(label).style(Style::default().fg(
+                if app.details.page == Some(details::Page::Inbox) {
+                    theme::FOCUS
+                } else {
+                    theme::TEXT
+                },
+            )),
+            rect,
+        );
+        app.shell.hit(rect, shell::Action::Inbox);
         x += width;
     }
     let header_actions = app.header_actions();
@@ -388,10 +453,12 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         navigation::draw(frame, app, columns[0]);
     }
     if overlay && app.details.page != Some(details::Page::Workspaces) {
-        app.shell
-            .hits
-            .borrow_mut()
-            .retain(|hit| hit.action == shell::Action::AnswerPending);
+        app.shell.hits.borrow_mut().retain(|hit| {
+            matches!(
+                hit.action,
+                shell::Action::AnswerPending | shell::Action::Inbox | shell::Action::Help
+            )
+        });
     }
     if let Some(prompt) = app
         .approval
@@ -827,7 +894,11 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
             .title(" Conversation · Esc postpones ");
         let inside = block.inner(popup);
         frame.render_widget(block, popup);
-        let panels = Layout::vertical([Constraint::Min(1), Constraint::Length(4)]).split(inside);
+        let panels = Layout::vertical([
+            Constraint::Min(1),
+            Constraint::Length(if area.height < 18 { 2 } else { 4 }),
+        ])
+        .split(inside);
         compose::draw_composer(frame, app, panels[0]);
         panels[1]
     } else {
@@ -859,7 +930,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         shell::button(
             frame,
             app,
-            ratatui::layout::Rect::new(x, footer.y, width, 3),
+            ratatui::layout::Rect::new(x, footer.y, width, footer.height.saturating_sub(1).min(3)),
             action,
             app.shell.actions_focus && app.shell.action_index == index,
         );
@@ -867,7 +938,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
     }
     frame.render_widget(
         Paragraph::new(inline_display(&app.notice)).style(Style::default().fg(theme::MUTED)),
-        ratatui::layout::Rect::new(footer.x, footer.y + 3, footer.width, 1),
+        ratatui::layout::Rect::new(footer.x, footer.bottom().saturating_sub(1), footer.width, 1),
     );
 }
 

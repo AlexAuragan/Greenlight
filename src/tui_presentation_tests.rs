@@ -58,7 +58,7 @@ fn fixture() -> (tempfile::TempDir, Store, Session, App, i64) {
     app.refresh(&store).unwrap();
     (root, store, session, app, report)
 }
-fn screen(app: &mut App, w: u16, h: u16, name: &str) -> Buffer {
+pub(super) fn screen(app: &mut App, w: u16, h: u16, name: &str) -> Buffer {
     app.viewport = (w, h);
     let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
     terminal.draw(|f| view::draw(f, app)).unwrap();
@@ -355,7 +355,7 @@ fn every_tab_stop_has_one_visible_focus_marker_and_fill() {
         app.shell.menu_index = app
             .more_actions()
             .iter()
-            .position(|a| *a == shell::Action::Activity)
+            .position(|a| *a == shell::Action::Inbox)
             .unwrap();
         let menu = screen(&mut app, w, h, "focus-cycle");
         assert_eq!(
@@ -1085,7 +1085,7 @@ fn footer_shortcuts_work_and_active_overview_is_distinct_from_keyboard_focus() {
         let buffer = screen(&mut app, w, h, "overview-active");
         let output = text(&buffer);
         assert!(output.contains("[s] Overview"));
-        assert!(output.contains("╔"));
+        assert!(!output.contains("╔"));
         assert!(!buffer.content.iter().any(|c| c.bg == theme::FOCUS));
         if w >= 80 {
             for label in ["[o] Read final report", "[3] Review edits", "[.] More"] {
@@ -1101,8 +1101,8 @@ fn footer_shortcuts_work_and_active_overview_is_distinct_from_keyboard_focus() {
                     .map(|x| &row[unicode_width::UnicodeWidthStr::width(&line[..x])])
             })
             .unwrap();
-        assert_eq!(cell.fg, theme::FOCUS);
-        assert!(cell.modifier.contains(Modifier::BOLD));
+        assert_eq!(cell.fg, theme::TEXT);
+        assert!(!cell.modifier.contains(Modifier::BOLD));
         assert_eq!(cell.bg, theme::PANEL);
     }
     app.viewport = (80, 24);
@@ -1481,7 +1481,7 @@ fn running_output_uses_two_thirds_and_activity_rows_keep_step_inline() {
     let buffer = screen(&mut app, 120, 36, "running-output-columns");
     let output = text(&buffer);
     assert!(
-        output.contains("implement · Tool · read · returned"),
+        output.contains("implement") && output.contains("1 calls"),
         "{output}"
     );
     assert!(
@@ -1495,16 +1495,20 @@ fn running_output_uses_two_thirds_and_activity_rows_keep_step_inline() {
         .iter()
         .find(|line| line.contains("Live model output"))
         .unwrap();
-    assert!(top.contains("Activity"));
+    assert!(top.contains("Progress"));
     let body = lines
         .iter()
         .find(|line| line.contains("MODEL_OUTPUT_00"))
         .unwrap();
     let x = unicode_width::UnicodeWidthStr::width(&body[..body.find("MODEL_OUTPUT_00").unwrap()]);
     assert!((40..=42).contains(&x), "output starts at {x}");
+    app.activate(shell::Action::ExpandProgress, root.path(), &store)
+        .unwrap();
+    let expanded = text(&screen(&mut app, 120, 36, "running-progress-expanded"));
+    let lines: Vec<_> = expanded.lines().collect();
     let y = lines
         .iter()
-        .position(|line| line.contains("implement · Tool · read"))
+        .position(|line| line.contains("Tool · read"))
         .unwrap() as u16;
     for kind in [
         MouseEventKind::Down(MouseButton::Left),
@@ -1542,7 +1546,7 @@ fn running_output_stacks_on_narrow_screens_and_expands_without_nested_panes() {
         assert!(output.contains("MODEL_OUTPUT_19"), "{w}x{h}: {output}");
         let activity = output
             .lines()
-            .position(|line| line.contains("Activity ·"))
+            .position(|line| line.contains("Progress ·"))
             .unwrap();
         let live = output
             .lines()
@@ -1558,7 +1562,7 @@ fn running_output_stacks_on_narrow_screens_and_expands_without_nested_panes() {
     app.shell.preview = false;
     let output = text(&screen(&mut app, 120, 36, "running-output-hidden"));
     assert!(!output.contains("MODEL_OUTPUT_00"));
-    assert!(output.contains("Tool · read · returned"));
+    assert!(output.contains("Progress") && output.contains("implement"));
     for (w, h) in [(0, 0), (1, 1), (20, 8)] {
         screen(&mut app, w, h, "running-output-tiny");
     }
@@ -1576,4 +1580,73 @@ fn running_output_never_displays_another_sessions_stream() {
     assert!(
         !text(&screen(&mut app, 120, 36, "running-output-other-session")).contains("MODEL_OUTPUT_")
     );
+}
+
+#[test]
+fn typed_rejection_hides_protocol_payload_but_keeps_exact_raw_evidence() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let session = store.create("demo", "Goal", "review").unwrap();
+    let body = serde_json::json!({"job":"reader","validation_error":"unknown action read", "response":"REJECTED ORIGINAL", "messages":[{"role":"system","content":"SYSTEM PROMPT MUST STAY IN RAW"}]}).to_string();
+    store
+        .event(&session, Some("review"), "parallel.child-turn", &body)
+        .unwrap();
+    let mut app = App::new(Some(&session.id));
+    app.refresh(&store).unwrap();
+    app.progress.raw = true;
+    app.open_selection(root.path(), &store).unwrap();
+    assert!(app.detail().contains("unknown action read"));
+    assert!(!app.detail().contains("SYSTEM PROMPT MUST STAY IN RAW"));
+    for (w, h) in [(80, 24), (120, 40), (40, 14)] {
+        screen(&mut app, w, h, "typed-response-error");
+    }
+    app.activate(shell::Action::RawEvidence, root.path(), &store)
+        .unwrap();
+    assert!(app
+        .context_detail
+        .as_ref()
+        .unwrap()
+        .contains("SYSTEM PROMPT MUST STAY IN RAW"));
+    assert!(app.runner.is_none() && app.manager_job.is_none());
+}
+
+#[test]
+fn attention_initial_focus_is_real_and_escape_dismisses_in_one_press() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let mut session = store.create("demo", "Goal", "review").unwrap();
+    store
+        .event(
+            &session,
+            Some("review"),
+            "step.blocked",
+            "Recorded verification failed",
+        )
+        .unwrap();
+    session.status = "blocked".into();
+    store.save(&session).unwrap();
+    let mut app = App::new(Some(&session.id));
+    app.refresh(&store).unwrap();
+    assert!(app.shell.actions_focus);
+    assert_eq!(
+        app.shell_actions()[app.shell.action_index],
+        shell::Action::InspectAttention
+    );
+    for (w, h) in [(80, 24), (120, 40), (40, 14)] {
+        let buffer = screen(&mut app, w, h, "attention-initial-focus");
+        assert_eq!(
+            buffer.content.iter().filter(|c| c.symbol() == "›").count(),
+            1
+        );
+    }
+    let before = store.history(&session).unwrap();
+    app.on_key(
+        KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
+        root.path(),
+        &store,
+    )
+    .unwrap();
+    assert!(app.diagnostic.is_none());
+    assert_eq!(store.history(&session).unwrap(), before);
+    assert!(app.runner.is_none());
 }

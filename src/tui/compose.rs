@@ -17,6 +17,16 @@ pub(super) struct ReviewerTarget {
     pub question: Option<crate::child_agent::Question>,
 }
 pub(super) type Scope = (Option<String>, Option<String>, Mode);
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct ChatMessage {
+    pub user: bool,
+    pub text: String,
+    pub status: String,
+}
+pub(super) struct CodePicker {
+    pub blocks: Vec<String>,
+    pub index: usize,
+}
 #[derive(Default)]
 pub(super) struct Composer {
     pub mode: Mode,
@@ -27,8 +37,90 @@ pub(super) struct Composer {
     pub creation_goal: String,
     pub creation_workflow: String,
     pub last_instruction: Option<(Scope, String)>,
+    pub chat: Option<(String, String)>,
+    pub code: Option<CodePicker>,
+    pub show_history: bool,
 }
 impl App {
+    pub(super) fn capture_child_chat(
+        &mut self,
+        store: &Store,
+        session: &Session,
+        target: &ReviewerTarget,
+    ) -> Result<()> {
+        let Some(question) = &target.question else {
+            self.compose.chat = None;
+            return Ok(());
+        };
+        let history = store.history(session)?;
+        let applied = history
+            .iter()
+            .filter(|e| e.2 == "parallel.child-answer-applied")
+            .filter_map(|e| serde_json::from_str::<serde_json::Value>(&e.3).ok())
+            .filter_map(|v| v["event"].as_i64())
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut messages = Vec::new();
+        for (id, _, kind, raw) in &history {
+            let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
+                continue;
+            };
+            if v["job"] != target.job || v["attempt"].as_str() != target.attempt.as_deref() {
+                continue;
+            }
+            if kind == "parallel.child-question" {
+                if let Some(text) = v["question"]["text"].as_str() {
+                    messages.push(ChatMessage {
+                        user: false,
+                        text: text.into(),
+                        status: if v["question"]["id"] == question.id {
+                            "Awaiting your answer"
+                        } else {
+                            "Earlier question"
+                        }
+                        .into(),
+                    });
+                }
+            } else if kind == "parallel.child-answer" {
+                if let Some(text) = v["message"].as_str() {
+                    messages.push(ChatMessage {
+                        user: true,
+                        text: text.into(),
+                        status: if applied.contains(id) {
+                            "Delivered · user-supplied evidence"
+                        } else {
+                            "Saved · awaiting delivery"
+                        }
+                        .into(),
+                    });
+                }
+            }
+        }
+        if messages
+            .last()
+            .is_none_or(|m| m.user || m.text != question.text)
+        {
+            messages.push(ChatMessage {
+                user: false,
+                text: question.text.clone(),
+                status: "Awaiting your answer".into(),
+            });
+        }
+        let mut omitted = false;
+        while messages.len() > 1
+            && (messages.len() > 9
+                || messages.iter().map(|m| m.text.len()).sum::<usize>() > 64 * 1024)
+        {
+            messages.remove(0);
+            omitted = true;
+        }
+        if omitted {
+            messages.insert(0,ChatMessage{user:false,text:"Earlier exchanges omitted from this preview. Child conversation/dump retains the full record.".into(),status:"Preview limit".into()});
+        }
+        self.compose.chat = Some((question.id.clone(), serde_json::to_string(&messages)?));
+        self.compose.code = None;
+        self.compose.show_history = false;
+        Ok(())
+    }
     pub(super) fn opened_child_question(&self) -> Option<(&str, &crate::child_agent::Question)> {
         if self.composer_active() && self.replying_to_child() {
             let target = self.compose.reviewer_targets.get(&self.compose.scope)?;
@@ -275,6 +367,10 @@ pub(super) fn draw_composer(frame: &mut Frame, app: &App, area: ratatui::layout:
     if area.height == 0 {
         return;
     }
+    if app.compose.code.is_some() {
+        draw_code_picker(frame, app, area);
+        return;
+    }
     if app.replying_to_child() {
         draw_child_reply(frame, app, area);
         return;
@@ -380,31 +476,136 @@ pub(super) fn draw_child_question(
     question: &crate::child_agent::Question,
     status: &str,
 ) {
+    let history = app.composer_active()
+        && app.compose.show_history
+        && app
+            .compose
+            .chat
+            .as_ref()
+            .is_some_and(|(id, _)| id == &question.id);
     reader::draw_document(
         frame,
         app,
         reader::Document {
-            tag: format!("child-question:{}", question.id),
-            source: &question.text,
+            tag: format!(
+                "{}:{}",
+                if app.composer_active()
+                    && app.compose.show_history
+                    && app
+                        .compose
+                        .chat
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == &question.id)
+                {
+                    "chat"
+                } else {
+                    "child-question"
+                },
+                question.id
+            ),
+            source: if app.composer_active() && app.compose.show_history {
+                app.compose
+                    .chat
+                    .as_ref()
+                    .filter(|(id, _)| id == &question.id)
+                    .map(|(_, body)| body.as_str())
+                    .unwrap_or(&question.text)
+            } else {
+                &question.text
+            },
             markdown: true,
-            headers: vec![
-                Line::styled(
-                    format!("[A] Assistant · {}", super::safe_display(child)),
-                    Style::default()
-                        .fg(theme::TEXT)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Line::styled(status.to_owned(), Style::default().fg(theme::ATTENTION)),
-                Line::default(),
-            ],
+            headers: if history {
+                Vec::new()
+            } else {
+                vec![
+                    Line::styled(
+                        format!("[A] Assistant · {}", super::safe_display(child)),
+                        Style::default()
+                            .fg(theme::TEXT)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Line::styled(status.to_owned(), Style::default().fg(theme::ATTENTION)),
+                    Line::default(),
+                ]
+            },
         },
         Block::default()
             .borders(Borders::ALL)
             .border_type(ratatui::widgets::BorderType::Rounded)
             .border_style(Style::default().fg(theme::BORDER))
-            .title(" Question · PgUp/PgDn scroll "),
+            .title(if history {
+                " Conversation history · PgUp/PgDn scroll "
+            } else {
+                " Question · PgUp/PgDn scroll "
+            }),
         area,
     );
+}
+pub(super) fn draw_code_picker(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
+    if let Some(picker) = &app.compose.code {
+        let rows = Layout::vertical([
+            Constraint::Length(2),
+            Constraint::Length((picker.blocks.len() as u16).min(5)),
+            Constraint::Min(1),
+        ])
+        .split(area);
+        frame.render_widget(
+            Paragraph::new(
+                "Copy code · ↑/↓ chooses the exact marked block\nCopying/saving never executes it.",
+            ),
+            rows[0],
+        );
+        let items = picker
+            .blocks
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                ListItem::new(format!(
+                    "{} · {}",
+                    i + 1,
+                    super::view::fit(
+                        b.lines().next().unwrap_or(""),
+                        area.width.saturating_sub(6) as usize
+                    )
+                ))
+            })
+            .collect::<Vec<_>>();
+        let mut state = ListState::default().with_selected(Some(picker.index));
+        frame.render_stateful_widget(
+            List::new(items)
+                .highlight_symbol("› ")
+                .highlight_style(Style::default().fg(theme::FOCUS)),
+            rows[1],
+            &mut state,
+        );
+        let offset = state.offset();
+        for row in 0..rows[1].height as usize {
+            let index = offset + row;
+            if index < picker.blocks.len() {
+                app.shell.hit(
+                    ratatui::layout::Rect::new(rows[1].x, rows[1].y + row as u16, rows[1].width, 1),
+                    shell::Action::CodeRow(index),
+                );
+            }
+        }
+        let text = picker
+            .blocks
+            .get(picker.index)
+            .map(|s| s.as_str())
+            .unwrap_or("");
+        reader::draw_document(
+            frame,
+            app,
+            reader::Document {
+                tag: format!("code-picker:{}", picker.index),
+                source: text,
+                markdown: false,
+                headers: Vec::new(),
+            },
+            Block::bordered().title(" Exact code / command text "),
+            rows[2],
+        );
+    }
 }
 fn draw_child_reply(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     let Some(target) = app.compose.reviewer_targets.get(&app.compose.scope) else {
@@ -417,22 +618,38 @@ fn draw_child_reply(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length((area.height / 3).clamp(3, 10)),
-        Constraint::Length(1),
+        Constraint::Length(if app.viewport.1 < 18 { 0 } else { 1 }),
     ])
     .split(area);
-    let heading = Layout::horizontal([Constraint::Min(1), Constraint::Length(10)]).split(rows[0]);
+    let heading = Layout::horizontal([Constraint::Min(0), Constraint::Length(37.min(area.width))])
+        .split(rows[0]);
     frame.render_widget(
-        Paragraph::new("Reply to this child · permissions stay separate")
+        Paragraph::new("Reply · permissions stay separate")
             .style(Style::default().fg(theme::MUTED)),
         heading[0],
     );
-    shell::button(
-        frame,
-        app,
-        heading[1],
+    let tools = Layout::horizontal([
+        Constraint::Length(14),
+        Constraint::Length(13),
+        Constraint::Min(1),
+    ])
+    .split(heading[1]);
+    for (index, action) in [
+        shell::Action::ChatHistory,
+        shell::Action::SaveText,
         shell::Action::Help,
-        app.shell.actions_focus && app.shell.action_index == app.footer_actions().len(),
-    );
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        shell::button(
+            frame,
+            app,
+            tools[index],
+            action,
+            app.shell.actions_focus && app.shell.action_index == app.footer_actions().len() + index,
+        );
+    }
     draw_child_question(
         frame,
         app,
@@ -537,7 +754,11 @@ pub(super) fn draw_creation(frame: &mut Frame, app: &App, area: ratatui::layout:
                 Line::from(w.title.clone()),
                 Line::styled(
                     if w.error.is_some() {
-                        "Unavailable · inspect configuration".into()
+                        if w.child_only {
+                            "Reusable child definition · choose its parent".into()
+                        } else {
+                            "Unavailable · inspect configuration".into()
+                        }
                     } else {
                         w.summary.clone()
                     },
@@ -1147,6 +1368,33 @@ mod tests {
         app.diagnostic_attention = true;
         app.shell.more = true;
         assert!(app.more_actions().contains(&shell::Action::Reviewers));
+        for (kind, body) in [
+            (
+                "parallel.child-question",
+                serde_json::json!({"job":"reader","attempt":cp.attempt,"question":{"id":"earlier","text":"Can you check the tests?"}}),
+            ),
+            (
+                "parallel.child-answer",
+                serde_json::json!({"job":"reader","attempt":cp.attempt,"message":"Earlier tests passed locally."}),
+            ),
+            (
+                "parallel.child-question",
+                serde_json::json!({"job":"sibling","attempt":cp.attempt,"question":{"id":"other","text":"SIBLING MUST NOT LEAK"}}),
+            ),
+            (
+                "parallel.child-question",
+                serde_json::json!({"job":"reader","attempt":cp.attempt,"question":{"id":"question-one","text":question_text}}),
+            ),
+        ] {
+            store
+                .event(
+                    &blocked,
+                    Some(&blocked.current_step),
+                    kind,
+                    &body.to_string(),
+                )
+                .unwrap();
+        }
         let before = store.history(&blocked).unwrap().len();
         app.on_key(
             KeyEvent::new(KeyCode::Char('B'), KeyModifiers::NONE),
@@ -1168,13 +1416,60 @@ mod tests {
         assert!(!reader.contains("Question ID:"));
         assert_eq!(app.export_snapshot().unwrap().text, question_text);
         app.back_run_details(&store);
+        app.activate(shell::Action::Inbox, root.path(), &store)
+            .unwrap();
+        assert_eq!(app.inbox.pending_count(), 1);
+        assert!(app
+            .inbox
+            .item()
+            .unwrap()
+            .body
+            .contains("python3 -m unittest"));
+        for (w, h) in [(80, 24), (120, 40), (40, 14)] {
+            crate::tui::presentation_tests::screen(&mut app, w, h, "inbox-question");
+        }
+        app.activate(shell::Action::InboxOpen, root.path(), &store)
+            .unwrap();
+        assert!(app.composer_active());
+        assert!(app.diagnostic.is_none());
+        app.close_surface(&store).unwrap();
         // Enter/click on an unanswered child goes directly to its reply modal.
+        app.open_run_details(details::Page::Reviewers, &store);
         app.activate(shell::Action::OpenReviewer, root.path(), &store)
             .unwrap();
         assert!(app.replying_to_child());
         assert!(app
             .footer_actions()
             .contains(&shell::Action::SendChildReply));
+        for (w, h) in [(80, 24), (120, 40), (40, 14)] {
+            crate::tui::presentation_tests::screen(&mut app, w, h, "child-conversation");
+        }
+        let messages: Vec<ChatMessage> =
+            serde_json::from_str(&app.compose.chat.as_ref().unwrap().1).unwrap();
+        assert!(messages.iter().any(|m| m.user
+            && m.text == "Earlier tests passed locally."
+            && m.status.starts_with("Saved")));
+        assert!(!messages
+            .iter()
+            .any(|m| m.text.contains("SIBLING MUST NOT LEAK")));
+        app.activate(shell::Action::ChatHistory, root.path(), &store)
+            .unwrap();
+        for (w, h) in [(80, 24), (120, 40), (40, 14)] {
+            crate::tui::presentation_tests::screen(&mut app, w, h, "child-message-history");
+        }
+        app.activate(shell::Action::ChatHistory, root.path(), &store)
+            .unwrap();
+        app.activate(shell::Action::CopyCode, root.path(), &store)
+            .unwrap();
+        assert_eq!(
+            app.compose.code.as_ref().unwrap().blocks,
+            vec!["python3 -m unittest -v\n"]
+        );
+        for (w, h) in [(80, 24), (120, 40), (40, 14)] {
+            crate::tui::presentation_tests::screen(&mut app, w, h, "child-code-copy");
+        }
+        app.activate(shell::Action::CloseCode, root.path(), &store)
+            .unwrap();
         app.composer = "Keep this unsent draft".into();
         let before_dismiss = store.history(&blocked).unwrap().len();
         // Help closes independently; it neither sends nor dismisses the reply.
@@ -1200,7 +1495,7 @@ mod tests {
         assert_eq!(app.composer, "Keep this unsent draft");
         assert_eq!(store.history(&blocked).unwrap().len(), before_dismiss);
         app.on_key(
-            KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
             root.path(),
             &store,
         )
@@ -1244,6 +1539,7 @@ mod tests {
             .history(&s)
             .unwrap()
             .into_iter()
+            .rev()
             .find(|e| e.2 == "parallel.child-answer")
             .unwrap();
         let body: serde_json::Value = serde_json::from_str(&event.3).unwrap();
@@ -1271,7 +1567,7 @@ mod tests {
                 .iter()
                 .filter(|e| e.2 == "parallel.child-answer")
                 .count(),
-            1
+            2
         );
         assert!(!store
             .history(&s)

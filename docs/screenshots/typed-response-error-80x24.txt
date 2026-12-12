@@ -1,0 +1,23 @@
+Greenlight / project                                            ● ready · review
+
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox · 0
+                                         [f] Sessions    [c] Details  [h] Help
+╭ Activity card · Enter returns ───────────────────────────────────────────────╮
+│Recorded error · inspect the exact diagnostic below                           │
+│                                                                              │
+│▍ Child progress                                                              │
+│                                                                              │
+│Stage: review                                                                 │
+│                                                                              │
+│Child: reader                                                                 │
+│                                                                              │
+│                                                                              │
+│▍ Response rejected                                                           │
+│  Code · text                                                                 │
+│  unknown action read                                                         │
+│                                                                              │
+│No rejected action was executed. Raw evidence retains the original response.  │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭───────────────────────╮ ╭─────────────╮ ╭──────────╮
+│ [Enter] Open selected │ │ [i] Compose │ │ [.] More │
+╰───────────────────────╯ ╰─────────────╯ ╰──────────╯

@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+pub(crate) const INPUT_CHANGED:&str="Workspace, workflow or recorded inputs changed since this request. Saved messages retained; start a fresh attempt instead.";
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub enum Frame {
     #[default]
@@ -386,7 +388,7 @@ impl Engine {
             || cp.step != s.current_step
             || cp.fingerprint != self.continuation_fingerprint(s)?
         {
-            bail!("Workspace, workflow or recorded inputs changed since this request. Saved messages retained; start a fresh attempt instead.");
+            bail!(INPUT_CHANGED);
         }
         if cp.purpose != "manager"
             && cp.attempt.as_deref()

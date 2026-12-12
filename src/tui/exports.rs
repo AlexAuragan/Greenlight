@@ -110,11 +110,15 @@ impl App {
         Ok(Snapshot { label, text })
     }
     pub(super) fn start_copy(&mut self) {
+        let source = self.export_snapshot();
+        self.copy_snapshot(source);
+    }
+    pub(super) fn copy_snapshot(&mut self, source: Result<Snapshot>) {
         if self.copy_job.is_some() {
             self.notice = "A clipboard request is already running.".into();
             return;
         }
-        match self.export_snapshot() {
+        match source {
             Ok(snapshot) => {
                 let (tx, rx) = mpsc::channel();
                 self.copy_job = Some(rx);
@@ -143,7 +147,11 @@ impl App {
                 self.copy_job = None;
                 match result {
                     Ok(message) => self.notice = message,
-                    Err(error) => self.raise_diagnostic(error),
+                    Err(error) => {
+                        self.notice = format!(
+                        "{error} · [w] Save text provides a file fallback; nothing was executed."
+                    )
+                    }
                 }
             }
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -430,5 +438,91 @@ mod tests {
         let path = std::fs::read_to_string(output.with_extension("path")).unwrap();
         assert!(!Path::new(&path).exists());
         assert!(snapshot.text.starts_with("original"));
+    }
+}
+
+/// Only explicit Markdown code spans/blocks are copy targets. Never infer a command.
+pub(super) fn code_blocks(source: &str) -> Vec<String> {
+    let mut blocks = Vec::new();
+    let mut fence = 0;
+    let mut body = String::new();
+    for line in source.split_inclusive('\n') {
+        let trimmed = line.trim();
+        let ticks = trimmed.bytes().take_while(|b| *b == b'`').count();
+        if fence > 0 {
+            if ticks >= fence && trimmed.bytes().all(|b| b == b'`') {
+                if !body.is_empty() {
+                    blocks.push(std::mem::take(&mut body));
+                }
+                fence = 0;
+            } else {
+                body.push_str(line);
+            }
+        } else if ticks >= 3 {
+            fence = ticks;
+        } else {
+            let mut rest = line;
+            while let Some(start) = rest.find('`') {
+                let content = &rest[start + 1..];
+                let Some(end) = content.find('`') else { break };
+                if end > 0 {
+                    blocks.push(content[..end].into());
+                }
+                rest = &content[end + 1..];
+                if blocks.len() >= 32 {
+                    break;
+                }
+            }
+        }
+        if blocks.len() >= 32 {
+            break;
+        }
+    }
+    blocks
+}
+
+#[cfg(test)]
+mod code_tests {
+    use super::*;
+    #[test]
+    fn copies_only_explicit_code_preserving_lines_and_never_guesses_commands() {
+        let source = "Please run `cargo test` then:\n````sh\nprintf '```'\necho done\n````\nUnclosed `not a command\n";
+        assert_eq!(
+            code_blocks(source),
+            vec!["cargo test", "printf '```'\necho done\n"]
+        );
+        assert!(code_blocks("Run rm -rf something").is_empty());
+        assert!(code_blocks("```sh\nunclosed").is_empty());
+        assert_eq!(code_blocks(&"`x` ".repeat(100)).len(), 32);
+    }
+    #[test]
+    fn save_selected_code_writes_exact_private_snapshot_without_running_or_replying() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let session = store.create("demo", "Goal", "work").unwrap();
+        let mut app = App::new(Some(&session.id));
+        app.refresh(&store).unwrap();
+        let body = "printf should-not-execute\n";
+        app.compose.code = Some(compose::CodePicker {
+            blocks: vec![body.into()],
+            index: 0,
+        });
+        let before = store.history(&session).unwrap();
+        app.activate(shell::Action::SaveText, root.path(), &store)
+            .unwrap();
+        let saved = std::fs::read_dir(store.directory.join("blobs"))
+            .unwrap()
+            .filter_map(Result::ok)
+            .find(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("text-export-")
+            })
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(saved.path()).unwrap(), body);
+        assert_eq!(store.history(&session).unwrap(), before);
+        assert!(app.runner.is_none() && app.manager_job.is_none());
+        assert!(app.compose.code.is_some());
     }
 }

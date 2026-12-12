@@ -1,7 +1,7 @@
 Greenlight / bar-project                                   ● Finished · evaluate
 
-[1] Activity  [2] Artifacts [3] Edits    [f] Sessions    [c] Details  [h] Help
-
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox · 0
+                                         [f] Sessions    [c] Details  [h] Help
 Artifacts · 12 saved
 
 ▸ baseline.md                                        baseline              39 B

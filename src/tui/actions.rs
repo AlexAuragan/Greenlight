@@ -3,6 +3,22 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
+    ChatHistory,
+    CopyCode,
+    CopySelectedCode,
+    CloseCode,
+    SaveText,
+    Inbox,
+    InboxOpen,
+    InboxEvidence,
+    InboxScope,
+    RefreshInbox,
+    InboxRow(usize),
+    RawEvidence,
+    RawEvents,
+    ExpandProgress,
+    ProgressRow(usize),
+    CodeRow(usize),
     AnswerPending,
     Workspaces,
     RefreshWorkspaces,
@@ -230,7 +246,36 @@ macro_rules! binding {
 }
 
 pub(super) const BINDINGS: &[Binding] = &[
-    binding!(AnswerPending, '4', "Answer question"),
+    binding!(ChatHistory, 'b', "History"),
+    binding!(CopyCode, 'c', "Copy code"),
+    binding!(SaveText, 'w', "Save text"),
+    Binding {
+        action: Action::CopySelectedCode,
+        key: KeyCode::Enter,
+        label: "[Enter] Copy",
+    },
+    Binding {
+        action: Action::CloseCode,
+        key: KeyCode::Esc,
+        label: "[Esc] Back",
+    },
+    binding!(RawEvidence, 'z', "Raw evidence"),
+    binding!(RawEvents, 'v', "Progress / raw events"),
+    Binding {
+        action: Action::ExpandProgress,
+        key: KeyCode::Char(' '),
+        label: "[Space] Expand records",
+    },
+    binding!(Inbox, '4', "Inbox"),
+    binding!(AnswerPending, 'a', "Answer next question"),
+    binding!(InboxScope, 'p', "Session / project"),
+    binding!(RefreshInbox, 'R', "Refresh Inbox"),
+    binding!(InboxEvidence, 'e', "Inspect request"),
+    Binding {
+        action: Action::InboxOpen,
+        key: KeyCode::Enter,
+        label: "[Enter] Open request",
+    },
     binding!(Workspaces, 'w', "Workspaces"),
     binding!(RefreshWorkspaces, 'R', "Refresh"),
     Binding {
@@ -438,6 +483,8 @@ impl App {
             self.inspect_blocker();
         } else if self.focus == Focus::Detail {
             self.focus_left();
+        } else if self.view == View::Conversation && self.grouped_activity() {
+            self.progress_open(store)?;
         } else if self.focus == Focus::Sessions {
             self.open_candidate(store)?;
         } else {

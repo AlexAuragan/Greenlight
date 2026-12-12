@@ -269,7 +269,7 @@ pub fn render(source: &str) -> Text<'static> {
             } else {
                 result.push(Line::styled(
                     format!("  {line}"),
-                    Style::default().fg(Color::LightGreen),
+                    Style::default().fg(Color::Rgb(229, 231, 235)),
                 ));
             }
             index += 1;

@@ -28,6 +28,7 @@ struct FrameKey {
 }
 struct Job {
     diff: bool,
+    chat: bool,
     key: FrameKey,
     source: Arc<str>,
     markdown: bool,
@@ -52,7 +53,7 @@ fn prepare(job: Job, cached: &mut Option<CachedDocument>) -> Prepared {
         .as_ref()
         .is_none_or(|c| c.revision != job.key.revision)
     {
-        let mut text = document_text(&job.source, job.markdown, job.diff);
+        let mut text = document_text(&job.source, job.markdown, job.diff, job.chat);
         text.lines.splice(0..0, job.headers);
         *cached = Some(CachedDocument {
             revision: job.key.revision,
@@ -146,7 +147,41 @@ pub(super) fn draw_diff_document(
 ) {
     draw_formatted(frame, app, document, block, area, true);
 }
-fn document_text(source: &str, markdown: bool, diff: bool) -> Text<'static> {
+fn document_text(source: &str, markdown: bool, diff: bool, chat: bool) -> Text<'static> {
+    if chat {
+        if let Ok(messages) = serde_json::from_str::<Vec<compose::ChatMessage>>(source) {
+            let mut lines = Vec::new();
+            for message in messages {
+                let color = if message.user {
+                    theme::USER
+                } else {
+                    theme::TEXT
+                };
+                lines.push(Line::styled(
+                    format!(
+                        "╭ {} · {}",
+                        if message.user {
+                            "[U] You"
+                        } else {
+                            "[A] Assistant"
+                        },
+                        message.status
+                    ),
+                    Style::default().fg(color).add_modifier(Modifier::BOLD),
+                ));
+                for mut line in crate::markdown::render(&message.text).lines {
+                    line.style = line.style.fg(color);
+                    lines.push(line);
+                }
+                lines.push(Line::styled(
+                    "╰────────────────────",
+                    Style::default().fg(theme::BORDER),
+                ));
+                lines.push(Line::default());
+            }
+            return Text::from(lines);
+        }
+    }
     let mut text = if markdown {
         crate::markdown::render(source)
     } else {
@@ -190,7 +225,12 @@ fn draw_formatted(
     if document.source.len() <= INLINE_BYTES
         && document.source.split('\n').take(INLINE_LINES + 1).count() <= INLINE_LINES
     {
-        let mut text = document_text(document.source, document.markdown, diff);
+        let mut text = document_text(
+            document.source,
+            document.markdown,
+            diff,
+            document.tag.starts_with("chat:"),
+        );
         text.lines.splice(0..0, document.headers);
         draw_scrolled(
             frame,
@@ -269,6 +309,7 @@ fn draw_formatted(
     app.rendered_scroll.set(None);
     if state.sent != Some(key) && !state.failed {
         let job = Job {
+            chat: state.tag.starts_with("chat:"),
             diff: state.diff,
             key,
             source: state.source.as_ref().unwrap().clone(),
@@ -391,6 +432,7 @@ mod tests {
         for (markdown, diff) in [(true, false), (false, false), (false, true)] {
             for width in [20, 60, 100] {
                 let job = Job {
+                    chat: false,
                     diff,
                     key: FrameKey {
                         revision: 1,
@@ -403,7 +445,7 @@ mod tests {
                     headers: vec![Line::raw("Header")],
                 };
                 let result = prepare(job, &mut None);
-                let mut text = document_text(&source, markdown, diff);
+                let mut text = document_text(&source, markdown, diff, false);
                 text.lines.insert(0, Line::raw("Header"));
                 let paragraph = Paragraph::new(text).wrap(Wrap { trim: false });
                 let maximum = paragraph
@@ -426,6 +468,7 @@ mod tests {
         assert!(bounded.len() > crate::markdown::MAX_BYTES);
         let result = prepare(
             Job {
+                chat: false,
                 diff: false,
                 key: FrameKey {
                     revision: 1,
