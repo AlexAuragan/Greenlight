@@ -1,6 +1,6 @@
 # GL-022 report/completion comparison
 
-Status: first smoke and three-repetition user-run qwen3.5:9b comparisons reviewed, 2026-12-12. Production behavior is unchanged. Phase-guided YAML is selected for the next engine integration/acceptance slice; broader comparisons remain open.
+Status: first smoke and three-repetition user-run qwen3.5:9b comparisons reviewed, 2026-12-12. Phase-guided YAML is integrated for child requests on the unmerged feature branch; engine acceptance passes. Broader model/task comparisons remain open.
 
 The supplied Qwen trace repeatedly combined an artifact and finish action even after receiving the exact rejection. Scoped diagnostics and canonical output names remove confusing instructions, but do not establish that the serialization problem is solved. We need evidence before choosing a replacement protocol.
 
@@ -52,7 +52,17 @@ Every CurrentYaml run combined two fenced actions on its second response, receiv
 
 Decision: proceed with phase-guided YAML as the smallest production integration candidate. It removes the reproduced extra repair turn on this fixture without changing parser acceptance, draft registration or finish semantics. JSON remains promising but is deferred because it needs a separate protocol adapter and atomic completion/recovery design. The repeated fixed-task, seed-0 experiment demonstrates consistency on this one setup, not general model reliability; cache/order effects and different system prompt lengths still limit latency comparisons.
 
-Next bounded work: supply phase-specific guidance at the child request boundary, preserving captured request identity across retries/reopen and resetting phase at nested stage transitions. Add real-engine acceptance for malformed combined reports, long Markdown/code fences, ask_user/resume, private writers and continuation. Keep strict rejection and exact failed-output/error evidence. No further manual inference is required to begin that integration work.
+These results motivated the phase-guided child integration and engine acceptance recorded below. Strict rejection and exact failed-output/error evidence remain authoritative.
+
+## Phase-guided child integration — 2026-12-12
+
+The child state now derives the current phase from its accepted saved draft at every new request boundary. No draft: carry out the current task within the existing profile, then register the canonical output; finish is a later action. Saved draft: acknowledge completion with a separate finish. This guides the model without changing parser acceptance: a deliberate revision or tool action remains subject to existing rules, and draft registration still does not complete the child.
+
+Delivery differs from the original experiment's extra trailing user message: production updates only `host_execution_phase` in a cloned host context packet. Original user replies and tool results remain byte-for-byte unchanged in both the stored conversation and provider messages; message positions remain stable. Child system prompts identify the host field. The benchmark now reuses this same request projection for future PhasedYaml runs rather than maintaining a second implementation. Historical live results above apply to the original experiment; they do not prove the revised delivery has identical live model adherence.
+
+Prepared requests are captured by the existing model trace/usage path. Automatic retries share the same prepared input; an engine reopen regression demonstrates identical input after a saved draft and provider failure. A saved unprocessed response is interpreted before another request, and only an accepted artifact advances the guidance phase. Nested stages derive fresh guidance after draft reset; no completed sibling is replayed. Guidance bytes count toward the existing retained-conversation bound before dispatch. No checkpoint field/schema migration, new capability, JSON runtime adapter or automatic extraction of malformed output is introduced.
+
+Scripted engine acceptance rejects a combined artifact/finish, preserves the original error, stores a report containing Markdown/code fences, fails the completion request, reopens and finishes with the identical prepared request. Pure projection checks cover read-only/private-writer/tool-free states and verbatim user evidence. Existing question/resume, private writer isolation, tool restrictions and recovery tests remain passing. Full suite: 788 ordinary tests, sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Further local inference can assess the delivery variation, but is not required to complete these engine checks.
 
 ## Run on the Ollama machine
 
@@ -82,6 +92,6 @@ The default base is `http://localhost:11434/v1`; `GL_PROTOCOL_BENCH_URL` may sel
 
 ## Decision and next gate
 
-The repeated local results support integrating phased YAML next, subject to engine acceptance. Keep the production contract unchanged until that implementation and validation pass. If JSON report completion is clearly more reliable, first design an opt-in child-only adapter that persists a report and completion atomically, preserves original transport/parser errors, and survives stop/reopen without duplicate completion. Schema constraints must never replace capability/path/permission checks. Unknown or compound actions stay rejected.
+The repeated local results led to phase-guided child integration, with engine acceptance recorded above. Preserve the existing parser and draft/finish semantics. If JSON report completion is clearly more reliable, first design an opt-in child-only adapter that persists a report and completion atomically, preserves original transport/parser errors, and survives stop/reopen without duplicate completion. Schema constraints must never replace capability/path/permission checks. Unknown or compound actions stay rejected.
 
-Before enabling either change, test long Markdown/code fences, ask_user replies, nested stages, writer isolation, truncation, HTTP failure and continuation/recovery through the real engine. A small successful fixture is sufficient to choose the next experiment, not to switch every provider or the root-agent protocol by default.
+Further model/task evaluation should cover long reports, truncation and the production guidance placement. Any future JSON adapter needs real-engine coverage for ask_user, nested stages, writer isolation, HTTP failure and continuation/recovery before adoption. The small successful fixture does not justify switching every provider or the root-agent protocol by default.

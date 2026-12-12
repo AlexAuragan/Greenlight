@@ -85,14 +85,6 @@ fn parse(contract: Contract, raw: &str, state: &State) -> Result<Step> {
     }
 }
 
-fn phase(state: &State) -> String {
-    if state.draft.is_some() {
-        "Report registered. Current phase: acknowledge completion. Return only action: finish in this response; do not emit another report or combine actions.".into()
-    } else {
-        "Current phase: inspect evidence, then register review.md using action: artifact. Each response must contain one action. Finish is a later phase after the host acknowledges registration.".into()
-    }
-}
-
 async fn run(
     client: &reqwest::Client,
     endpoint: &str,
@@ -121,7 +113,7 @@ async fn run(
         eprintln!("  {contract:?} request {} / 6", turn_index + 1);
         let mut prepared = messages.clone();
         if matches!(contract, Contract::PhasedYaml) {
-            prepared.push(json!({"role":"user","content":phase(&state)}));
+            prepared = state.prepare_messages(&messages, "review.md");
         }
         let mut request = json!({"model":model,"messages":prepared,"stream":false,"temperature":0,"seed":0,"max_tokens":2048,"reasoning_effort":"none"});
         if matches!(contract, Contract::JsonReport) {
@@ -354,7 +346,6 @@ fn audit_metrics_distinguish_bold_labels_from_missing_or_incorrect_values() {
 #[test]
 fn terminal_report_and_two_phase_yaml_keep_distinct_completion_semantics() {
     let mut state = State::default();
-    assert!(phase(&state).contains("later phase"));
     assert!(matches!(
         parse(
             Contract::JsonReport,
@@ -373,7 +364,6 @@ fn terminal_report_and_two_phase_yaml_keep_distinct_completion_semantics() {
         panic!("Not a draft")
     };
     state.draft = Some(content);
-    assert!(phase(&state).contains("Return only action: finish"));
     assert!(matches!(
         parse(Contract::PhasedYaml, "action: finish", &state).unwrap(),
         Step::Done(_)

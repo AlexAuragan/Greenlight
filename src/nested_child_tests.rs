@@ -40,9 +40,16 @@ fn nested_response(messages: &[Value]) -> std::result::Result<String, String> {
         .filter(|m| m["role"] == "assistant")
         .filter_map(|m| crate::tools::parse_action(m["content"].as_str().unwrap()).ok())
         .collect();
+    let phase = packet["host_execution_phase"].as_str().unwrap();
     if actions.iter().any(|action| action.action == "artifact") {
+        assert!(phase.contains("only action: finish"));
         return Ok("action: finish".into());
     }
+    assert!(phase.contains(&format!(
+        "then register {}",
+        packet["output"].as_str().unwrap()
+    )));
+    assert!(!phase.contains("registered. Acknowledge"));
     match step {
         "seed" => Ok("action: artifact\nname: seed.md\ncontent: SEED_ONLY".into()),
         "left--read" | "right--read" => {

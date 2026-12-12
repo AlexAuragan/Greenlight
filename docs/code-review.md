@@ -1,5 +1,9 @@
 # Code review
 
+## GL-022 phase-guided request projection — 2026-12-12
+
+One child-state projection derives phase and canonical output at dispatch from the saved draft, without appending durable messages or rewriting human/tool evidence. It updates a cloned host context packet; malformed/legacy context falls back to one explicitly labelled host message. Automatic retries reuse the prepared slice, reopen deterministically reconstructs it, and pending completed responses bypass new dispatch. The existing model-request trace captures the actual sent context. Conversation limits reserve the serialized guidance overhead, including across nested retained state. The benchmark shares this projection rather than owning separate phase logic. Parser authority, capability checks, checkpoint schema and registration/completion transactions remain unchanged. New engine tests cover rejected combined output, Markdown draft preservation and exact input after reopen; nested tests assert resets. The original live experiment used a different guidance placement, explicitly documented as an inference-validation limit.
+
 ## GL-022 first live comparison review — 2026-12-12
 
 The uploaded smoke run reproduces one combined YAML artifact/finish rejection and clean phase-guided YAML/JSON completion. Manual report review separates correct content from exact-label formatting: the JSON report bolded all four label names. Preserve the existing exact metric and add a separate narrow Markdown-label metric, with tests for missing/wrong values. This is benchmark presentation/scoring only; no production parsing, report registration or completion semantics change. Single-run timing is confounded by order/cold-load and prompt-length differences. Repeated inference and production engine acceptance remain open.

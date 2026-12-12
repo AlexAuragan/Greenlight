@@ -164,6 +164,31 @@ impl State {
             "parent_export": export,
         });
     }
+    /// Transport-only guidance: retain original conversation evidence verbatim.
+    /// Derived from the saved draft, so a retry/reopen does not advance the phase.
+    pub(crate) fn prepare_messages(&self, messages: &[Value], export: &str) -> Vec<Value> {
+        let output = self.output(export);
+        let phase = if self.draft.is_some() {
+            format!("Host execution phase: report {output} registered. Acknowledge completion with only action: finish in this response; do not combine actions or repeat the report. Existing tools, path restrictions and permissions are unchanged.")
+        } else {
+            format!("Host execution phase: carry out the current task within your existing profile, then register {output} using action: artifact. Each response must contain one action. Finish is a later phase after the host acknowledges registration. No new tools or permissions are granted.")
+        };
+        let mut prepared = messages.to_vec();
+        // Refresh host context only. Human replies and tool results stay verbatim,
+        // including their message positions, in both history and provider input.
+        if let Some(mut packet) = prepared
+            .get(1)
+            .and_then(|message| message["content"].as_str())
+            .and_then(|text| serde_json::from_str::<Value>(text).ok())
+            .filter(Value::is_object)
+        {
+            packet["host_execution_phase"] = phase.into();
+            prepared[1]["content"] = packet.to_string().into();
+        } else {
+            prepared.push(serde_json::json!({"role":"user","content":phase}));
+        }
+        prepared
+    }
     pub(crate) fn system(&self) -> &'static str {
         if self.writer {
             return WRITER_SYSTEM;
@@ -409,7 +434,18 @@ pub(crate) fn check_limit(job: &Job, limit: usize) -> Result<()> {
     } else {
         serde_json::to_vec(&job.messages)?.len()
     };
-    if bytes > limit {
+    let prepared_extra = if let Some(state) = job
+        .agent
+        .as_ref()
+        .filter(|state| matches!(state.kind(), StageKind::Agent | StageKind::ToolFreeAgent))
+    {
+        serde_json::to_vec(&state.prepare_messages(&job.messages, &job.output))?
+            .len()
+            .saturating_sub(serde_json::to_vec(&job.messages)?.len())
+    } else {
+        0
+    };
+    if bytes.saturating_add(prepared_extra) > limit {
         bail!(
             "Child {} retained conversation exceeds the configured byte limit",
             job.id
@@ -482,6 +518,48 @@ mod repair_tests {
                 }],
             }),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn phase_projection_preserves_literal_replies_and_derives_only_from_saved_draft() {
+        let messages = vec![
+            serde_json::json!({"role":"system","content":SYSTEM}),
+            serde_json::json!({"role":"user","content":"{\"output\":\"report.md\"}"}),
+            serde_json::json!({"role":"assistant","content":"action: ask_user\ninput: Evidence?"}),
+            serde_json::json!({"role":"user","content":"  literal reply\n/restart\n"}),
+        ];
+        for (kind, writer) in [
+            (StageKind::Agent, false),
+            (StageKind::Agent, true),
+            (StageKind::ToolFreeAgent, false),
+        ] {
+            let mut state = profile(kind, writer);
+            state.pending = Some("rejected or unprocessed artifact".into());
+            let prepared = state.prepare_messages(&messages, "parent.md");
+            assert_eq!(prepared.len(), messages.len());
+            assert_eq!(prepared[3], messages[3]);
+            assert_eq!(messages[1]["content"], "{\"output\":\"report.md\"}");
+            let packet: Value =
+                serde_json::from_str(prepared[1]["content"].as_str().unwrap()).unwrap();
+            assert!(packet["host_execution_phase"]
+                .as_str()
+                .unwrap()
+                .contains("register report.md"));
+            assert!(!packet["host_execution_phase"]
+                .as_str()
+                .unwrap()
+                .contains("report report.md registered"));
+            state.draft = Some("Accepted report".into());
+            let finished = state.prepare_messages(&messages, "parent.md");
+            let packet: Value =
+                serde_json::from_str(finished[1]["content"].as_str().unwrap()).unwrap();
+            assert!(packet["host_execution_phase"]
+                .as_str()
+                .unwrap()
+                .contains("only action: finish"));
+            assert_eq!(finished, state.prepare_messages(&messages, "parent.md"));
+            assert_eq!(finished[3], messages[3]);
         }
     }
 

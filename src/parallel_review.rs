@@ -574,13 +574,18 @@ impl Engine {
             let report = if let Some(raw) = saved {
                 raw
             } else {
+                crate::child_agent::check_limit(&job, self.cfg.session.max_conversation_bytes)?;
+                let prepared = job
+                    .agent
+                    .as_ref()
+                    .map(|state| state.prepare_messages(&job.messages, &job.output));
                 let call = self.dispatch_prepared_call(
                     s,
                     step,
                     PURPOSE,
                     &job.model,
                     crate::engine::ModelRequest {
-                        messages: &job.messages,
+                        messages: prepared.as_deref().unwrap_or(&job.messages),
                         interaction: None,
                     },
                     &provider,
