@@ -10,9 +10,10 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
   - **Local-model protocol compatibility:** [review of the supplied qwen3.5:9b trace](docs/68-local-model-protocol-review.md).
     - [x] Child-scoped repair diagnostics implemented on `feat/ollama-local-test-kit`, unmerged (2026-12-12). Model-facing tool/action names and syntax examples follow the active read-only, private-writer or tool-free profile. Original parser errors and rejected output remain recorded; parsing/permissions are unchanged.
     - [x] Current-stage/output contract implemented on `feat/ollama-local-test-kit`, unmerged (2026-12-12). The local definition output is canonical in the packet and repair feedback; host export mappings/provenance stay separate. Legacy accepted aliases remain supported.
-    - [ ] Evaluate a simpler structured report/completion contract and compare model/protocol combinations on a fixed task. Preserve strict rejection and exact failed-output/error evidence; repeated malformed output is not a tool outage and must not be executed partially.
+    - [x] Prepare and check the fixed-task report/completion experiment: current YAML, phase-guided YAML and schema-constrained terminal JSON report. [Comparison and local run instructions](docs/70-report-protocol-comparison.md). Test-only runner preserves exact inputs/responses/errors; production protocol is unchanged.
+    - [ ] Run the local `qwen3.5:9b` comparison and review reports before choosing a protocol change. Live inference remains pending on the Ollama machine; offline parser/mocked-HTTP tests are not model reliability evidence. Preserve strict rejection; never execute partial parses.
 
-**Next bounded coding slice:** evaluate the structured report/completion contract on a fixed task; scoped child diagnostics and the current-stage/output contract are complete. Keep the broader provider/compaction/retrieval/MCP work separate; do not replace strict validation with partial action execution.
+**Next protocol gate:** run and review the prepared local report/completion comparison before implementing a production protocol change; scoped child diagnostics and the current-stage/output contract are complete. Keep the broader provider/compaction/retrieval/MCP work separate; do not replace strict validation with partial action execution.
 
 ## Before further UI experiments
 

@@ -58,3 +58,7 @@ local-server ignored API keys, chat completions, model listing, reasoning effort
 streaming and usage inclusion. Automated loopback HTTP tests exercise these
 transport paths with Ollama-shaped responses; they do not claim a live inference
 run against the user's machine.
+
+For the opt-in fixed-task YAML/JSON report-contract experiment, see the
+[protocol comparison](70-report-protocol-comparison.md). It uses synthetic evidence
+and local inference only; it does not change the production protocol.

@@ -1,0 +1,55 @@
+# GL-022 report/completion comparison
+
+Status: experiment prepared and checked offline, 2026-12-12. Production behavior is unchanged. Live model comparison remains open because the user's Ollama server is on their machine; no server is listening on this cloud machine's localhost:11434.
+
+The supplied Qwen trace repeatedly combined an artifact and finish action even after receiving the exact rejection. Scoped diagnostics and canonical output names remove confusing instructions, but do not establish that the serialization problem is solved. We need evidence before choosing a replacement protocol.
+
+## Candidates
+
+| Candidate | Report/completion | Strength | Cost or limitation |
+| --- | --- | --- | --- |
+| CurrentYaml | Current child prompt; artifact, host acknowledgement, separate finish | Exercises the real child parser and existing draft/completion contract | YAML literal indentation/fences and a separate finish turn remain model obligations |
+| PhasedYaml | Same parser and prompt, plus a host message describing the current phase before each dispatch | Smallest compatible change; explicitly distinguishes inspection/registration from completion | Still YAML and two separate actions; added guidance may have no effect on a small model |
+| JsonReport | JSON schema permits read, ask_user or one terminal report action containing name/content | Report completion has one unambiguous representation and one fewer minimum request | JSON escaping can be hard for long Markdown; schema support varies; requires an explicit future runtime adapter and atomic report/completion handling |
+
+All three receive the same synthetic inclusive-boundary review task and the same read fixture. JSON changes both representation and completion semantics, so a win would justify follow-up experiments separating those effects, not prove schema enforcement alone caused it. No arbitrary project commands or files are executed/read. The task is intentionally small: it measures basic adherence, not production-scale reasoning, long reports or nested-workflow performance.
+
+## What is checked now
+
+The test-only [comparison runner](../src/protocol_benchmark.rs) uses the real production child parser for both YAML candidates. The JSON candidate uses a strict tagged deserializer with unknown-field and duplicate-field rejection. Unknown actions, multi-object responses, wrong report names, shell and outside-path reads are rejected. There is no best-effort extraction or partial execution of malformed content. A terminal JSON report is an experiment result only: it never registers a production artifact or finishes a workflow.
+
+Offline tests cover read acceptance, premature finish rejection, malformed combined actions, Markdown/code blocks inside report content, and the difference between a registered draft and completion. A loopback HTTP regression returns a malformed response, a valid read and a report: it verifies the next request contains the original failed output and validation feedback, and that no invalid action is counted as a read. Mechanical audit-label presence is reported separately from completion and read counts; labels are not a correctness verdict. Human review must check that the report proposes `<=` and explains the inclusive boundary without claiming tests ran.
+
+No live model reliability numbers are available yet. Parser tests establish rejection behavior, not the probability that a model will generate acceptable output.
+
+## Run on the Ollama machine
+
+From the feature branch checkout, with `qwen3.5:9b` already installed and Ollama running:
+
+```sh
+GL_PROTOCOL_BENCH_RUNS=1 cargo test --locked --offline \
+  protocol_benchmark::local_report_protocol_comparison -- --ignored --nocapture
+```
+
+This smoke run evaluates all three candidates once, sequentially, with a maximum of six inference requests per candidate. It saves exact requests, complete bounded HTTP response bodies (including returned usage/model/finish metadata), validation errors, repair feedback, report text and elapsed time to `/tmp/gl022-protocol-comparison.json`. It prints a summary per run. A passing test means the report was saved; inspect each `stop` field for completed, question, transport/provider failure or format-recovery exhaustion.
+
+The output file must not already exist; this is checked before inference. A valid partial report is saved after every completed candidate, with `complete: false` until the matrix finishes. Interrupting during a request retains the earlier completed candidates. For a three-repetition comparison after the smoke run, use a fresh path:
+
+```sh
+GL_PROTOCOL_BENCH_RUNS=3 \
+GL_PROTOCOL_BENCH_OUTPUT=/tmp/gl022-protocol-comparison-three-runs.json \
+cargo test --locked --offline \
+  protocol_benchmark::local_report_protocol_comparison -- --ignored --nocapture
+```
+
+The default model is only `qwen3.5:9b`. An explicit comma-separated `GL_PROTOCOL_BENCH_MODELS` can compare up to four installed models later; nothing is downloaded. Do not select the 27B model for the first test. Record `ollama --version` and the installed model ID alongside the report. Returned model identifiers and the Greenlight package version are also retained, but do not uniquely identify installed model weights or the source commit.
+
+Each request uses temperature 0, seed 0, max_tokens 2048 and reasoning_effort none, matching the local setup. These controls do not guarantee deterministic inference. All candidates use non-streaming OpenAI-compatible requests; this isolates response adherence from streaming and is not a benchmark of Greenlight's production streaming transport. Each request has a 120-second timeout and 1 MiB response bound. The existing three-consecutive-format-error recovery limit applies. There are no automatic HTTP retries. Candidate order rotates over repetitions to spread cold-load/order effects; one repetition cannot remove them. Compare successful completion, rejected responses, requested turns, read/audit-label evidence and human-reviewed content before comparing latency or reported usage.
+
+The default base is `http://localhost:11434/v1`; `GL_PROTOCOL_BENCH_URL` may select another loopback address/port. Remote hosts, URL credentials, redirects and environment proxies are disabled. No API credentials are loaded. An unsupported response_format/schema or reasoning setting remains an explicit provider error in the saved response, not a counted model-format failure or a silent downgrade. [Ollama's OpenAI compatibility reference](https://docs.ollama.com/api/openai-compatibility) lists response_format, seed, max_tokens, temperature and reasoning_effort; support for the exact schema/model/server combination is what the live experiment must establish.
+
+## Decision and next gate
+
+Keep the current production contract until the local results are reviewed. Phased YAML is the smallest adoption candidate if it materially reduces rejected/composite responses. If JSON report completion is clearly more reliable, first design an opt-in child-only adapter that persists a report and completion atomically, preserves original transport/parser errors, and survives stop/reopen without duplicate completion. Schema constraints must never replace capability/path/permission checks. Unknown or compound actions stay rejected.
+
+Before enabling either change, test long Markdown/code fences, ask_user replies, nested stages, writer isolation, truncation, HTTP failure and continuation/recovery through the real engine. A small successful fixture is sufficient to choose the next experiment, not to switch every provider or the root-agent protocol by default.

@@ -1,5 +1,9 @@
 # Validation
 
+## GL-022 report/completion experiment — 2026-12-12
+
+**785 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Three new offline tests check strict candidate parsing/completion semantics and a loopback HTTP repair sequence retaining original failed output, exact validation error, next-request feedback and simulated read evidence. The opt-in inference comparison is compiled but not run against a live model: this cloud machine has no local Ollama listener. Production behavior is unchanged; model/protocol selection remains open. See [the comparison plan and run instructions](70-report-protocol-comparison.md).
+
 ## GL-022 canonical nested stage/output — 2026-12-12
 
 The final full suite passes: **782 ordinary tests**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Scripted nested-child coverage asserts the canonical packet output on repeated read and tool-free synthesis stages, the current stage identity, and a separate parent export mapping. Deep/single-stage nesting uses the original definition name rather than the final mapped export. Existing artifact selection, model selection, independent sibling evidence, saved provenance, continuation and namespace checks remain covered. A follow-up focused check verifies rejected finish/wrong-output actions name the canonical local output without advertising mapped or parent exports; no draft is registered. Legacy alias acceptance remains intact. No live model-quality improvement is claimed.
