@@ -329,28 +329,31 @@ fn card(title: impl Into<String>, summary: impl Into<String>, tone: Tone) -> Car
     }
 }
 pub fn is_protocol(kind: &str) -> bool {
-    matches!(
-        kind,
-        "continuation.state"
-            | "parallel.review-snapshot"
-            | "parallel.child-response"
-            | "step.definition"
-            | "context.assembled"
-            | "context.measured"
-            | "context.plan"
-            | "model.output"
-            | "tool.request"
-            | "tool.finished"
-            | "permission.decision"
-            | "model.call-started"
-            | "model.usage"
-            | "model.request"
-            | "model.response"
-            | "workspace.manifest.before"
-            | "workspace.manifest.after"
-            | "manager.snapshot"
-            | "manager.output"
-    )
+    kind.starts_with("context.memory")
+        || matches!(
+            kind,
+            "continuation.state"
+                | "parallel.review-snapshot"
+                | "parallel.child-response"
+                | "step.definition"
+                | "context.assembled"
+                | "context.measured"
+                | "context.plan"
+                | "context.memory"
+                | "context.projection-linked"
+                | "model.output"
+                | "tool.request"
+                | "tool.finished"
+                | "permission.decision"
+                | "model.call-started"
+                | "model.usage"
+                | "model.request"
+                | "model.response"
+                | "workspace.manifest.before"
+                | "workspace.manifest.after"
+                | "manager.snapshot"
+                | "manager.output"
+        )
 }
 pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> Card {
     if let Some(tool) = tool {
@@ -750,6 +753,9 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
             Tone::Info,
         ),
         "provider.failure" => {
+            let memory = serde_json::from_str::<serde_json::Value>(raw)
+                .ok()
+                .is_some_and(|v| v["purpose"] == crate::context_memory::PURPOSE);
             let summarizer = serde_json::from_str::<serde_json::Value>(raw)
                 .ok()
                 .is_some_and(|v| v["purpose"] == "summarizer");
@@ -766,7 +772,9 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
                 Some(f) => card(
                     format!(
                         "{} · {}",
-                        if summarizer {
+                        if memory {
+                            "Memory candidate provider"
+                        } else if summarizer {
                             "Summary provider"
                         } else if manager {
                             "Manager provider"
@@ -819,6 +827,9 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
             ),
         },
         "provider.retry" => {
+            let memory = serde_json::from_str::<serde_json::Value>(raw)
+                .ok()
+                .is_some_and(|v| v["purpose"] == crate::context_memory::PURPOSE);
             let summarizer = serde_json::from_str::<serde_json::Value>(raw)
                 .ok()
                 .is_some_and(|v| v["purpose"] == "summarizer");
@@ -834,7 +845,9 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
                             format!("Request {}", v["next_request"].as_u64()?)
                         },
                         v["wait_ms"].as_u64()?,
-                        if summarizer {
+                        if memory {
+                            "Ctrl-C in the requesting CLI"
+                        } else if summarizer {
                             "More → Stop summary"
                         } else if manager {
                             "/cancel-manager"

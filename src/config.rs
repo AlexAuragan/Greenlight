@@ -456,7 +456,9 @@ impl Config {
     pub(crate) fn role_provider(&self, purpose: &str) -> Option<&str> {
         match purpose {
             "manager" => self.provider_roles.manager.as_deref(),
-            "summarizer" => self.provider_roles.summarizer.as_deref(),
+            "summarizer" | crate::context_memory::PURPOSE => {
+                self.provider_roles.summarizer.as_deref()
+            }
             "verification" | "parallel-review" | "deviation-detector" => {
                 self.provider_roles.verification.as_deref()
             }

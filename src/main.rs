@@ -23,6 +23,7 @@ mod child_workflow;
 mod child_workspace;
 mod config;
 mod context_measurement;
+mod context_memory;
 mod context_plan;
 mod continuation;
 mod conversation_dump;
@@ -238,6 +239,15 @@ enum Commands {
         /// Exact branch-visible plan event; omit to inspect the latest
         #[arg(long)]
         event: Option<i64>,
+    },
+    /// Generate a read-only bounded memory candidate; does not activate compaction
+    ContextMemory {
+        session: String,
+        #[arg(long, required_unless_present = "inspect", conflicts_with = "inspect")]
+        plan: Option<i64>,
+        /// Verify and inspect a saved candidate without inference
+        #[arg(long)]
+        inspect: Option<String>,
     },
     /// Show model metadata, discovering supported public provider rates when needed
     ModelInfo {
@@ -615,6 +625,27 @@ async fn main() -> Result<()> {
             let store = store::Store::open(&root)?;
             let plan = store.context_plan(&store.session(&session)?, event)?;
             println!("{}", serde_json::to_string_pretty(&plan)?);
+        }
+        Commands::ContextMemory {
+            session,
+            plan,
+            inspect,
+        } => {
+            if let Some(id) = inspect {
+                let store = store::Store::open(&root)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &store.context_memory(&store.session(&session)?, &id)?
+                    )?
+                );
+            } else {
+                let engine = engine::Engine::open(&root)?;
+                let id = engine
+                    .generate_context_memory(&session, plan.context("Missing plan event")?)
+                    .await?;
+                println!("Memory candidate saved: {id}\nOriginal context/checkpoints unchanged. Inspect with context-memory {session} --inspect {id}");
+            }
         }
         Commands::ModelInfo {
             model,

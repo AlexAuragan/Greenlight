@@ -171,7 +171,11 @@ impl Dump {
         for event in &events {
             if matches!(
                 event.kind.as_str(),
-                "model.request" | "model.response" | "context.plan"
+                "model.request"
+                    | "model.response"
+                    | "context.plan"
+                    | "context.memory"
+                    | "context.projection-linked"
             ) {
                 match serde_json::from_str::<Value>(&event.data) {
                     Ok(value) => {

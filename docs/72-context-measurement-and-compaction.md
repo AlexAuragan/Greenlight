@@ -1,6 +1,6 @@
 # GL-022 context measurement and compaction contract
 
-Design recorded 2026-12-13 after provider routing. This document defines the implementation slices. Observation-only measurements and optional configured serving-capacity metadata are implemented on the feature branch as of 2026-12-13; see the [usage reference](18-token-usage-and-pricing.md#prepared-context-measurements-gl-022). Root advisory eligibility/source plans are also implemented; active memory/projection linkage and compaction remain pending. No measured token savings are claimed. GL-022 remains open.
+Design recorded 2026-12-13 after provider routing. This document defines the implementation slices. Observation-only measurements and optional configured serving-capacity metadata are implemented on the feature branch as of 2026-12-13; see the [usage reference](18-token-usage-and-pricing.md#prepared-context-measurements-gl-022). Root advisory eligibility/source plans are also implemented; bounded memory candidates and dormant version-15 projection/checkpoint support are implemented too. User-facing activation and automatic compaction remain pending. No measured token savings are claimed. GL-022 remains open.
 
 ## Purpose and current evidence
 
@@ -10,13 +10,13 @@ The repository currently provides:
 
 | Existing mechanism | What it establishes | Missing for compaction |
 | --- | --- | --- |
-| `usage::Counts::estimated` | Tiktoken estimate over serialized messages, explicitly labelled; returned provider counts replace estimates when available | Qwen/DeepSeek chat templates are not model-exact; no context-window metadata or per-section measurements |
-| `Engine::dispatch_prepared_call` | Actual selected transport, accounting, reservations, immutable request trace before HTTP | No context pressure snapshot or projection reference |
+| `usage::Counts::estimated` | Tiktoken estimate over serialized messages, explicitly labelled; returned provider counts replace estimates when available | Qwen/DeepSeek chat templates are not model-exact; serving capacity is configured rather than discovered, and semantic section labels remain pending |
+| `Engine::dispatch_prepared_call` | Actual selected transport, accounting, reservations, immutable request trace before HTTP | Context measurements are implemented; projection identity lives in the coding frame/history rather than directly in usage |
 | Root coding and child conversation guards | Serialized-byte bounds, including projected child phase guidance | Bytes are not model tokens; retained state and outgoing context need distinct limits |
-| `conversation_dump` | Content-addressed exact message values and correlated request/response events | No original-to-compacted mapping or compaction reader |
-| Continuation frames and child jobs | Saved messages, retained responses, stage state and input fingerprints | No versioned compaction projection identity |
+| `conversation_dump` | Content-addressed exact message values and correlated request/response events | Original-to-prepared mapping and local candidate inspection are implemented; activation UX remains pending |
+| Continuation frames and child jobs | Saved messages, retained responses, stage state and input fingerprints | Version-15 root projection identity is supported; child projection state remains pending |
 | GL-009 optional summaries | Read-only, bounded project/progress evidence with citations for the user | Not full conversation memory; must remain independent of execution |
-| Session model budgets | All roles, branches, retries and output reservations share existing guards | A compactor would also consume these budgets |
+| Session model budgets | All roles, branches, retries and output reservations share existing guards | Explicit compactor generation consumes the same budgets |
 
 These are code observations, not a context benchmark. The local protocol experiment in document 70 measured format adherence on a small task, not long-session compaction quality. There is no baseline here supporting a default trigger percentage or a promised cost reduction.
 
@@ -98,7 +98,7 @@ For the worker model, insert one clearly labelled host memory section with sourc
 3. **Opt-in execution:** one compaction attempt at an eligible boundary, budgeted cancellation and failure behavior, root then child acceptance. Compare an identical long task with compaction off/on for constraint retention, evidence correctness, tool outcomes, requests/cost, occupancy and latency. Byte savings alone are insufficient acceptance.
 4. **Policy decision:** choose trigger/margin/defaults only after the measurements and local quality experiment. Automatic activation remains off until this gate. Retrieval and MCP remain independent work.
 
-Observation and the root advisory portion of item 2 are implemented; the next coding task is bounded memory candidates and versioned projection/checkpoint linkage. This design resolves the architecture and delivery boundaries; it does not mark context compaction complete or require the user to run anything now.
+Observation and the root advisory portion of item 2 are implemented; bounded memory candidates and versioned projection/checkpoint support are also implemented. The next coding task is an opt-in root controller at a fresh request boundary. This design resolves the architecture and delivery boundaries; it does not mark context compaction complete or require the user to run anything now.
 
 ## Observation implementation notes — 2026-12-13
 
@@ -123,4 +123,31 @@ greenlight context-plan SESSION_ID --event 123  # exact event; never substitutes
 
 Inspection works after reopening and checks version/policy, session/branch/step/attempt/owner provenance, original blob integrity and input digest, ordered range bounds and recomputed policy/protected coverage. A fork sees only plans within its ancestry cutoff. Unknown versions, missing/tampered sources and invalid coverage fail explicitly. A historical plan is evidence of what the host considered then, not a claim that the current workspace still matches. There is no workspace fingerprint or compactor call in this diagnostic, and it is never accepted as an executable projection.
 
-**Still pending:** validated bounded model-authored memory, direct original-to-memory provenance, repeat-depth limits, current workspace/input fingerprint capture, active projection publication together with a bumped continuation version, drift/cancellation/crash recovery, child/stage labels and opt-in inference. Root provenance is intentionally conservative after reopen: original messages remain available, but historical advisory ranges are not silently restored as execution authority. No checkpoint format has changed, no compactor has run, and no messages are omitted.
+**Follow-up progress:** bounded memory and versioned checkpoint support are now implemented below. Still pending are a user-facing root activation controller, child/stage labels and broader repeated-compaction/quality evaluation. Root provenance is intentionally conservative after reopen: original messages remain available, but historical advisory ranges are not silently restored as execution authority. The advisory slice did not change checkpoints. The separate memory slice below adds opt-in read-only inference and a new checkpoint version, while ordinary execution remains unchanged and no live inference was used during implementation.
+
+## Bounded memory and versioned linkage — 2026-12-13
+
+Explicit experimental generation (uses the configured model/account):
+
+```sh
+greenlight history SESSION_ID                     # find a context.plan event ID
+greenlight context-plan SESSION_ID --event PLAN_EVENT_ID
+greenlight context-memory SESSION_ID --plan PLAN_EVENT_ID
+greenlight context-memory SESSION_ID --inspect MEMORY_ID  # local verification, no inference
+```
+
+The plan event ID is the history event ID, not the plan's earlier `event_cutoff`. Generation requires an eligible plan on the current branch/step/attempt. It is an independent read-only request with purpose `context-compactor`, using `summarizer.model`, then `model_roles.summarizer`, then the configured summarizer-role provider's model. Its provider route follows the summarizer role independently of coding-step routing. Existing pricing, session-wide reservations, cancellation, exact transport retries and raw request/response traces apply. One descriptor-anchored lock excludes concurrent memory generation for the same session. Provider retries cannot consume or validate the coding continuation. Its failures/retry controls are treated as read-only background activity, so they cannot replace workflow attention/status in the TUI.
+
+The input includes only the selected closed exchanges, their original hashes and the captured goal. Both the packet and final serialized message vector are capped at 64 KiB; nothing is silently truncated. The model gets no tools. Output is strict JSON with `goal_context`, `completed_work`, `findings`, `failures`, `open_questions` and `citations`. Text is nonempty and at most 1,600 UTF-8 bytes per entry, each claim list has at most eight entries, uncertainty is mandatory, citations are 1–32 distinct covered original hashes, and the complete output is at most 12 KiB. Invalid output stays in the exact model trace but creates no candidate. `context.memory-failed` records a bounded validation/provider failure reason and explicit truncation metadata; it is available in technical history/dumps without marking the workflow failed.
+
+A schema-1 candidate stores the original plan/event and ordered source references, captured goal and input fingerprint, exact compactor call/profile/origin/model identity, validated memory, prepared message references/digest and an optional original checkpoint reference. Inspection reconstructs the compactor's exact source packet and schema-1 system prompt, checks its recorded input digest, compares the memory with its recorded output and deterministically rebuilds the projection. The schema-1 prompt/assembly contract must be retained for schema-1 readers if future versions change it. Citations prove identity, not interpretation or successful work.
+
+The projection replaces only the contiguous eligible run with a clearly labelled model-authored data packet. Protected messages and the recent tail remain exact; memory cannot grant tool permissions, become a literal human message or establish verification. A candidate must reduce serialized message bytes; this mechanical check does not establish semantic quality or a particular tokenizer saving. Source/branch/step/attempt drift aborts publication. A failing archive transaction leaves the original continuation intact; paid/failed request accounting and exact returned text remain recorded independently.
+
+**Generation never activates the candidate.** It does not replace frames/continuations, resume the worker or create a workflow artifact/verdict. A candidate can be inspected without a usable execution checkpoint; in that case its `source_checkpoint` is absent and it cannot be activated. There is deliberately no `--activate` command, automatic trigger or configuration flag in this slice.
+
+The existing host checkpoint path now supports a projection link in root `Frame::Coding`. Such checkpoints require version **15**; legacy frames omit the optional field and retain their prior versions/serialization. First publication requires the current execution capability, original fresh source checkpoint, matching input fingerprint, no queued guidance or uncertain effects, and exact prepared projection. Link and continuation pointer publish in one SQLite transaction. Failed publication can leave orphan blobs, but no half-published active reference. A committed activation marker is mandatory when reopening.
+
+First publication requires the plan to belong to the current execution owner and rejects coding dispatches since either the source checkpoint was first created or the plan was recorded (whichever is earlier). This includes dispatches preceding cooldown updates, renewed checkpoint IDs or later advisory plans. It therefore cannot turn a rate-limit/provider retry into a smaller request. Retained unprocessed responses cannot be replaced. After a successful link, later coding checkpoints retain the same projection identity, preserve the prepared prefix, and append normal outcomes/guidance; returned responses are consumed before another request. Ordinary input/owner/fingerprint guards still apply after reopening, and exact retries retain their prepared vector. The host supports this path for the upcoming opt-in controller; only deterministic acceptance fixtures activate it today.
+
+Active compaction depth is bounded to **one**: a projected source cannot be compacted again. Original messages and direct provenance remain reachable in dumps; no pruning or recursive summary chain is introduced. Supporting repeated activation needs its own bounded-original-source design. Children/frozen review members, activation UX, trigger/margin defaults and live quality comparisons remain later gates. No live model inference has been performed for this implementation.

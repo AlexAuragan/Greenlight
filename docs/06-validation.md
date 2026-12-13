@@ -1,5 +1,11 @@
 # Validation
 
+## GL-022 bounded memory and versioned projection checkpoints — 2026-12-13
+
+**825 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help exposes read-only generation and local inspection. Twelve new memory tests cover strict JSON/UTF-8/list/citation bounds, exact protected prefix/tail preservation, read-only generation and captured summary-profile routing, shared budget refusal and failed archives, original-to-compactor-input/output provenance, missing/corrupt sources, unsupported/unlinked checkpoint states, fingerprint drift, atomic link/checkpoint publication, reopening with exact retry input, retained-response completion without inference, and rejection of dispatched requests despite cooldown updates, renewed checkpoint IDs or later advisory plans. The existing background-attention regression now also covers the compactor purpose, preserving workflow failure/status independently of candidate errors. No live model inference is used.
+
+Generation preserves the coding slot/frame; bounded failure diagnostics remain in technical history and exact outputs remain in traces. Only deterministic owner-held fixtures activate version-15 frames. Legacy frames retain their previous serialization and versions. No user activation control, automatic policy, repeated active compaction or child compaction is enabled. See [commands, bounds and linkage](72-context-measurement-and-compaction.md#bounded-memory-and-versioned-linkage--2026-12-13).
+
 ## GL-022 root advisory eligibility and source provenance — 2026-12-13
 
 **813 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help exposes `context-plan`. Six new tests exercise the real root loop plus pure range policy: exact source/digest reconstruction after reopening, unchanged model request count/body, dump links, fork-cutoff visibility and exact-event refusal, host-labelled closed tool exchanges, recent-tail/human-gap preservation, context mutation/restored-state protection, all unsafe boundary variants, indivisible repair chains, protected artifact drafts, malformed coverage/missing source refusal, failed-publication atomicity and stale-owner rejection. No live model inference is used.

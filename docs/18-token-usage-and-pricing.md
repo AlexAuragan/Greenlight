@@ -141,3 +141,5 @@ The same metadata is supported independently inside each named provider profile.
 See the [compaction design and remaining gates](72-context-measurement-and-compaction.md). There is no automatic context removal or model-authored execution memory yet.
 
 Root advisory eligibility plans can be inspected with `greenlight context-plan SESSION_ID [--event EVENT_ID]`. This verifies source hashes and protected ranges without inference or activation. Plans are structural diagnostics, not condensed context; see the [scope and remaining gates](72-context-measurement-and-compaction.md#root-advisory-planner--2026-12-13).
+
+Explicit `context-memory SESSION_ID --plan PLAN_EVENT_ID` generation is recorded with purpose `context-compactor`, using the summarizer provider/model role and the same session budgets. It does not activate or replace coding input. `--inspect MEMORY_ID` verifies an archived candidate locally without inference. See [limits, provenance and version-15 linkage](72-context-measurement-and-compaction.md#bounded-memory-and-versioned-linkage--2026-12-13).

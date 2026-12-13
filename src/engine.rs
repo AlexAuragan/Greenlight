@@ -135,7 +135,10 @@ impl Engine {
     }
     fn request_profile(&self, s: &Session, step: &str, purpose: &str) -> Result<Option<String>> {
         let role = self.cfg.role_provider(purpose);
-        if matches!(purpose, "manager" | "summarizer") {
+        if matches!(
+            purpose,
+            "manager" | "summarizer" | crate::context_memory::PURPOSE
+        ) {
             return Ok(role.map(str::to_owned));
         }
         Ok(self
@@ -1130,7 +1133,7 @@ impl Engine {
                             delay.as_secs_f64()
                         );
                     }
-                    self.store.event(s,Some(step),"provider.retry",&serde_json::json!({"call_id":call.id,"purpose":purpose,"next_request":attempt+1,"wait_ms":delay.as_millis(),"message":if purpose=="summarizer" {"Waiting before summary retry; More → Stop summary cancels this background request"} else if purpose=="manager" {"Waiting before manager retry; /cancel-manager cancels future manager requests"} else {"Waiting before provider retry; k in TUI stops execution"}}).to_string())?;
+                    self.store.event(s,Some(step),"provider.retry",&serde_json::json!({"call_id":call.id,"purpose":purpose,"next_request":attempt+1,"wait_ms":delay.as_millis(),"message":if purpose=="summarizer" {"Waiting before summary retry; More → Stop summary cancels this background request"} else if purpose==crate::context_memory::PURPOSE {"Waiting before memory candidate retry; Ctrl-C cancels this CLI request"} else if purpose=="manager" {"Waiting before manager retry; /cancel-manager cancels future manager requests"} else {"Waiting before provider retry; k in TUI stops execution"}}).to_string())?;
                     if let Err(cancelled) =
                         crate::provider_failure::wait(delay, &transport.retry_cancel).await
                     {
@@ -1139,6 +1142,8 @@ impl Engine {
                             Some(step),
                             if purpose == "summarizer" {
                                 "summary.retry-cancelled"
+                            } else if purpose == crate::context_memory::PURPOSE {
+                                "context.memory.retry-cancelled"
                             } else {
                                 "provider.retry-cancelled"
                             },
@@ -1149,7 +1154,7 @@ impl Engine {
                     continue;
                 }
                 if failure.retryable {
-                    self.store.event(s,Some(step),if purpose=="summarizer" {"summary.retry-stopped"} else {"provider.retry-stopped"},"Automatic retry budget exhausted or Retry-After exceeds the 15-second per-wait limit; resume explicitly later.")?;
+                    self.store.event(s,Some(step),if purpose=="summarizer" {"summary.retry-stopped"} else if purpose==crate::context_memory::PURPOSE {"context.memory.retry-stopped"} else {"provider.retry-stopped"},"Automatic retry budget exhausted or Retry-After exceeds the 15-second per-wait limit; resume explicitly later.")?;
                     return Err(anyhow::Error::new(failure).context("Automatic retry budget exhausted or requested wait exceeds 15s; resume explicitly later."));
                 }
                 return Err(failure.into());
@@ -1560,13 +1565,16 @@ impl Engine {
             json!({"role":"user","content":context}),
         ];
         let mut replay = None;
+        let mut active_projection = None;
         if let crate::continuation::Frame::Coding {
             messages: saved,
             response,
+            projection,
         } = self.frame.borrow().clone()
         {
             messages = saved;
             replay = response;
+            active_projection = projection;
         }
         let mut provenance = crate::context_plan::Transcript::default();
         provenance.observe(&messages)?;
@@ -1626,6 +1634,7 @@ impl Engine {
                 response
             } else {
                 *self.frame.borrow_mut() = crate::continuation::Frame::Coding {
+                    projection: active_projection.clone(),
                     messages: messages.clone(),
                     response: None,
                 };
@@ -1644,6 +1653,7 @@ impl Engine {
                         self.store
                             .refresh_guidance_messages(s, &step.id, &mut messages)?;
                         *self.frame.borrow_mut() = crate::continuation::Frame::Coding {
+                            projection: active_projection.clone(),
                             messages: messages.clone(),
                             response: None,
                         };
@@ -1655,6 +1665,7 @@ impl Engine {
                 (raw, model_event)
             };
             *self.frame.borrow_mut() = crate::continuation::Frame::Coding {
+                projection: active_projection.clone(),
                 messages: messages.clone(),
                 response: Some((raw.clone(), model_event)),
             };
