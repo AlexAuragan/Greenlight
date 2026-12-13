@@ -17,6 +17,29 @@ provider:
   pricing_discovery: false
 ```
 
+You can also keep hosted settings in `provider:` and select a named local profile:
+
+```yaml
+provider:
+  model: deepseek-ai/DeepSeek-V4-Flash-0731
+  # Existing hosted settings remain here.
+provider_profile: local
+provider_profiles:
+  local:
+    base_url: http://localhost:11434/v1
+    auth: none
+    model: qwen3.5:9b
+    reasoning_effort: none
+    max_tokens: 4096
+    pricing_discovery: false
+```
+
+Use `provider_profile: default` (or remove that selector) to use `provider:` again.
+Restart Greenlight after selecting a profile. No automatic fallback occurs if the
+selected endpoint is unavailable. Existing explicit workflow/role/child model names
+still apply and must exist on the selected endpoint. This is project-wide selection,
+not per-step provider routing. See [provider profiles](71-provider-routing-plan.md).
+
 Keep the project's other settings. Restart Greenlight after changing provider
 configuration. `greenlight models` lists installed models via `/v1/models`, without
 inference or automatic downloads. The provider screen states that no API key is

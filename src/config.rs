@@ -23,6 +23,8 @@ impl ProviderAuth {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
+    #[serde(skip)]
+    pub(crate) profile_name: Option<String>,
     #[serde(default, skip_serializing_if = "ProviderAuth::is_default")]
     pub auth: ProviderAuth,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -132,6 +134,10 @@ pub struct Config {
     #[serde(default)]
     pub limits: crate::resource_limits::Limits,
     pub provider: ProviderConfig,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub provider_profiles: std::collections::BTreeMap<String, ProviderConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     #[serde(default)]
     pub session: SessionConfig,
     #[serde(default)]
@@ -301,7 +307,59 @@ pub fn load_config(root: &Path) -> Result<Config> {
             crate::resource_limits::Limits::default().source_bytes as u64,
         )
         .with_context(|| format!("reading {}", path.display()))?;
-    let cfg: Config = serde_yaml::from_str(&text)?;
+    let mut cfg: Config = serde_yaml::from_str(&text)?;
+    validate_provider(&cfg.provider)?;
+    if cfg.provider_profiles.len() > 16 {
+        bail!("At most 16 named provider profiles are supported");
+    }
+    let raw: serde_yaml::Value = if cfg.provider_profiles.is_empty() {
+        serde_yaml::Value::Null
+    } else {
+        serde_yaml::from_str(&text)?
+    };
+    for (name, profile) in &cfg.provider_profiles {
+        if name == "default"
+            || name.is_empty()
+            || name.len() > 64
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        {
+            bail!("Provider profile names must be short ASCII names; default is reserved");
+        }
+        let definition = &raw["provider_profiles"][name.as_str()];
+        if definition.get("base_url").is_none()
+            || definition.get("auth").is_none()
+            || (profile.auth == ProviderAuth::Bearer && definition.get("api_key_env").is_none())
+        {
+            bail!("Provider profile {name} requires explicit base_url and auth; bearer profiles also require api_key_env");
+        }
+        let endpoint = reqwest::Url::parse(&profile.base_url)
+            .with_context(|| format!("Provider profile {name} has invalid base_url"))?;
+        if !matches!(endpoint.scheme(), "http" | "https")
+            || endpoint.host_str().is_none()
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+        {
+            bail!("Provider profile {name} requires an HTTP(S) base_url without credentials/query/fragment");
+        }
+        if profile.auth == ProviderAuth::Bearer && profile.api_key_env.trim().is_empty() {
+            bail!("Provider profile {name} requires a nonempty api_key_env");
+        }
+        validate_provider(profile).with_context(|| format!("Invalid provider profile {name}"))?;
+    }
+    if let Some(name) = &cfg.provider_profile {
+        if name != "default" {
+            cfg.provider = cfg
+                .provider_profiles
+                .get(name)
+                .with_context(|| format!("Unknown provider profile {name}"))?
+                .clone();
+            cfg.provider.profile_name = Some(name.clone());
+        }
+    }
     if cfg.checks.len() > 32 {
         bail!("At most 32 named check recipes are supported");
     }
@@ -318,9 +376,7 @@ pub fn load_config(root: &Path) -> Result<Config> {
     }
     cfg.limits.validate()?;
     cfg.budgets.session.validate()?;
-    if cfg.provider.max_tokens == 0 {
-        bail!("provider.max_tokens must be positive");
-    }
+
     for model in [
         &cfg.model_roles.coding,
         &cfg.model_roles.verification,
@@ -344,31 +400,6 @@ pub fn load_config(root: &Path) -> Result<Config> {
             bail!("permission must be ask, allow or deny: {value}");
         }
     }
-    if cfg.provider.auth == ProviderAuth::None {
-        let endpoint = reqwest::Url::parse(&cfg.provider.base_url)
-            .context("Keyless provider requires an explicit HTTP(S) base_url")?;
-        if !matches!(endpoint.scheme(), "http" | "https")
-            || endpoint.host_str().is_none()
-            || !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.query().is_some()
-            || endpoint.fragment().is_some()
-            || cfg.provider.base_url.trim_end_matches('/') == base_url()
-        {
-            bail!("Keyless provider requires an explicit HTTP(S) base_url without credentials/query/fragment, such as http://localhost:11434/v1");
-        }
-    }
-    if cfg
-        .provider
-        .reasoning_effort
-        .as_ref()
-        .is_some_and(|v| v.trim().is_empty())
-    {
-        bail!("reasoning_effort must not be empty; omit it for the model default");
-    }
-    if cfg.provider.model.is_empty() {
-        bail!("provider model must be configured");
-    }
     if cfg
         .manager
         .model
@@ -385,21 +416,51 @@ pub fn load_config(root: &Path) -> Result<Config> {
     {
         bail!("summarizer model must not be empty");
     }
-    if cfg
-        .provider
+    if cfg.session.max_conversation_bytes == 0 {
+        bail!("max_conversation_bytes must be positive");
+    }
+    Ok(cfg)
+}
+
+fn validate_provider(provider: &ProviderConfig) -> Result<()> {
+    if provider.max_tokens == 0 {
+        bail!("provider.max_tokens must be positive");
+    }
+    if provider.auth == ProviderAuth::None {
+        let endpoint = reqwest::Url::parse(&provider.base_url)
+            .context("Keyless provider requires an explicit HTTP(S) base_url")?;
+        if !matches!(endpoint.scheme(), "http" | "https")
+            || endpoint.host_str().is_none()
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+            || provider.base_url.trim_end_matches('/') == base_url()
+        {
+            bail!("Keyless provider requires an explicit HTTP(S) base_url without credentials/query/fragment, such as http://localhost:11434/v1");
+        }
+    }
+    if provider
+        .reasoning_effort
+        .as_ref()
+        .is_some_and(|v| v.trim().is_empty())
+    {
+        bail!("reasoning_effort must not be empty; omit it for the model default");
+    }
+    if provider.model.trim().is_empty() {
+        bail!("provider model must be configured");
+    }
+    if provider
         .service_tier
         .as_deref()
         .is_some_and(|tier| tier != "priority")
     {
         bail!("service_tier supports priority; omit it for the provider default");
     }
-    if cfg.session.max_conversation_bytes == 0 {
-        bail!("max_conversation_bytes must be positive");
-    }
-    for metadata in cfg.provider.model_metadata.values() {
+    for metadata in provider.model_metadata.values() {
         metadata.validate()?;
     }
-    Ok(cfg)
+    Ok(())
 }
 
 /// Populate process environment variables from a `.env` file, if it exists.
@@ -948,5 +1009,77 @@ mod model_role_budget_tests {
         let config = super::load_config(root.path()).unwrap();
         assert_eq!(config.model_roles.verification.as_deref(), Some("reviewer"));
         assert_eq!(config.budgets.session.requests, Some(0));
+    }
+}
+
+#[cfg(test)]
+mod provider_profile_tests {
+    use super::*;
+    fn write(root: &Path, selected: &str, profile: &str) {
+        fs::write(root.join("greenlight.yaml"), format!("provider:\n  model: hosted\n  api_key_env: DEFAULT_KEY\nprovider_profiles:\n  local:\n{profile}\n{selected}")).unwrap();
+    }
+    const LOCAL: &str = "    model: qwen3.5:9b\n    base_url: http://localhost:11434/v1\n    auth: none\n    pricing_discovery: false\n";
+    #[test]
+    fn profiles_select_effective_settings_without_inheriting_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "provider_profile: local", LOCAL);
+        let cfg = load_config(root.path()).unwrap();
+        assert_eq!(cfg.provider.model, "qwen3.5:9b");
+        assert_eq!(cfg.provider.auth, ProviderAuth::None);
+        assert_eq!(cfg.provider.profile_name.as_deref(), Some("local"));
+        assert!(!cfg.provider.pricing_discovery);
+        assert!(cfg.provider.model_metadata.is_empty());
+        assert_eq!(
+            crate::credentials::Credential::for_provider(&cfg.provider)
+                .summary
+                .masked,
+            "[not required; auth: none]"
+        );
+        write(root.path(), "", LOCAL);
+        assert_eq!(load_config(root.path()).unwrap().provider.model, "hosted");
+        write(root.path(), "provider_profile: default", LOCAL);
+        assert_eq!(load_config(root.path()).unwrap().provider.model, "hosted");
+        fs::write(
+            root.path().join("greenlight.yaml"),
+            "provider:\n  model: legacy\n",
+        )
+        .unwrap();
+        let cfg = load_config(root.path()).unwrap();
+        let value = serde_yaml::to_value(cfg).unwrap();
+        assert!(value.get("provider_profile").is_none());
+        assert!(value.get("provider_profiles").is_none());
+        assert!(value["provider"].get("profile_name").is_none());
+    }
+    #[test]
+    fn profiles_reject_implicit_auth_endpoints_unknown_names_and_invalid_dormant_settings() {
+        let root = tempfile::tempdir().unwrap();
+        for profile in [
+            "    model: local\n    auth: none",
+            "    model: local\n    base_url: http://localhost:11434/v1",
+            "    model: local\n    base_url: https://example.invalid/v1\n    auth: bearer",
+            "    model: local\n    base_url: https://user:secret@example.invalid/v1\n    auth: none",
+            "    model: local\n    base_url: http://localhost:11434/v1\n    auth: none\n    max_tokens: 0",
+            "    model: local\n    base_url: http://localhost:11434/v1\n    auth: none\n    model_metadata:\n      local:\n        tokenizer: unsupported",
+        ] {
+            write(root.path(), "", profile);
+            assert!(load_config(root.path()).is_err(), "{profile}");
+        }
+        write(root.path(), "provider_profile: absent", LOCAL);
+        assert!(load_config(root.path())
+            .unwrap_err()
+            .to_string()
+            .contains("Unknown provider profile"));
+        write(root.path(), "provider_profile: ''", LOCAL);
+        assert!(load_config(root.path()).is_err());
+        write(root.path(), "", LOCAL);
+        let path = root.path().join("greenlight.yaml");
+        fs::write(
+            &path,
+            fs::read_to_string(&path)
+                .unwrap()
+                .replace("  local:", "  default:"),
+        )
+        .unwrap();
+        assert!(load_config(root.path()).is_err());
     }
 }

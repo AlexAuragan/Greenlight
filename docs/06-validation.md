@@ -1,5 +1,11 @@
 # Validation
 
+## GL-022 named project provider profiles — 2026-12-13
+
+**793 ordinary tests pass** (`--test-threads=2`), sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. New configuration tests cover effective selected settings, independent defaults, legacy serialization without new fields, default selection, unknown/empty selections, explicit endpoint/auth/key-variable requirements, invalid inactive profiles and reserved names. Loopback HTTP checks exercise selected-profile model listing, bearer/keyless behavior and safe profile display without live inference. A saved-child regression changes only the selected name between identical endpoint/model profiles, then changes endpoint/settings or returns to default: each continuation is refused before dispatch, while restoring the original config resumes normally. Existing model-role, pricing, budget, manager, child and recovery tests remain passing.
+
+The resolver feeds the existing effective provider field; no per-role routing, live profile switching, automatic fallback, new checkpoint schema or key persistence is introduced. CLI model listing/info and TUI provider details identify the active profile. See [the configuration contract](71-provider-routing-plan.md) and [the Ollama example](66-ollama.md).
+
 ## GL-022 transport-owned dispatch accounting — 2026-12-12
 
 **789 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. A prepared-dispatch regression supplies a different transport from the engine default with the same model name, a distinct endpoint, conflicting configured rates and opposing service tiers. Usage records the actual transport origin/metadata, standard-tier costs remain available only for standard priced requests, priority costs remain unknown, and an unpriced transport never borrows default rates. Reported token counts remain intact. The default engine transport is deliberately not scripted while the selected transport is scripted, proving discovery/test behavior follows the selected transport. Existing tier coverage now configures the transport that actually sends the request. No inference or external catalog call is used. Named-provider configuration is still pending; see [the delivery plan](71-provider-routing-plan.md).

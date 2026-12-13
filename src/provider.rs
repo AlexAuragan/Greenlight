@@ -35,6 +35,7 @@ pub struct Script {
 /// Safe, ephemeral UI metadata; never includes the full key or URL credentials.
 #[derive(Clone, Debug)]
 pub(crate) struct ConnectionInfo {
+    profile: String,
     auth: crate::config::ProviderAuth,
     pub endpoint: String,
     pub model: String,
@@ -50,6 +51,7 @@ impl ConnectionInfo {
     }
     fn new(cfg: &ProviderConfig, credential: crate::credentials::Summary) -> Self {
         Self {
+            profile: cfg.profile_name.as_deref().unwrap_or("default").into(),
             auth: cfg.auth,
             endpoint: reqwest::Url::parse(&cfg.base_url)
                 .ok()
@@ -63,10 +65,10 @@ impl ConnectionInfo {
     }
     pub fn text(&self) -> String {
         if self.auth == crate::config::ProviderAuth::None {
-            return format!("Endpoint origin: {}\nConfigured default model: {}\nAuthentication: no API key (auth: none)\nNo environment API key is loaded or sent.\nProvider settings are captured at startup; restart after changing them.", self.endpoint, self.model);
+            return format!("Provider profile: {}\nEndpoint origin: {}\nConfigured default model: {}\nAuthentication: no API key (auth: none)\nNo environment API key is loaded or sent.\nProvider settings are captured at startup; restart after changing them.", self.profile, self.endpoint, self.model);
         }
-        format!("Endpoint origin: {}\nConfigured default model: {}\nRequested service tier: {}\nAPI-key variable: {}\nAPI key: {}\nCredential source: {}\n\nPrecedence: inherited environment > .greenlight/.env > project .env.\nAn existing empty variable also overrides files.\nCredentials are loaded at process startup; editing .env does not reload them.\nRestart Greenlight after changing keys. A paused retry retains its captured key.\nOnly the first/last five characters are shown; short keys stay fully hidden.",
-            self.endpoint, self.model, self.service_tier.as_deref().unwrap_or("provider default"), self.credential.name, self.credential.masked, self.credential.source)
+        format!("Provider profile: {}\nEndpoint origin: {}\nConfigured default model: {}\nRequested service tier: {}\nAPI-key variable: {}\nAPI key: {}\nCredential source: {}\n\nPrecedence: inherited environment > .greenlight/.env > project .env.\nAn existing empty variable also overrides files.\nCredentials are loaded at process startup; editing .env does not reload them.\nRestart Greenlight after changing keys. A paused retry retains its captured key.\nOnly the first/last five characters are shown; short keys stay fully hidden.",
+            self.profile, self.endpoint, self.model, self.service_tier.as_deref().unwrap_or("provider default"), self.credential.name, self.credential.masked, self.credential.source)
     }
 }
 
@@ -903,5 +905,41 @@ mod deepinfra_policy_tests {
         assert_eq!(failure.diagnostic.unwrap().body, "Model busy");
         server.join().unwrap();
         std::env::remove_var(key);
+    }
+}
+
+#[cfg(test)]
+mod profile_http_tests {
+    use super::*;
+    #[tokio::test]
+    async fn selected_profile_owns_model_listing_authentication_and_display() {
+        for keyless in [true, false] {
+            let (mock, key, server) =
+                super::http_tests::mock(200, r#"{"data":[{"id":"local-model"}]}"#, "");
+            let root = tempfile::tempdir().unwrap();
+            std::fs::write(root.path().join("greenlight.yaml"), format!("provider:\n  model: default-model\n  base_url: http://127.0.0.1:9/v1\n  api_key_env: UNUSED_DEFAULT_KEY\nprovider_profile: selected\nprovider_profiles:\n  selected:\n    model: local-model\n    base_url: {}\n    auth: {}\n    api_key_env: {key}\n", mock.cfg.base_url, if keyless { "none" } else { "bearer" })).unwrap();
+            let cfg = crate::config::load_config(root.path()).unwrap();
+            let mut provider = Provider::new(cfg.provider);
+            provider.client = Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(3))
+                .build()
+                .unwrap();
+            assert_eq!(provider.models().await.unwrap(), ["local-model"]);
+            let request = String::from_utf8(server.join().unwrap())
+                .unwrap()
+                .to_ascii_lowercase();
+            assert!(request.starts_with("get /v1/models"));
+            assert_eq!(
+                request.contains("authorization: bearer fixture-key"),
+                !keyless
+            );
+            assert!(!request.contains("unused_default_key"));
+            let text = provider.connection_info().text();
+            assert!(text.contains("Provider profile: selected"));
+            assert!(text.contains("Configured default model: local-model"));
+            assert!(!text.contains("fixture-key"));
+            std::env::remove_var(key);
+        }
     }
 }

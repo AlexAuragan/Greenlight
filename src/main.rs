@@ -609,7 +609,8 @@ async fn main() -> Result<()> {
             let model = model.as_deref().unwrap_or(&cfg.provider.model);
             let metadata = pricing::resolve(&root, &cfg.provider, model, refresh_pricing).await;
             println!(
-                "Model: {model}\n{}",
+                "Provider profile: {}\nModel: {model}\n{}",
+                cfg.provider.profile_name.as_deref().unwrap_or("default"),
                 serde_json::to_string_pretty(&metadata)?
             );
             if let Some(p) = &metadata.pricing {
@@ -1254,6 +1255,15 @@ async fn main() -> Result<()> {
         }
         Commands::Models { pricing } => {
             let engine = engine::Engine::open(&root)?;
+            eprintln!(
+                "Provider profile: {}",
+                engine
+                    .cfg
+                    .provider
+                    .profile_name
+                    .as_deref()
+                    .unwrap_or("default")
+            );
             for m in engine.provider.models().await? {
                 println!("{m}");
                 if pricing {

@@ -1,6 +1,6 @@
 # Remaining work
 
-Updated 2026-12-12. This is the canonical open backlog; completed work is recorded in Git, the [decision log](docs/16-decision-log.md) and [runtime documentation](docs/README.md). IDs remain stable when priorities change. New findings use new IDs, rather than renumbering existing references.
+Updated 2026-12-13. This is the canonical open backlog; completed work is recorded in Git, the [decision log](docs/16-decision-log.md) and [runtime documentation](docs/README.md). IDs remain stable when priorities change. New findings use new IDs, rather than renumbering existing references.
 
 P0/P1 feature work, installer, TUI redesign and recovery improvements merged into master on 2026-11-19. This does not mean no defects remain. Implement one feature at a time, preserve audit evidence and distinguish model claims from recorded verification.
 
@@ -17,12 +17,12 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
 
   - **Provider selection:** [scope, risks and delivery order](docs/71-provider-routing-plan.md).
     - [x] Make prepared-dispatch accounting follow its selected transport: endpoint attribution, metadata/catalog resolution and service-tier pricing guards. Same-model/different-provider regression keeps default rates/tier from leaking into another transport. Named profiles are not implemented yet.
-    - [ ] Add validated named provider profiles and explicit project-level selection, preserving the existing default config; wire credentials display, effective defaults, model listing/pricing and continuation identity together.
+    - [x] Named provider profiles and explicit project-level selection implemented on `feat/ollama-local-test-kit`, unmerged (2026-12-13). `provider_profiles` stores complete settings; `provider_profile` selects one at startup, with `default` preserving the legacy block. Effective model defaults, credentials display, model listing/pricing and continuation identity use the selected provider. Unknown/invalid profiles fail before dispatch; no automatic fallback.
     - [ ] Add per-role/workflow/child provider routing with persisted resolved identity and no automatic fallback.
     - [ ] Design and implement context compaction after route identity and context measurements; original evidence and exact prepared retries remain intact.
     - [ ] Bound code retrieval and opt-in MCP separately, preserving project scope, permissions and resource budgets.
 
-**Next bounded coding slice:** named provider configuration and explicit project-level selection. The protocol-reliability implementation and transport-accounting prerequisite are complete on the unmerged feature branch. No automatic fallback, compaction or MCP is enabled.
+**Next bounded coding slice:** per-role/workflow/child provider routing with persisted resolved identity and no automatic fallback. Project-level named profiles, protocol reliability and transport-owned accounting are implemented on the unmerged feature branch. No automatic fallback, compaction or MCP is enabled.
 
 ## Before further UI experiments
 

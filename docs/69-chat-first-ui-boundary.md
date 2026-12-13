@@ -55,4 +55,4 @@ Done means we can change a layout or test a chat-first prototype by substituting
 
 ## Next existing coding item
 
-The GL-022 child protocol-reliability implementation is complete on the unmerged feature branch. The next bounded provider slice is [named configuration and explicit project-level selection](71-provider-routing-plan.md), following the transport-accounting prerequisite. Context compaction, retrieval and MCP remain separate later slices. This work can proceed independently of the deferred chat redesign; GL-038's backend boundary must be established before that redesign is implemented.
+The GL-022 child protocol-reliability implementation is complete on the unmerged feature branch. [Named configuration and explicit project-level selection](71-provider-routing-plan.md) are implemented alongside transport-owned accounting; per-role/workflow/child routing is the next provider slice. Context compaction, retrieval and MCP remain separate later slices. This work can proceed independently of the deferred chat redesign; GL-038's backend boundary must be established before that redesign is implemented.

@@ -1,5 +1,9 @@
 # Code review
 
+## GL-022 named project provider profiles — 2026-12-13
+
+Configuration loading validates the legacy provider plus up to sixteen complete named profiles, then resolves the explicit project selector into the existing effective provider field. One shared provider validator avoids diverging rules. Named entries require explicit endpoint/auth and bearer key-variable names; no default-provider settings or credentials are merged into them. A skipped runtime-only profile label reaches existing provider details without altering legacy serialized config. New optional source fields are omitted when absent, preserving the legacy fingerprint representation. Selected profile/configuration identity participates in existing continuation fingerprints; no second registry, dispatch path, scheduler, fallback or hot switching is added. Explicit model overrides remain model names on the selected endpoint. Loopback authentication/listing and saved-child continuation regressions exercise that boundary.
+
 ## GL-022 selected-transport accounting prerequisite — 2026-12-12
 
 Prepared dispatch already accepts a Provider; metadata discovery, safe origin attribution and service-tier cost guards must use that Provider's captured configuration. Removed default-provider fallbacks from those fields so another endpoint cannot inherit the default's pricing or tier. Token reservation already used the transport output cap and continues to do so. Session-wide budgets, cancellation, ownership, retry and trace recording remain on the existing engine path. Scripted discovery detection likewise follows the selected transport. No routing registry, config schema or credentials policy is added here. The next profile-selection slice is bounded in docs/71-provider-routing-plan.md.

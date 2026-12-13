@@ -2591,3 +2591,49 @@ async fn phased_child_rejects_combined_report_and_reopens_with_identical_complet
         .iter()
         .any(|event| event.2 == "parallel.child-tool-requested"));
 }
+
+#[tokio::test]
+async fn changing_selected_provider_profile_blocks_saved_children_before_dispatch() {
+    fn pause(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] == SYSTEM {
+            Ok("SIBLING_REPORT".into())
+        } else {
+            Err("fixture pause before child report".into())
+        }
+    }
+    let (root, engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let path = root.path().join("greenlight.yaml");
+    let original = fs::read_to_string(&path).unwrap();
+    let profiles = "\nprovider_profiles:\n  local-a:\n    model: fixture\n    auth: none\n    base_url: http://127.0.0.1:11434/v1\n  local-b:\n    model: fixture\n    auth: none\n    base_url: http://127.0.0.1:11434/v1\nprovider_profile: local-a\n";
+    let configured = format!("{original}{profiles}");
+    fs::write(&path, &configured).unwrap();
+    drop(engine);
+    let mut engine = Engine::open(root.path()).unwrap();
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(pause);
+    engine.run(&s.id, None, None).await.unwrap();
+    assert_eq!(engine.store.session(&s.id).unwrap().status, "blocked");
+    for changed in [
+        configured.replace("provider_profile: local-a", "provider_profile: local-b"),
+        configured.replace("11434", "11435"),
+        configured.replace("provider_profile: local-a", "provider_profile: default"),
+    ] {
+        fs::write(&path, changed).unwrap();
+        let mut reopened = Engine::open(root.path()).unwrap();
+        let calls = script(&mut reopened, vec![]);
+        assert!(reopened.resume_saved(&s.id).await.is_err());
+        assert!(calls.lock().unwrap().requests.is_empty());
+    }
+    fs::write(&path, &configured).unwrap();
+    let mut reopened = Engine::open(root.path()).unwrap();
+    script(
+        &mut reopened,
+        vec![
+            Ok("action: artifact\nname: correctness.md\ncontent: Report"),
+            Ok("action: finish"),
+        ],
+    );
+    reopened.resume_saved(&s.id).await.unwrap();
+    assert_eq!(reopened.store.session(&s.id).unwrap().status, "completed");
+}
