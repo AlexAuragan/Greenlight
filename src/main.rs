@@ -23,6 +23,7 @@ mod child_workflow;
 mod child_workspace;
 mod config;
 mod context_measurement;
+mod context_plan;
 mod continuation;
 mod conversation_dump;
 mod credentials;
@@ -230,6 +231,13 @@ enum Commands {
         scope: usage::Scope,
         #[arg(long)]
         json: bool,
+    },
+    /// Inspect an advisory context plan and verify its original source links; no inference
+    ContextPlan {
+        session: String,
+        /// Exact branch-visible plan event; omit to inspect the latest
+        #[arg(long)]
+        event: Option<i64>,
     },
     /// Show model metadata, discovering supported public provider rates when needed
     ModelInfo {
@@ -602,6 +610,11 @@ async fn main() -> Result<()> {
             } else {
                 print!("{}", report.display());
             }
+        }
+        Commands::ContextPlan { session, event } => {
+            let store = store::Store::open(&root)?;
+            let plan = store.context_plan(&store.session(&session)?, event)?;
+            println!("{}", serde_json::to_string_pretty(&plan)?);
         }
         Commands::ModelInfo {
             model,

@@ -1,5 +1,11 @@
 # Code review
 
+## GL-022 root advisory context planner — 2026-12-13
+
+A small typed transcript records closed tool exchanges at root host action boundaries, never classifying prose or `user` roles as human versus tool data. Human/unknown context, artifact/draft and detector evidence stay protected. Repair chains close only with an accepted action; those ending in artifact registration stay protected. The last two completed tool exchanges remain verbatim, candidates cannot cross protected gaps, and context mutation clears earlier indices. Restored transcripts start protected rather than reusing historical ranges as authority.
+
+New-request boundaries publish versioned advisory events under the existing execution capability and immediate SQLite transaction. Owner/session/branch/step and attempt are checked, and original content-addressed message references remain reachable in dumps. Exact CLI inspection checks ancestry visibility, original blob integrity/digest, version/policy, owner/attempt provenance and recomputed range coverage. Retry/retained-response paths bypass planning. The pending-guidance gate conservatively yields no candidates. Publication failure leaves no visible plan; orphan blobs are harmless. No compactor, active projection, new continuation semantics, request rewrite, permissions or frontend state is introduced. Active projection/checkpoint and child provenance work remain explicit follow-ups.
+
 ## GL-022 observation-only context measurements — 2026-12-13
 
 A small backend measurement module observes the final prepared message vector; it neither changes messages nor makes dispatch decisions. The existing dispatch transaction persists the optional usage snapshot and correlated technical event with exact message traces. Actual transport metadata supplies capacity and output reserve. Original pre-dispatch estimates remain independent of provider-normalized counts, and old records retain unknown measurements. Role byte totals include explicit array overhead; no semantic provenance is inferred from message contents. The normal activity filter hides the new technical event.

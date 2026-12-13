@@ -169,7 +169,10 @@ impl Dump {
         let mut requests = HashSet::new();
         let mut responses = HashSet::new();
         for event in &events {
-            if matches!(event.kind.as_str(), "model.request" | "model.response") {
+            if matches!(
+                event.kind.as_str(),
+                "model.request" | "model.response" | "context.plan"
+            ) {
                 match serde_json::from_str::<Value>(&event.data) {
                     Ok(value) => {
                         if let Some(call) = value["call_id"].as_str() {
@@ -179,7 +182,7 @@ impl Dump {
                                 responses.insert(call.to_owned());
                             }
                         }
-                        let refs: Vec<&str> = if event.kind == "model.request" {
+                        let refs: Vec<&str> = if event.kind != "model.response" {
                             value["messages"]
                                 .as_array()
                                 .map(|a| a.iter().filter_map(Value::as_str).collect())

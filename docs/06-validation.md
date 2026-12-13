@@ -1,5 +1,11 @@
 # Validation
 
+## GL-022 root advisory eligibility and source provenance — 2026-12-13
+
+**813 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help exposes `context-plan`. Six new tests exercise the real root loop plus pure range policy: exact source/digest reconstruction after reopening, unchanged model request count/body, dump links, fork-cutoff visibility and exact-event refusal, host-labelled closed tool exchanges, recent-tail/human-gap preservation, context mutation/restored-state protection, all unsafe boundary variants, indivisible repair chains, protected artifact drafts, malformed coverage/missing source refusal, failed-publication atomicity and stale-owner rejection. No live model inference is used.
+
+New-request advisory records reuse the existing execution capability and trace blobs. Pending guidance yields no candidates; retry/retained-response paths bypass publication. Plans remain diagnostic history, never active memory, permission, verification or executable continuations. Original checkpoint formats and requests remain unchanged. See [inspection and remaining scope](72-context-measurement-and-compaction.md#root-advisory-planner--2026-12-13).
+
 ## GL-022 observation-only context measurements — 2026-12-13
 
 **807 ordinary tests pass**, sixteen opt-in cases ignored (`cargo test --locked --offline -- --test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. New tests cover exact Unicode message serialization/digests, role bytes plus array overhead, absent/invalid capacity metadata, checked output reserve arithmetic, unknown estimates, historical metadata and calls, actual routed transport capacity, trace reconstruction, preserved original estimates after provider usage normalization and matching saved-retry digests. Existing child phase guidance, budget, cancellation, recovery and UI readers remain covered. No live model inference or new catalog/tokenizer request is used.

@@ -1,6 +1,6 @@
 # GL-022 context measurement and compaction contract
 
-Design recorded 2026-12-13 after provider routing. This document defines the implementation slices. Observation-only measurements and optional configured serving-capacity metadata are implemented on the feature branch as of 2026-12-13; see the [usage reference](18-token-usage-and-pricing.md#prepared-context-measurements-gl-022). Compaction remains a proposal; no measured token savings are claimed. GL-022 remains open.
+Design recorded 2026-12-13 after provider routing. This document defines the implementation slices. Observation-only measurements and optional configured serving-capacity metadata are implemented on the feature branch as of 2026-12-13; see the [usage reference](18-token-usage-and-pricing.md#prepared-context-measurements-gl-022). Root advisory eligibility/source plans are also implemented; active memory/projection linkage and compaction remain pending. No measured token savings are claimed. GL-022 remains open.
 
 ## Purpose and current evidence
 
@@ -98,10 +98,29 @@ For the worker model, insert one clearly labelled host memory section with sourc
 3. **Opt-in execution:** one compaction attempt at an eligible boundary, budgeted cancellation and failure behavior, root then child acceptance. Compare an identical long task with compaction off/on for constraint retention, evidence correctness, tool outcomes, requests/cost, occupancy and latency. Byte savings alone are insufficient acceptance.
 4. **Policy decision:** choose trigger/margin/defaults only after the measurements and local quality experiment. Automatic activation remains off until this gate. Retrieval and MCP remain independent work.
 
-The next coding task is item 1. This design resolves the architecture and delivery boundaries; it does not mark context compaction complete or require the user to run anything now.
+Observation and the root advisory portion of item 2 are implemented; the next coding task is bounded memory candidates and versioned projection/checkpoint linkage. This design resolves the architecture and delivery boundaries; it does not mark context compaction complete or require the user to run anything now.
 
 ## Observation implementation notes — 2026-12-13
 
 New usage calls carry a version-1 measurement; pre-existing records remain unknown. The existing dispatch transaction persists it with exact request traces, and a call-correlated technical event includes it in dumps. Request details uses a shared backend formatter. Pre-dispatch input estimates remain separate from final reported counts. Capacity is explicitly configured per profile/model; no extra inference or capacity lookup is added.
 
 The initial breakdown is protocol-role bytes plus exact array framing overhead. Semantic assembly labels remain deferred: host context, tool evidence and literal human text can all use the same role, and classifying their text would misrepresent provenance. Child/actor details remain in their exact input and existing child request correlation, rather than being scraped into measurements. A future planner must supply typed labels/actor identity at assembly boundaries. Unknown or exhausted input allowance is diagnostic only in this slice; it does not introduce a new blocker. The planner/policy gate will define explicit handling before any automatic context management.
+
+## Root advisory planner — 2026-12-13
+
+The root coding loop now labels closed tool exchanges at host action boundaries. A closed exchange records a returned outcome, including an error, rather than asserting success. Artifact/draft messages and detector evidence remain protected in this first planner. A protocol repair response and correction stay in an unfinished protected range until a subsequent accepted action closes the chain. Human/manager guidance is never classified by prose or role. Additions interrupt an unfinished repair chain; withdrawal or mutation invalidates old indices. Initial/restored context stays protected. The last two completed exchanges stay verbatim, and a candidate run cannot cross a protected gap. The planner identifies structural candidates only; it does not claim that they save tokens or fit a model window.
+
+Planning occurs only at a new root request boundary, after guidance refresh and the existing byte guard, with no retained response or frozen retry. Children, independent verification, manager and summary requests are deliberately unchanged. Queued guidance blocks candidates even if already present in the prepared messages but not yet acknowledged by dispatch. Other unsafe-boundary types are explicit in the planner; host control flow and existing pending-write/cleanup checks keep approval/tool/question waits and uncertain effects out of publication. No worker runs while waiting simply to produce a plan.
+
+A `context.plan` diagnostic records version/policy, root scope, attempt/owner, event cutoff, ordered original message hashes and digest, host-labelled completed ranges, candidate ranges and their protected complement. The existing execution capability and session scope are rechecked inside the publication transaction. Blob references and the event publish together; failed publication can leave unreferenced blobs but no visible plan. Nothing replaces a continuation or active execution vector. These diagnostics are hidden in normal activity, retained in technical history and linked to exact source bodies in conversation dumps.
+
+Inspect without inference:
+
+```sh
+greenlight context-plan SESSION_ID              # latest branch-visible advisory plan
+greenlight context-plan SESSION_ID --event 123  # exact event; never substitutes another
+```
+
+Inspection works after reopening and checks version/policy, session/branch/step/attempt/owner provenance, original blob integrity and input digest, ordered range bounds and recomputed policy/protected coverage. A fork sees only plans within its ancestry cutoff. Unknown versions, missing/tampered sources and invalid coverage fail explicitly. A historical plan is evidence of what the host considered then, not a claim that the current workspace still matches. There is no workspace fingerprint or compactor call in this diagnostic, and it is never accepted as an executable projection.
+
+**Still pending:** validated bounded model-authored memory, direct original-to-memory provenance, repeat-depth limits, current workspace/input fingerprint capture, active projection publication together with a bumped continuation version, drift/cancellation/crash recovery, child/stage labels and opt-in inference. Root provenance is intentionally conservative after reopen: original messages remain available, but historical advisory ranges are not silently restored as execution authority. No checkpoint format has changed, no compactor has run, and no messages are omitted.

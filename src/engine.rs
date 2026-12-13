@@ -1568,6 +1568,9 @@ impl Engine {
             messages = saved;
             replay = response;
         }
+        let mut provenance = crate::context_plan::Transcript::default();
+        provenance.observe(&messages)?;
+        let mut exchange_start = None;
         let mut repairs = crate::agent_protocol::Repairs::default();
         // Continue until the model finishes, reports a deviation, or execution fails/stops.
         // Legacy max_turns settings are accepted for compatibility, not enforced.
@@ -1590,6 +1593,10 @@ impl Engine {
             if replay.is_none() && !frozen_retry {
                 self.store
                     .refresh_guidance_messages(s, &step.id, &mut messages)?;
+                if provenance.observe(&messages)? {
+                    // Guidance additions/withdrawals interrupt any unfinished repair chain.
+                    exchange_start = None;
+                }
             }
             let bytes = serde_json::to_vec(&messages)?.len();
             if bytes > self.cfg.session.max_conversation_bytes {
@@ -1597,6 +1604,10 @@ impl Engine {
                 self.store
                     .event(s, Some(&step.id), "context.limit-reached", &reason)?;
                 bail!("{reason}");
+            }
+            if replay.is_none() && !frozen_retry {
+                self.store
+                    .record_context_plan(s, &step.id, &messages, &mut provenance)?;
             }
             let replaying = replay.is_some();
             let (raw, model_event) = if let Some(response) = replay.take() {
@@ -1666,6 +1677,7 @@ impl Engine {
             // An in-flight response cannot authorize work against an input
             // version that changed while the model was running.
             self.enforce_input_approvals(s, wf, step, &self.select_inputs(s, wf, step)?)?;
+            exchange_start.get_or_insert(messages.len());
             messages.push(json!({"role":"assistant","content":raw}));
             let action = match parse_action(&raw) {
                 Ok(a) => {
@@ -1686,6 +1698,7 @@ impl Engine {
                         bail!("{reason}");
                     }
                     messages.push(json!({"role":"user","content":result}));
+                    provenance.observe(&messages)?;
                     continue;
                 }
             };
@@ -1701,6 +1714,7 @@ impl Engine {
                     &serde_json::to_string(&annotation)?,
                 )?;
             }
+            let completed_tool_exchange = action.action == "tool";
             match action.action.as_str() {
                 "tool" => {
                     let kind = action.tool.as_deref().context("tool action missing tool")?;
@@ -1853,6 +1867,14 @@ impl Engine {
                     return Ok(Outcome::Done(action.summary.unwrap_or_default()));
                 }
                 _ => bail!("unexpected action"),
+            }
+            if let Some(start) = exchange_start.take() {
+                if completed_tool_exchange {
+                    provenance.complete(&messages, start)?;
+                } else {
+                    // Artifact/draft and detector evidence remain protected in this first planner.
+                    provenance.observe(&messages)?;
+                }
             }
         }
     }

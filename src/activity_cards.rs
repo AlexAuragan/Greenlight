@@ -337,6 +337,7 @@ pub fn is_protocol(kind: &str) -> bool {
             | "step.definition"
             | "context.assembled"
             | "context.measured"
+            | "context.plan"
             | "model.output"
             | "tool.request"
             | "tool.finished"
