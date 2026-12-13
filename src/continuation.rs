@@ -233,6 +233,13 @@ impl Engine {
                 }
             }
         }
+        if !self.cfg.provider_roles.is_empty()
+            || !crate::provider_routes::snapshot(&workflow.steps)
+                .profiles
+                .is_empty()
+        {
+            bytes.extend_from_slice(&serde_json::to_vec(&self.cfg.original_provider)?);
+        }
         let plans: Vec<_> = definitions
             .iter()
             .filter_map(|step| step.review.as_ref())

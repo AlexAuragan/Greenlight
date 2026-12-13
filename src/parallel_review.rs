@@ -38,6 +38,8 @@ pub struct Child {
 #[serde(deny_unknown_fields)]
 pub struct Task {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<crate::child_agent::Spec>,
     pub id: String,
     pub prompt: String,
@@ -121,6 +123,8 @@ pub(crate) fn safe_path(path: &str) -> bool {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<crate::child_agent::State>,
     pub id: String,
@@ -359,9 +363,6 @@ impl Engine {
             .context("No active reviewer owner")?;
         let run = uuid::Uuid::new_v4().to_string();
         let local = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mut provider = self.provider.clone();
-        provider.retry_cancel = local.clone();
-        provider.live = None;
         let profile = match job.agent.as_ref() {
             Some(state) if state.writer => "private-writer",
             Some(state) => match state.kind() {
@@ -575,6 +576,9 @@ impl Engine {
                 raw
             } else {
                 crate::child_agent::check_limit(&job, self.cfg.session.max_conversation_bytes)?;
+                let mut provider = self.transport(job.provider_profile.as_deref())?;
+                provider.retry_cancel = local.clone();
+                provider.live = None;
                 let prepared = job
                     .agent
                     .as_ref()
@@ -917,11 +921,82 @@ impl Engine {
                 } else {
                     String::new()
                 };
-                let agent = task.agent.as_ref().map(|spec| crate::child_agent::State {
+                let inherited_profile = task
+                    .provider_profile
+                    .as_deref()
+                    .or(step.provider_profile.as_deref())
+                    .or(self.cfg.role_provider(PURPOSE));
+                let mut agent = task.agent.as_ref().map(|spec| crate::child_agent::State {
                     writer: spec.tools == ["read", "write"],
                     source: spec.resolved.clone(),
                     ..Default::default()
                 });
+                if let Some(source) = agent.as_mut().and_then(|state| state.source.as_mut()) {
+                    let routed = inherited_profile.is_some()
+                        || source
+                            .steps
+                            .iter()
+                            .any(|stage| stage.provider_profile.is_some());
+                    if routed {
+                        let base = inherited_profile
+                            .or(self.cfg.provider.profile_name.as_deref())
+                            .unwrap_or("default");
+                        for stage in &mut source.steps {
+                            let owns_route =
+                                stage.provider_profile.is_some() || task.provider_profile.is_some();
+                            let name = stage
+                                .provider_profile
+                                .get_or_insert_with(|| base.to_owned());
+                            if stage.model.is_none()
+                                && matches!(
+                                    stage.kind,
+                                    crate::child_agent::StageKind::Agent
+                                        | crate::child_agent::StageKind::ToolFreeAgent
+                                )
+                            {
+                                let model = self
+                                    .cfg
+                                    .model_roles
+                                    .verification
+                                    .as_ref()
+                                    .or(if owns_route {
+                                        None
+                                    } else {
+                                        step.model.as_ref()
+                                    })
+                                    .unwrap_or(&self.cfg.provider_config(Some(name))?.model);
+                                stage.model = Some(model.clone());
+                            }
+                        }
+                    }
+                }
+                let first = agent
+                    .as_ref()
+                    .and_then(|state| state.source.as_ref()?.steps.first());
+                let provider_profile = first
+                    .and_then(|stage| stage.provider_profile.clone())
+                    .or_else(|| inherited_profile.map(str::to_owned));
+                let routed_model = self.cfg.model_roles.verification.as_deref();
+                let job_model = task
+                    .model
+                    .clone()
+                    .or_else(|| first.and_then(|stage| stage.model.clone()))
+                    .or_else(|| routed_model.map(str::to_owned))
+                    .or_else(|| {
+                        if task.provider_profile.is_none() {
+                            step.model.clone()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(if provider_profile.is_some() {
+                        self.cfg
+                            .provider_config(provider_profile.as_deref())?
+                            .model
+                            .clone()
+                    } else {
+                        model.to_owned()
+                    });
                 let system = agent.as_ref().map_or(SYSTEM, |state| state.system());
                 let mut messages = vec![
                     json!({"role":"system","content":system}),
@@ -947,6 +1022,7 @@ impl Engine {
                     bail!("Review {} exceeds the conversation byte limit", task.id);
                 }
                 let job = Job {
+                    provider_profile,
                     agent,
                     id: task.id.clone(),
                     output: task.output.clone(),
@@ -966,14 +1042,7 @@ impl Engine {
                         }) {
                         "(host stage)".into()
                     } else {
-                        task.model.clone().unwrap_or_else(|| {
-                            self.cfg
-                                .model_roles
-                                .verification
-                                .as_deref()
-                                .unwrap_or(model)
-                                .into()
-                        })
+                        job_model
                     },
                     messages,
                     report: None,

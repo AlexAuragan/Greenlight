@@ -51,6 +51,7 @@ mod protocol_benchmark;
 mod provider;
 mod provider_diagnostic;
 mod provider_failure;
+mod provider_routes;
 mod resource_limits;
 mod restore;
 mod review_workflow;

@@ -44,6 +44,9 @@ pub struct Engine {
     pub cfg: Config,
     pub store: Store,
     pub provider: Provider,
+    request_routes:
+        std::cell::RefCell<std::collections::BTreeMap<(String, String), Option<String>>>,
+    pub(crate) provider_transports: std::collections::BTreeMap<String, Provider>,
     pub tools: Tools,
     /// The foreground TUI can suspend a failed request and explicitly retry its exact messages.
     pub interactive_provider_retry: bool,
@@ -58,6 +61,24 @@ impl Engine {
         let cfg = config::load_config(&root)?;
         let store = Store::open(&root)?;
         let provider = Provider::new(cfg.provider.clone());
+        let mut provider_transports = std::collections::BTreeMap::new();
+        for (name, settings) in cfg.provider_profiles.iter().chain(std::iter::once((
+            &"default".to_owned(),
+            cfg.original_provider.as_ref().unwrap(),
+        ))) {
+            let mut settings = settings.clone();
+            settings.profile_name = Some(name.clone());
+            let active = cfg.provider.profile_name.as_deref().unwrap_or("default");
+            let mut transport = if name == active {
+                provider.clone()
+            } else {
+                Provider::new(settings.clone())
+            };
+            transport.cfg = settings;
+            transport.retry_cancel = provider.retry_cancel.clone();
+            provider_transports.insert(name.clone(), transport);
+        }
+
         let tools = Tools::new(root.clone(), cfg.permissions.clone())?;
         Ok(Self {
             continuation: Default::default(),
@@ -69,12 +90,57 @@ impl Engine {
             cfg,
             store,
             provider,
+            provider_transports,
+            request_routes: Default::default(),
             tools,
             interactive_provider_retry: false,
             review_slots: tokio::sync::Semaphore::new(2),
             #[cfg(test)]
             child_commands: Default::default(),
         })
+    }
+    pub(crate) fn transport(&self, name: Option<&str>) -> Result<Provider> {
+        let mut transport = match name {
+            None => self.provider.clone(),
+            Some(name) => self
+                .provider_transports
+                .get(name)
+                .with_context(|| format!("Unknown captured provider profile {name}"))?
+                .clone(),
+        };
+        // UI workers replace these handles after startup; route through the
+        // current handles without recapturing credentials or request settings.
+        transport.retry_cancel = self.provider.retry_cancel.clone();
+        transport.live = self.provider.live.clone();
+        Ok(transport)
+    }
+    fn step_profile(&self, s: &Session, step: &str) -> Result<Option<String>> {
+        let key = (s.id.clone(), step.to_owned());
+        if let Some(profile) = self.request_routes.borrow().get(&key) {
+            return Ok(profile.clone());
+        }
+        let folder = crate::paths::workflows_directory(&self.root)?.join(&s.workflow);
+        let profile = if folder.join("workflow.yaml").exists() {
+            config::load_workflow(&self.root, &s.workflow)?
+                .steps
+                .get(step)
+                .and_then(|step| step.provider_profile.clone())
+        } else {
+            None
+        };
+        self.request_routes
+            .borrow_mut()
+            .insert(key, profile.clone());
+        Ok(profile)
+    }
+    fn request_profile(&self, s: &Session, step: &str, purpose: &str) -> Result<Option<String>> {
+        let role = self.cfg.role_provider(purpose);
+        if matches!(purpose, "manager" | "summarizer") {
+            return Ok(role.map(str::to_owned));
+        }
+        Ok(self
+            .step_profile(s, step)?
+            .or_else(|| role.map(str::to_owned)))
     }
     pub async fn run_named_check(&mut self, id: &str, name: &str, prepare: bool) -> Result<()> {
         let session = self.store.session(id)?;
@@ -191,8 +257,23 @@ impl Engine {
         if !continuing {
             self.store.close_continuation(&s, false)?;
         }
+        let mut pinned_routes: Option<crate::provider_routes::Plan> = None;
         while s.status != "completed" && steps < 100 {
             let workflow = config::load_workflow(&self.root, &s.workflow)?;
+            let routing = crate::provider_routes::snapshot(&workflow.steps);
+            if let Some(pinned) = &pinned_routes {
+                let routed = !self.cfg.provider_roles.is_empty()
+                    || !pinned.profiles.is_empty()
+                    || !routing.profiles.is_empty();
+                if routed && pinned != &routing {
+                    let step = s.current_step.clone();
+                    self.block(&mut s, "Workflow provider routing changed during this run. Start a fresh attempt to use the changed routing; no request was sent to a different provider.", &step).await?;
+                    break;
+                }
+            } else {
+                pinned_routes = Some(routing);
+            }
+
             if !continuing {
                 self.store.validate_manager_routes(&s, &workflow)?;
             }
@@ -201,11 +282,56 @@ impl Engine {
                 .get(&s.current_step)
                 .context("current step absent from workflow")?
                 .clone();
+            self.request_routes.borrow_mut().insert(
+                (s.id.clone(), step.id.clone()),
+                step.provider_profile.clone(),
+            );
             let override_prompt = extra.unwrap_or("");
+            let purpose = if step.kind == "parallel_review" {
+                crate::parallel_review::PURPOSE
+            } else {
+                "coding"
+            };
+            let coding_differs = self.cfg.role_provider("coding").is_some_and(|name| {
+                name != self
+                    .cfg
+                    .provider
+                    .profile_name
+                    .as_deref()
+                    .unwrap_or("default")
+            });
+            // Legacy reviewers inherit the parent model. Across a configured
+            // provider boundary, use the verification profile's own default.
+            let inherited_coding_model = if step.provider_profile.is_none()
+                && self.cfg.role_provider(purpose).is_none()
+                && !coding_differs
+            {
+                self.cfg.model_roles.coding.as_deref()
+            } else {
+                None
+            };
+            let role_model = if purpose == crate::parallel_review::PURPOSE {
+                self.cfg
+                    .model_roles
+                    .verification
+                    .as_deref()
+                    .or(inherited_coding_model)
+            } else {
+                self.cfg.model_roles.coding.as_deref()
+            };
             let resolved_model = model_override
                 .or(step.model.as_deref())
-                .or(self.cfg.model_roles.coding.as_deref())
-                .unwrap_or(&self.cfg.provider.model)
+                .or(role_model)
+                .unwrap_or(
+                    &self
+                        .cfg
+                        .provider_config(
+                            step.provider_profile
+                                .as_deref()
+                                .or(self.cfg.role_provider(purpose)),
+                        )?
+                        .model,
+                )
                 .to_owned();
             let definition = serde_yaml::to_string(&step)?;
             let resolved_model = if continuing {
@@ -555,11 +681,32 @@ impl Engine {
         messages: &[serde_json::Value],
         interaction: Option<(&str, &str)>,
     ) -> Result<String> {
+        let role_default = if matches!(purpose, "verification" | "deviation-detector")
+            && self.step_profile(s, step)?.is_none()
+        {
+            let verification = self.cfg.role_provider("verification");
+            let coding_differs = self.cfg.role_provider("coding").is_some_and(|name| {
+                name != self
+                    .cfg
+                    .provider
+                    .profile_name
+                    .as_deref()
+                    .unwrap_or("default")
+            });
+            if verification.is_some() || coding_differs {
+                Some(self.cfg.provider_config(verification)?.model.as_str())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let model = if matches!(purpose, "verification" | "deviation-detector") {
             self.cfg
                 .model_roles
                 .verification
                 .as_deref()
+                .or(role_default)
                 .unwrap_or(model)
         } else {
             model
@@ -726,6 +873,8 @@ impl Engine {
         messages: &[serde_json::Value],
         interaction: Option<(&str, &str)>,
     ) -> Result<String> {
+        let profile = self.request_profile(s, step, purpose)?;
+        let transport = self.transport(profile.as_deref())?;
         self.dispatch_prepared_call(
             s,
             step,
@@ -735,7 +884,7 @@ impl Engine {
                 messages,
                 interaction,
             },
-            &self.provider,
+            &transport,
         )
         .await
     }
@@ -820,6 +969,18 @@ impl Engine {
                 .unwrap_or_else(|_| "unknown provider".into());
             let mut call =
                 crate::usage::Call::new(s, step, purpose, model, &provider, metadata, messages);
+            call.provider_profile = Some(
+                transport
+                    .cfg
+                    .profile_name
+                    .as_deref()
+                    .unwrap_or("default")
+                    .to_owned(),
+            );
+            if let Some(preview) = &self.provider.live {
+                preview.lock().unwrap().connection = Some(transport.connection_info());
+            }
+
             if let Some((message, snapshot)) = interaction {
                 call.manager_message_id = Some(message.into());
                 call.manager_snapshot_id = Some(snapshot.into());
@@ -2142,3 +2303,7 @@ mod name_tests {
 #[cfg(test)]
 #[path = "provider_engine_tests.rs"]
 mod provider_failure_tests;
+
+#[cfg(test)]
+#[path = "provider_routing_tests.rs"]
+mod provider_routing_tests;

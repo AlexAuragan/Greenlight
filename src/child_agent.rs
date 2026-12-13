@@ -66,6 +66,8 @@ pub struct Definition {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     #[serde(default, skip_serializing_if = "StageKind::is_agent")]
     pub kind: StageKind,
     pub id: String,
@@ -398,6 +400,7 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
         StageKind::Review => crate::child_review::CONTEXT,
         _ => SYSTEM,
     };
+    job.provider_profile = next.provider_profile.clone();
     job.model = match next.kind {
         StageKind::Human => "(human)".into(),
         StageKind::Command => "(command)".into(),
@@ -506,6 +509,7 @@ mod repair_tests {
                 step: "work".into(),
                 output: "report.md".into(),
                 steps: vec![Stage {
+                    provider_profile: None,
                     kind,
                     id: "work".into(),
                     prompt: "Work".into(),

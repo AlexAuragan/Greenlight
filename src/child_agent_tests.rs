@@ -1658,7 +1658,22 @@ async fn child_human_gate_guidance_during_wait_requires_fresh_review_before_adva
         let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
         let store = crate::store::Store::open(&path).unwrap();
         let s = store.session(&id).unwrap();
-        let cp = store.pending_continuation(&s, false).unwrap().unwrap();
+        // A sibling finishing replaces the checkpoint ID. Wait for that expected
+        // write before choosing the live target; retain the old approval prompt
+        // so the test still proves that guidance requires a fresh review.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let cp = loop {
+            let cp = store.pending_continuation(&s, false).unwrap().unwrap();
+            if matches!(&cp.frame, Frame::ParallelReview { jobs, .. } if jobs.iter().filter(|job| job.id != "correctness").all(|job| job.report.is_some()))
+            {
+                break cp;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Sibling report was not retained"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
         store
             .queue_reviewer_guidance(
                 &path,

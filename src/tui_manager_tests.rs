@@ -129,7 +129,8 @@ fn manager_job_runs_beside_owner_preserves_text_and_cannot_answer_approvals() {
     app.runner = None;
     key(&mut app, root.path(), &store, KeyCode::Char('q'));
     assert!(app.manager_job.is_some());
-    app.cancel_manager();
+    // This is the successful-response/usage path. Cancellation is tested
+    // separately: racing it against release legitimately leaves usage unknown.
     release.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.manager_job.is_some() {

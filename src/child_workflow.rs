@@ -116,6 +116,10 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
         }
         if wrapper {
             let mut nested = Task {
+                provider_profile: step
+                    .provider_profile
+                    .clone()
+                    .or_else(|| task.provider_profile.clone()),
                 id: step.id.clone(),
                 prompt,
                 output: local.clone(),
@@ -137,6 +141,7 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
                 .context("Missing nested child definition")?;
             let nested_stages = if source.steps.is_empty() {
                 vec![Stage {
+                    provider_profile: nested.provider_profile.clone(),
                     kind: StageKind::Agent,
                     id: source.step,
                     prompt: nested.prompt,
@@ -235,6 +240,10 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
                 bail!("Expanded child step ID collision: {}", step.id);
             }
             stages.push(Stage {
+                provider_profile: step
+                    .provider_profile
+                    .clone()
+                    .or_else(|| task.provider_profile.clone()),
                 kind: match step.kind.as_str() {
                     "human" => StageKind::Human,
                     "command" => StageKind::Command,
@@ -291,6 +300,7 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
         steps: if stages.len() > 1
             || first.kind == StageKind::ToolFreeAgent
             || first.definition.is_some()
+            || first.provider_profile.is_some()
         {
             stages
         } else {

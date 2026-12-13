@@ -1,5 +1,13 @@
 # Validation
 
+## GL-022 role/workflow/child provider routing — 2026-12-13
+
+Routing acceptance covers four role defaults, workflow/step/task overrides, nested stage resets, frozen reviewers, explicit model inheritance, manager/summary snapshots, startup credential isolation over real loopback HTTP, actual usage attribution, exact retries, configuration drift and mid-run route edits. No live model inference is used.
+
+The serial full suite passed **803 ordinary tests**, sixteen opt-in cases ignored, before final fixture/metadata refinements. Against the final files, the serial suite passed **802 tests** with one existing sandbox pipeline cleanup failure (`cancellation_and_shared_deadline_reap_the_entire_pipeline`); that exact test passed on immediate isolated rerun. The failure reported unconfirmed cleanup and retained quarantine; its runtime policy was not relaxed. Keep this intermittent cleanup result visible rather than describing the final full run as entirely green. Strict all-target Clippy, formatting and locked offline build pass.
+
+The short cooldown fixture constructs its worker before starting its observation window. Child-guidance coverage waits for sibling checkpoint retention before queuing guidance. The successful manager-response fixture is separate from cancellation coverage. These synchronization changes do not alter production retry, cancellation or approval semantics. See [routing configuration and precedence](71-provider-routing-plan.md#routing-configuration-and-precedence).
+
 ## GL-022 named project provider profiles — 2026-12-13
 
 **793 ordinary tests pass** (`--test-threads=2`), sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. New configuration tests cover effective selected settings, independent defaults, legacy serialization without new fields, default selection, unknown/empty selections, explicit endpoint/auth/key-variable requirements, invalid inactive profiles and reserved names. Loopback HTTP checks exercise selected-profile model listing, bearer/keyless behavior and safe profile display without live inference. A saved-child regression changes only the selected name between identical endpoint/model profiles, then changes endpoint/settings or returns to default: each continuation is refused before dispatch, while restoring the original config resumes normally. Existing model-role, pricing, budget, manager, child and recovery tests remain passing.

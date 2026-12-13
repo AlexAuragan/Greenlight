@@ -1196,6 +1196,8 @@ async fn saved_request_rechecks_files_after_its_cooldown_wait() {
         .pending_continuation(&s, false)
         .unwrap()
         .unwrap();
+    let mut reopened = Engine::open(h.root.path()).unwrap();
+    reopened.provider.script = Some(h.script.clone());
     cp.cooldown_until = Some(chrono::Utc::now() + chrono::Duration::milliseconds(300));
     h.engine.store.save_continuation(&s, &cp).unwrap();
     let root = h.root.path().to_path_buf();
@@ -1221,8 +1223,6 @@ async fn saved_request_rechecks_files_after_its_cooldown_wait() {
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
     });
-    let mut reopened = Engine::open(h.root.path()).unwrap();
-    reopened.provider.script = Some(h.script.clone());
     reopened.resume_saved(&s.id).await.unwrap();
     changed.await.unwrap();
     assert_eq!(h.script.lock().unwrap().requests.len(), 1);

@@ -4,7 +4,7 @@ Merged into `master` on 2026-11-23. Both features are optional; existing configu
 
 ## Role defaults
 
-Add model IDs available through the project's existing provider endpoint/account:
+Add model IDs available through the request's selected provider endpoint/account:
 
 ```yaml
 model_roles:
@@ -23,9 +23,11 @@ Replace these example IDs with real supported model IDs. Omitting a role keeps i
 | Manager | Existing `manager.model`, `model_roles.manager`, `provider.model` |
 | Optional summaries | Existing `summarizer.model`, `model_roles.summarizer`, `provider.model` |
 
-An explicitly configured verification role is independent of the coding override. Leaving it unset preserves the previous behavior, including using a CLI-selected workflow model for verification. Command and human verification keep their existing behavior; a role does not turn them into model calls.
+The table describes legacy single-provider fallback. With [provider routing](71-provider-routing-plan.md#routing-configuration-and-precedence), profile defaults are selected per request role/boundary; explicit model IDs are never translated between endpoints.
 
-Summaries do not inherit the manager model or the coding role. Manager enablement, optional summary generation, tools, approval/verification policies and workflows remain unchanged. These are model defaults, not additional provider accounts: every role uses the existing provider URL, credential and request settings. Usage/pricing records retain the actual selected model and purpose.
+An explicitly configured verification role is independent of the coding override. Leaving it unset preserves the previous behavior when provider routing is absent, including using a CLI-selected workflow model for verification. Command and human verification keep their existing behavior; a role does not turn them into model calls.
+
+Summaries do not inherit the manager model or the coding role. Manager enablement, optional summary generation, tools, approval/verification policies and workflows remain unchanged. `model_roles` alone does not change accounts. Optional `provider_roles` and workflow/step/task `provider_profile` selectors choose captured provider profiles, including URL, credentials and request settings. Usage/pricing records retain the actual selected model and purpose.
 
 ## Session-wide dispatch budgets
 
@@ -42,7 +44,7 @@ budgets:
 
 Each field is independent. Omit a field to disable that limit; omit `budgets` to disable every limit. `requests: 0` pauses all new model dispatches. Negative counts, nonfinite/negative costs, empty role IDs and unknown keys are rejected. `provider.max_tokens` must be positive.
 
-The scope is one Greenlight session across **all branches and purposes**, including workflow coding, verification/detectors, manager questions, summaries and retries. Forking does not reset spending. Different sessions have independent budgets; this is not an account-wide, project-wide or monthly provider cap. Calls predating the usage ledger and usage outside Greenlight cannot be backfilled.
+The scope is one Greenlight session across **all providers, branches and purposes**, including workflow coding, verification/detectors, manager questions, summaries and retries. Forking does not reset spending. Different sessions have independent budgets; this is not an account-wide, project-wide or monthly provider cap. Calls predating the usage ledger and usage outside Greenlight cannot be backfilled.
 
 Before publishing each dispatch, the central dispatcher checks the ledger and persists a reservation in the same SQLite immediate transaction as its request record. Independent connections cannot both consume the last request allowance. Denied dispatches append a `budget.blocked` diagnostic but create no model-call/usage charge and send no model completion request. Pricing metadata lookup may occur before the guard.
 

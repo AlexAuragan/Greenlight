@@ -1453,6 +1453,7 @@ mod tests {
         };
         let attempt = store.active_attempt(&s, &s.current_step).unwrap().0;
         let job = crate::parallel_review::Job {
+            provider_profile: None,
             id: "reader".into(),
             output: "report.md".into(),
             model: "fixture".into(),

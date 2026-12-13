@@ -238,6 +238,7 @@ mod tests {
         let (root, store, s, mut app, _received, owner) = crate::tui::checkpoint::tests::fixture();
         let attempt = store.active_attempt(&s, &s.current_step).unwrap().0;
         let jobs = ["correctness", "safety"].into_iter().map(|id| crate::parallel_review::Job {
+                    provider_profile: None,
             id: id.into(), output: format!("{id}.md"), model: "local-test".into(), report: None,
             messages: vec![serde_json::json!({"role":"system","content":"SYSTEM PROMPT STAYS OUT OF CHAT"})],
             agent: Some(crate::child_agent::State::default()),

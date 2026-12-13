@@ -1497,6 +1497,7 @@ mod diagnostic_tests {
             frame: crate::continuation::Frame::ParallelReview {
                 baseline: "synthetic".into(),
                 jobs: vec![crate::parallel_review::Job {
+                    provider_profile: None,
                     id: "reader".into(),
                     output: "report.md".into(),
                     model: "fixture".into(),

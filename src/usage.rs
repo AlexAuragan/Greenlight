@@ -308,6 +308,8 @@ pub struct Call {
     pub manager_message_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manager_snapshot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     pub provider: String,
     pub model: String,
     pub response_id: Option<String>,
@@ -347,6 +349,7 @@ impl Call {
             purpose: purpose.into(),
             manager_message_id: None,
             manager_snapshot_id: None,
+            provider_profile: None,
             provider: provider.into(),
             model: model.into(),
             response_id: None,

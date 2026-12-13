@@ -65,7 +65,7 @@ impl ConnectionInfo {
     }
     pub fn text(&self) -> String {
         if self.auth == crate::config::ProviderAuth::None {
-            return format!("Provider profile: {}\nEndpoint origin: {}\nConfigured default model: {}\nAuthentication: no API key (auth: none)\nNo environment API key is loaded or sent.\nProvider settings are captured at startup; restart after changing them.", self.profile, self.endpoint, self.model);
+            return format!("Provider profile: {}\nEndpoint origin: {}\nConfigured default model: {}\nAuthentication: no API key (auth: none)\nThis transport loads or sends no API key.\nProvider settings are captured at startup; restart after changing them.", self.profile, self.endpoint, self.model);
         }
         format!("Provider profile: {}\nEndpoint origin: {}\nConfigured default model: {}\nRequested service tier: {}\nAPI-key variable: {}\nAPI key: {}\nCredential source: {}\n\nPrecedence: inherited environment > .greenlight/.env > project .env.\nAn existing empty variable also overrides files.\nCredentials are loaded at process startup; editing .env does not reload them.\nRestart Greenlight after changing keys. A paused retry retains its captured key.\nOnly the first/last five characters are shown; short keys stay fully hidden.",
             self.profile, self.endpoint, self.model, self.service_tier.as_deref().unwrap_or("provider default"), self.credential.name, self.credential.masked, self.credential.source)
@@ -941,5 +941,82 @@ mod profile_http_tests {
             assert!(!text.contains("fixture-key"));
             std::env::remove_var(key);
         }
+    }
+}
+
+#[cfg(test)]
+mod routed_http_tests {
+    use super::*;
+    #[tokio::test]
+    async fn routed_http_requests_keep_same_model_credentials_and_startup_settings_separate() {
+        let response = r#"{"choices":[{"message":{"content":"done"}}]}"#;
+        let (default, default_key, default_server) = super::http_tests::mock(200, response, "");
+        let (remote, remote_key, remote_server) = super::http_tests::mock(200, response, "");
+        std::env::set_var(&default_key, "default-fixture-key");
+        std::env::set_var(&remote_key, "role-fixture-key");
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("greenlight.yaml"), format!("provider:\n  model: same-model\n  base_url: {}\n  api_key_env: {default_key}\nprovider_profiles:\n  remote:\n    model: same-model\n    auth: bearer\n    base_url: {}\n    api_key_env: {remote_key}\nprovider_roles:\n  coding: remote\n", default.cfg.base_url, remote.cfg.base_url)).unwrap();
+        let mut engine = crate::engine::Engine::open(root.path()).unwrap();
+        engine.provider.client = Client::builder()
+            .no_proxy()
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+            .unwrap();
+        for transport in engine.provider_transports.values_mut() {
+            transport.client = Client::builder()
+                .no_proxy()
+                .timeout(std::time::Duration::from_secs(3))
+                .build()
+                .unwrap();
+        }
+        std::env::set_var(&default_key, "changed-default-key");
+        std::env::set_var(&remote_key, "changed-role-key");
+        let preview = Arc::new(std::sync::Mutex::new(stream::LiveOutput::default()));
+        engine.provider.live = Some(preview.clone());
+        let s = engine.store.create("demo", "route test", "work").unwrap();
+        engine
+            .store
+            .begin_attempt(&s, "work", "fixture", "same-model")
+            .unwrap();
+        assert_eq!(
+            engine
+                .dispatch_model_call(&s, "work", "coding", "same-model", &[], None)
+                .await
+                .unwrap(),
+            "done"
+        );
+        assert!(preview
+            .lock()
+            .unwrap()
+            .connection
+            .as_ref()
+            .unwrap()
+            .text()
+            .contains("Provider profile: remote"));
+        assert_eq!(
+            engine
+                .dispatch_model_call(&s, "work", "manager", "same-model", &[], None)
+                .await
+                .unwrap(),
+            "done"
+        );
+        let role_request = String::from_utf8(remote_server.join().unwrap()).unwrap();
+        let default_request = String::from_utf8(default_server.join().unwrap()).unwrap();
+        assert!(role_request.contains("Bearer role-fixture-key"));
+        assert!(!role_request.contains("default-fixture-key"));
+        assert!(default_request.contains("Bearer default-fixture-key"));
+        assert!(!default_request.contains("role-fixture-key"));
+        assert!(!role_request.contains("changed-role-key"));
+        assert!(!default_request.contains("changed-default-key"));
+        let calls = engine
+            .store
+            .usage_report(&s, crate::usage::Scope::Session)
+            .unwrap()
+            .calls;
+        assert_eq!(calls[0].provider_profile.as_deref(), Some("remote"));
+        assert_ne!(calls[0].provider, calls[1].provider);
+        assert!(calls.iter().all(|call| call.model == "same-model"));
+        std::env::remove_var(default_key);
+        std::env::remove_var(remote_key);
     }
 }

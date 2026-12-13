@@ -69,12 +69,17 @@ impl Engine {
         let _lock = crate::locks::LockGuard::acquire(locks.lock_file(std::path::Path::new(&name))?)
             .context("A summary is already being generated for this session")?;
         let mut cfg = self.cfg.clone();
+        cfg.provider_roles.manager = cfg.provider_roles.summarizer.clone();
         cfg.manager.model = Some(
             cfg.summarizer
                 .as_ref()
                 .and_then(|s| s.model.clone())
                 .or_else(|| cfg.model_roles.summarizer.clone())
-                .unwrap_or_else(|| cfg.provider.model.clone()),
+                .unwrap_or(
+                    cfg.provider_config(cfg.role_provider("summarizer"))?
+                        .model
+                        .clone(),
+                ),
         );
         let mut snapshot = crate::manager::capture_with_config(
             &self.root,

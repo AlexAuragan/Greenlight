@@ -37,8 +37,8 @@ provider_profiles:
 Use `provider_profile: default` (or remove that selector) to use `provider:` again.
 Restart Greenlight after selecting a profile. No automatic fallback occurs if the
 selected endpoint is unavailable. Existing explicit workflow/role/child model names
-still apply and must exist on the selected endpoint. This is project-wide selection,
-not per-step provider routing. See [provider profiles](71-provider-routing-plan.md).
+still apply and must exist on the selected endpoint. Project-wide selection is the fallback; optional `provider_roles` and workflow/step/task
+`provider_profile` selectors can route specific requests. See [provider profiles](71-provider-routing-plan.md).
 
 Keep the project's other settings. Restart Greenlight after changing provider
 configuration. `greenlight models` lists installed models via `/v1/models`, without

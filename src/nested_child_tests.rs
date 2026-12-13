@@ -611,3 +611,73 @@ async fn nested_child_command_and_human_gate_keep_exact_provenance_without_host_
     assert_eq!(calls.lock().unwrap().requests.len(), 3);
     assert!(engine.child_commands.borrow().is_empty());
 }
+
+#[tokio::test]
+async fn nested_provider_routes_pin_each_stage_and_reset_to_invocation_default() {
+    let (root, mut engine, s) = fixture();
+    let folder = nested_child(root.path());
+    let config = root.path().join("greenlight.yaml");
+    let original = fs::read_to_string(&config).unwrap();
+    fs::write(&config, format!("{original}\nprovider_profiles:\n  local:\n    model: local-model\n    auth: none\n    base_url: http://127.0.0.1:11434/v1\n  remote:\n    model: remote-model\n    auth: none\n    base_url: http://127.0.0.1:11435/v1\n")).unwrap();
+    let left = folder.join("left.md");
+    fs::write(
+        &left,
+        fs::read_to_string(&left)
+            .unwrap()
+            .replace("id: left", "id: left\nprovider_profile: remote"),
+    )
+    .unwrap();
+    let leaf = root.path().join("workflows/leaf/read.md");
+    fs::write(
+        &leaf,
+        fs::read_to_string(&leaf)
+            .unwrap()
+            .replace("id: read", "id: read\nprovider_profile: local"),
+    )
+    .unwrap();
+    drop(engine);
+    engine = Engine::open(root.path()).unwrap();
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(nested_response);
+    for provider in engine.provider_transports.values_mut() {
+        provider.script = Some(calls.clone());
+    }
+    engine.run(&s.id, None, None).await.unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let snapshot = engine.store.reviewer_snapshot(&done).unwrap().unwrap();
+    let child = &snapshot.jobs()[0];
+    let stages = &child.agent.as_ref().unwrap().source.as_ref().unwrap().steps;
+    assert_eq!(
+        stages
+            .iter()
+            .map(|stage| stage.provider_profile.as_deref())
+            .collect::<Vec<_>>(),
+        [
+            Some("default"),
+            Some("local"),
+            Some("remote"),
+            Some("local"),
+            Some("default"),
+            Some("default")
+        ]
+    );
+    assert_eq!(child.provider_profile.as_deref(), Some("default"));
+    let usage = engine
+        .store
+        .usage_report(&done, crate::usage::Scope::Session)
+        .unwrap();
+    assert!(usage
+        .calls
+        .iter()
+        .any(|call| call.provider_profile.as_deref() == Some("local")));
+    assert!(usage
+        .calls
+        .iter()
+        .any(|call| call.provider_profile.as_deref() == Some("remote")));
+    assert!(usage
+        .calls
+        .iter()
+        .filter(|call| call.model == "final-model")
+        .all(|call| call.provider_profile.as_deref() == Some("default")));
+}

@@ -125,6 +125,10 @@ pub struct Notifications {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(skip)]
+    pub(crate) original_provider: Option<ProviderConfig>,
+    #[serde(default, skip_serializing_if = "ModelRoles::is_empty")]
+    pub provider_roles: ModelRoles,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub checks: std::collections::BTreeMap<String, crate::verification_workspace::Recipe>,
     #[serde(default, skip_serializing_if = "ModelRoles::is_empty")]
@@ -195,6 +199,8 @@ pub struct Workflow {
 #[derive(Clone, Debug, Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct StepDefaults {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     pub model: Option<String>,
     /// Legacy configuration field, accepted but no longer enforced.
     pub max_turns: Option<usize>,
@@ -264,6 +270,8 @@ pub struct Transition {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     pub id: String,
     #[serde(default = "agent")]
     pub kind: String, // agent | human | command | parallel_review | review_workflow
@@ -350,6 +358,18 @@ pub fn load_config(root: &Path) -> Result<Config> {
         }
         validate_provider(profile).with_context(|| format!("Invalid provider profile {name}"))?;
     }
+    cfg.original_provider = Some(cfg.provider.clone());
+    for name in [
+        &cfg.provider_roles.coding,
+        &cfg.provider_roles.verification,
+        &cfg.provider_roles.manager,
+        &cfg.provider_roles.summarizer,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        cfg.provider_config(Some(name))?;
+    }
     if let Some(name) = &cfg.provider_profile {
         if name != "default" {
             cfg.provider = cfg
@@ -420,6 +440,30 @@ pub fn load_config(root: &Path) -> Result<Config> {
         bail!("max_conversation_bytes must be positive");
     }
     Ok(cfg)
+}
+
+impl Config {
+    pub(crate) fn provider_config(&self, name: Option<&str>) -> Result<&ProviderConfig> {
+        match name {
+            None => Ok(&self.provider),
+            Some("default") => Ok(self.original_provider.as_ref().unwrap_or(&self.provider)),
+            Some(name) => self
+                .provider_profiles
+                .get(name)
+                .with_context(|| format!("Unknown provider profile {name}")),
+        }
+    }
+    pub(crate) fn role_provider(&self, purpose: &str) -> Option<&str> {
+        match purpose {
+            "manager" => self.provider_roles.manager.as_deref(),
+            "summarizer" => self.provider_roles.summarizer.as_deref(),
+            "verification" | "parallel-review" | "deviation-detector" => {
+                self.provider_roles.verification.as_deref()
+            }
+            "coding" => self.provider_roles.coding.as_deref(),
+            _ => None,
+        }
+    }
 }
 
 fn validate_provider(provider: &ProviderConfig) -> Result<()> {
@@ -561,6 +605,9 @@ pub(crate) fn load_workflow_inner(
         if step.id != *name {
             bail!("step filename and id differ for {name}");
         }
+        if step.provider_profile.is_none() {
+            step.provider_profile = definition.defaults.provider_profile.clone();
+        }
         if step.model.is_none() {
             step.model = definition.defaults.model.clone();
         }
@@ -646,6 +693,9 @@ pub(crate) fn load_workflow_inner(
                     task.id = format!("{}--{}", import.namespace, task.id);
                     task.output = format!("{}/{}", import.namespace, task.output);
                     task.prompt=format!("Imported review workflow: {}\nGroup instructions:\n{}\nTask instructions:\n{}",import.workflow,prompt,task.prompt);
+                    task.provider_profile = task
+                        .provider_profile
+                        .or_else(|| child_step.provider_profile.clone());
                     task.model = task.model.or_else(|| child_step.model.clone());
                     task.files.extend(specification.files.clone());
                     task.files.sort();
@@ -744,6 +794,13 @@ pub(crate) fn load_workflow_inner(
             if s.source != "previous" && s.source != "session" && !ids.contains(&s.source) {
                 bail!("unknown artifact source {}", s.source);
             }
+        }
+    }
+    let routing = crate::provider_routes::snapshot(&steps);
+    if !routing.profiles.is_empty() {
+        let cfg = load_config(root)?;
+        for name in routing.profiles.values() {
+            cfg.provider_config(Some(name))?;
         }
     }
     Ok(LoadedWorkflow {

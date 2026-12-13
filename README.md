@@ -130,7 +130,7 @@ Recorded verification evidence can be exported without rerunning checks: `greenl
 
 Optional `provider_profiles` store independent endpoints/settings; `provider_profile` selects one for the project at startup (`default` uses the existing `provider:` block). Provider details show the selection. See [provider profiles](docs/71-provider-routing-plan.md) and the [Ollama example](docs/66-ollama.md). Changing profiles requires a restart and does not silently reroute saved requests.
 
-Optional `model_roles` defaults select coding, verification, manager and summary models on the same provider. `budgets.session` guards new dispatches by request count, token reservations and estimated USD cost; inspect with `greenlight model-budget SESSION_ID`. These estimates are not provider invoice caps. See [model roles and session budgets](docs/52-model-roles-and-session-budgets.md).
+Optional `provider_roles` route coding, verification, manager and summary requests to named profiles; workflow/step/review-task `provider_profile` selectors can override those defaults. See [routing precedence and retry identity](docs/71-provider-routing-plan.md#routing-configuration-and-precedence). Optional `model_roles` choose model IDs within the selected provider. `budgets.session` guards new dispatches by request count, token reservations and estimated USD cost; inspect with `greenlight model-budget SESSION_ID`. These estimates are not provider invoice caps. See [model roles and session budgets](docs/52-model-roles-and-session-budgets.md).
 
 To try the child-workflow features safely with `qwen3.5:9b`, create a fresh disposable project:
 
