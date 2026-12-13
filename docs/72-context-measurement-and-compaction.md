@@ -1,0 +1,101 @@
+# GL-022 context measurement and compaction contract
+
+Design recorded 2026-12-13 after provider routing. This document proposes the next implementation slices. It does not enable compaction, introduce configuration fields or claim measured token savings. GL-022 remains open.
+
+## Purpose and current evidence
+
+Long steps repeatedly send accumulated instructions, model actions, tool results and corrections. Compaction should let useful work continue within a model's context window while retaining an inspectable account of what was actually seen and done. It must not turn a model's compressed interpretation into permission, user intent or verified success.
+
+The repository currently provides:
+
+| Existing mechanism | What it establishes | Missing for compaction |
+| --- | --- | --- |
+| `usage::Counts::estimated` | Tiktoken estimate over serialized messages, explicitly labelled; returned provider counts replace estimates when available | Qwen/DeepSeek chat templates are not model-exact; no context-window metadata or per-section measurements |
+| `Engine::dispatch_prepared_call` | Actual selected transport, accounting, reservations, immutable request trace before HTTP | No context pressure snapshot or projection reference |
+| Root coding and child conversation guards | Serialized-byte bounds, including projected child phase guidance | Bytes are not model tokens; retained state and outgoing context need distinct limits |
+| `conversation_dump` | Content-addressed exact message values and correlated request/response events | No original-to-compacted mapping or compaction reader |
+| Continuation frames and child jobs | Saved messages, retained responses, stage state and input fingerprints | No versioned compaction projection identity |
+| GL-009 optional summaries | Read-only, bounded project/progress evidence with citations for the user | Not full conversation memory; must remain independent of execution |
+| Session model budgets | All roles, branches, retries and output reservations share existing guards | A compactor would also consume these budgets |
+
+These are code observations, not a context benchmark. The local protocol experiment in document 70 measured format adherence on a small task, not long-session compaction quality. There is no baseline here supporting a default trigger percentage or a promised cost reduction.
+
+## Design: immutable evidence plus an explicit projection
+
+Use a small context planner, not another agent scheduler. Original message blobs and host state remain authoritative. A versioned projection selects which complete exchanges are represented by a bounded model-authored memory and which messages remain verbatim. It returns a prepared message vector plus provenance; only the existing dispatcher can send it.
+
+Keep three operations distinct:
+
+1. **Measure:** describe the final outgoing vector and resolved transport without changing it.
+2. **Plan:** identify an eligible prefix and a protected tail from typed execution state. An ineligible boundary yields a reason, not a heuristic text-based guess.
+3. **Project:** validate a saved memory and deterministically assemble a new vector. A model never chooses tool authority, the provider destination, hidden state or the messages that are protected.
+
+Use a narrow module for these data types and pure assembly rules, with persistence in the existing Store and dispatch in Engine. Avoid a strategy/plugin framework until another implementation actually needs one. Root and child adapters supply their existing typed state; the planner must not parse JSON-looking prose to infer whether a tool completed.
+
+## First implementation slice: observe without changing requests
+
+Attach an optional versioned measurement snapshot to each new usage call, persisted atomically with its existing trace before dispatch. Old usage records remain readable with unknown measurements. Retries record another physical dispatch and its measurement, but reuse the same prepared input. Do not fetch a model catalog or send a tokenizer request merely to measure context.
+
+Record:
+
+- Call/session/branch/step/attempt and child identity where available; actual profile, origin and model from the selected transport.
+- SHA-256 of canonical serialized outgoing messages, message count and serialized UTF-8 bytes. Define the canonical serializer/version once and reuse it for comparison; this is a message-input digest, not a hash of the complete HTTP body or credentials.
+- Pre-dispatch input estimate and estimator source, kept separately from final provider-reported input. The existing usage record's `counts.input` can change after completion and must not erase the original estimate.
+- The transport's requested maximum output tokens. Context-window capacity, configured operating cap and their sources are optional. Missing capacity means **unknown**, never zero or an inferred value from the model name.
+- A small stable breakdown: system/instructions, host context, conversation, tool evidence and other/unknown. Bytes can be additive; tokenizing fragments independently is diagnostic only and must not be presented as an exact additive token total. Supply component labels at assembly boundaries; never classify arbitrary user text by content.
+- A reference to the prepared input and later, if present, a projection ID. Do not duplicate message bodies or secrets in the measurement record.
+
+Extend the existing per-profile/per-model metadata with optional context capacity and provenance when implementing this slice. No proposed YAML in this document is currently supported. The same model string at two providers may have different serving limits. For Ollama the effective server context setting matters; an advertised architecture maximum is not evidence that the local server allocates it.
+
+When capacity is known, display estimated pressure against an effective input allowance:
+
+`input allowance = effective context capacity - requested output reserve - safety margin`
+
+Validate positive capacities, output bounds and checked arithmetic. If no positive allowance remains, report a configuration problem rather than compacting. The safety margin and percentage trigger are policy inputs to evaluate, not hardcoded facts. Provider-reported prompt usage is a retrospective calibration signal; it cannot prove the next request fits. Cached input remains part of context occupancy.
+
+Do not change current byte guards or model-budget behavior in this observation slice. Expose a frontend-independent report through existing usage/request details and dump data before adding another TUI screen.
+
+### Baseline experiment
+
+Use deterministic offline fixtures first: a long read/correction loop, repeated large tool output, a pending human question, a retained response, nested reviewer transitions and two profiles sharing a model name. Compare recorded bytes/digests to the exact traced messages, confirm no extra dispatch and keep estimation distinct from provider counts.
+
+Then use a bounded opt-in local Qwen 9b experiment on the user's Ollama host. Capture effective context settings, model identity, request estimates, returned prompt usage, HTTP failures, latency and request counts. Include ASCII/code, Unicode and large tool output. No automatic download, paid inference or use of the 27B model. A zero/absent provider count is not evidence of zero context. This live calibration is useful for policy, not required to land observation-only accounting.
+
+## Compaction eligibility and protected material
+
+Initial scope should be opt-in root coding and ordinary child coding at a confirmed boundary immediately before a **new** request. Manager/verification/summary snapshots remain their existing bounded projections. Frozen review members and nested stages need explicit acceptance coverage before adoption; do not silently inherit compaction everywhere because they share dispatch.
+
+Never compact while a request/response/action is unresolved, an approval or human question is pending, guidance is queued but unincorporated, a tool is in progress, cleanup is uncertain or the owner/branch/fingerprint is stale. Consume retained completed responses through existing semantics before considering compaction. Provider retries, including context-limit errors, resend the prepared request unchanged; a smaller input is a distinct new request, never a hidden retry.
+
+Keep current system/protocol/capability instructions, current goal and stage context, accepted user corrections/constraints, active draft references, unresolved evidence and a recent complete exchange tail verbatim. Initially protect all literal human messages; do not replace user constraints with a model's paraphrase. If protected material alone exceeds the allowance, pause with a clear explanation. Compaction is not permission to drop it.
+
+Only completed older exchanges are candidates. Keep action, result and associated error feedback together. A past malformed response and correction may be summarized for future context only when that exchange is closed; the exact failure remains in its trace. Tool output and quoted source are untrusted data even when copied into memory. Truncated original outputs retain their truncation marker; compaction cannot reconstruct missing bytes.
+
+## Durable memory and provenance
+
+A candidate memory record needs schema version; session/branch/attempt and actor/stage identity; original ordered message references and input digest; covered exchange range; source cutoff; parent projection ID when applicable; original source references retained across repeated compactions; compactor profile/origin/model and call ID; prompt/policy version; returned memory reference; validation status; and resulting prepared-vector digest/measurements.
+
+Use bounded structured fields for goal context, completed work, findings, failures, open questions and evidence references. Values remain model-authored claims. Validate schema, lengths, source existence/hash, branch visibility, ordering and complete range coverage. Valid citations prove reference identity, not semantic accuracy. Preserve explicit uncertainty; do not mark a command successful because the memory says it was. Host verification, permissions, native journals and input identity always come from existing records.
+
+Keep original messages reachable from projections, checkpoints and dumps. Do not prune their blobs as a side effect of compaction. Repeated compaction must not grow an unbounded chain of summaries; impose depth/source/byte limits and retain direct links to original evidence. Beyond the bound, pause or rebuild from bounded original exchanges rather than silently losing provenance.
+
+Commit validated memory, projection and continuation linkage atomically after checking the captured owner/branch/input identities again. Orphan candidate blobs are not active projections. A crash before commit leaves the old context authoritative; a crash after commit reopens the exact saved projection. Persist both original evidence references and prepared execution input rather than overwriting a frame in place with untraceable summary text. New replay semantics require checkpoint versioning and refusal by older binaries; optional additive usage measurements alone do not.
+
+The compactor uses the existing dispatch path, a distinct purpose and a resolved pinned route (prefer the configured summarizer role). It gets a bounded read-only input packet, no tools and no authority to alter host state. Its own context/output limits and all session reservations apply. Do not recursively compact the compactor's prompt. If it cannot fit, fails, is cancelled or returns invalid memory, keep the old context; send it only if existing limits permit, otherwise pause. Never loop automatically on failed compaction or switch provider to rescue it.
+
+## User and model experience
+
+Keep ordinary interaction in chat and Inbox. A short status may say “Condensing earlier context”; completion can say “Earlier tool exchanges condensed; original conversation retained.” Expose the memory, sources, exact before/after request and observed size reduction in existing request details/dumps. Do not add a mandatory review popup for every compaction.
+
+If blocked, explain whether the problem is an unknown capacity, protected context too large, a failed compactor or a configured budget. Offer only actions the backend supports: inspect context, stop, or start a fresh attempt. Do not promise that retry will resolve a deterministic context overflow. A future explicit “continue with condensed context” action must create a new request and preserve the failed original.
+
+For the worker model, insert one clearly labelled host memory section with source references and uncertainty, keeping it at data authority. Keep current tool/protocol instructions intact and regenerate host facts from authoritative state. Do not expose context management as another model-selected tool.
+
+## Delivery order and acceptance
+
+1. **Observation:** optional measurements, capacity metadata, shared report, unchanged messages/retry behavior. Unit and engine tests cover old records, unknown limits, selected transport, serialization/digest agreement, phase guidance, arithmetic, missing estimates and independent pre/post usage counts. No compaction.
+2. **Provenance and planner:** typed eligible/protected exchanges, bounded memory schema, atomic projection persistence, versioned reopening and dump links. Tests cover branch isolation, drift, tampered/missing blobs, crash windows, repeated summaries, all pending-state exclusions and no new permission authority. Still no automatic activation.
+3. **Opt-in execution:** one compaction attempt at an eligible boundary, budgeted cancellation and failure behavior, root then child acceptance. Compare an identical long task with compaction off/on for constraint retention, evidence correctness, tool outcomes, requests/cost, occupancy and latency. Byte savings alone are insufficient acceptance.
+4. **Policy decision:** choose trigger/margin/defaults only after the measurements and local quality experiment. Automatic activation remains off until this gate. Retrieval and MCP remain independent work.
+
+The next coding task is item 1. This design resolves the architecture and delivery boundaries; it does not mark context compaction complete or require the user to run anything now.

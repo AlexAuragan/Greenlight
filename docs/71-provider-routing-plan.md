@@ -62,3 +62,7 @@ Usage records include the actual provider profile as well as origin/model/pricin
 Use loopback servers and scripted responses; paid inference is unnecessary. Existing config produces the same effective provider. Two profiles with identical model names keep distinct authentication, prices and endpoints. Keyless requests carry no Authorization header; bearer credentials cannot leak between profiles. The effective profile is shown without secrets. Manager, coding, verification, summarizer and child requests use the chosen project profile. Removed/changed profiles are rejected on saved-request resume before dispatch. Retry sends the same prepared messages/settings, and an unavailable provider never falls back to another profile. Token/cost reservations, error diagnostics and ownership behavior remain on the existing shared engine path.
 
 This provider work can proceed independently of GL-038's frontend boundary; chat-first UI implementation still depends on GL-038. No broad UI redesign belongs in provider selection.
+
+## Context design gate — 2026-12-13
+
+The [measurement and compaction contract](72-context-measurement-and-compaction.md) records current code evidence, separate input/output/window measurements, immutable projection provenance, protected human/tool boundaries, recovery and opt-in acceptance. Next is observation-only accounting; no automatic compaction is enabled.
