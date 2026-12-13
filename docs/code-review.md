@@ -1,5 +1,13 @@
 # Code review
 
+## GL-022 opt-in root context controller — 2026-12-13
+
+A small root-only controller composes existing typed planning, bounded candidate generation and atomic checkpoint publication. Optional configuration requires a user-selected positive byte threshold; absence preserves legacy serialization and behavior. It runs only at a fresh coding boundary, before the byte guard, and records one durable attempt per root attempt. It never lets the model choose activation, rewrites a frozen provider request, consumes a retained response early or changes tool/verification authority. Active depth remains one.
+
+Generation failure can use original input only after validating the exact original checkpoint. Cancellation/source drift stop instead; queued guidance returns to the root refresh path before coding. Publication errors pause across the actual persisted boundary rather than inventing rollback after a committed link. Main preview status describes preparation while raw compactor streaming/connection updates are suppressed; normal coding restores its ordinary preview. Existing provider routing, shared budgets and trace/usage paths remain authoritative, with no second scheduler or foreground decision layer.
+
+Scripted on/off acceptance preserves goal text, four real native reads and the same unverified conclusion. Tests also cover safe fallback/once-only retry, stop/drift during an active request, actual manager-route acceptance during preparation, protected-context overflow, byte-guard relief with a later depth-one pause, and failures both before and after projection commit. Serialized-byte/dispatch measurements are fixture evidence only. Live Qwen retention/window/latency/cost checks, bounded large-prefix selection and child/stage provenance remain open; no default policy is claimed.
+
 ## GL-022 bounded memory and versioned projection linkage — 2026-12-13
 
 Memory generation and activation are separate operations. A schema-1 candidate is an immutable evidence-linked value with bounded structured claims, original/prepared message references, source checkpoint/input fingerprint and actual compactor dispatch identity. Shared pure assembly reconstructs the exact bounded compactor packet and prepared projection; inspection checks recorded input digest and output text, source hashes and protected ranges. Citations establish identity rather than correctness. The summarizer role supplies transport/model defaults; the existing dispatch path supplies budgets, cancellation, retry, usage and exact traces. Generation has no tools and does not touch the coding frame or continuation slot.

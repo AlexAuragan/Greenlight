@@ -137,7 +137,7 @@ fn memory_messages(plan: &Plan, original: &[Value], goal: &str) -> Result<[Value
     crate::resource_limits::json_bytes(&messages, 64 * 1024)?;
     Ok(messages)
 }
-fn load_messages(store: &Store, refs: &[String]) -> Result<Vec<Value>> {
+pub(crate) fn load_messages(store: &Store, refs: &[String]) -> Result<Vec<Value>> {
     let mut budget = crate::resource_limits::Budget::new(store.limits.materialized_bytes);
     refs.iter()
         .map(|id| {

@@ -136,7 +136,7 @@ impl Store {
         step: &str,
         messages: &[Value],
         transcript: &mut Transcript,
-    ) -> Result<()> {
+    ) -> Result<i64> {
         let lease = self
             .active_project
             .borrow()
@@ -196,9 +196,9 @@ impl Store {
             protected,
         };
         let bytes = crate::resource_limits::json_bytes(&plan, self.limits.blob_bytes)?;
-        self.event(s, Some(step), "context.plan", std::str::from_utf8(&bytes)?)?;
+        let event = self.event(s, Some(step), "context.plan", std::str::from_utf8(&bytes)?)?;
         tx.commit()?;
-        Ok(())
+        Ok(event)
     }
 }
 

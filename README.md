@@ -144,3 +144,5 @@ greenlight
 Use a new destination each time. The generated `MANUAL-TEST.md` explains approvals,
 questions, private proposals, competing imports and expected calculator test results.
 See the [full manual walkthrough](examples/gl021/MANUAL-TEST.md).
+
+Experimental root context compaction is off by default. An explicit `context_compaction.root_trigger_bytes` setting enables one bounded preparation attempt at a fresh root request boundary, with original evidence, exact retries and existing guards retained. See [configuration, limitations and scripted evidence](docs/72-context-measurement-and-compaction.md#opt-in-root-controller--2026-12-13). Child compaction and a default trigger policy are not enabled.

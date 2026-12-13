@@ -22,6 +22,7 @@ mod child_review;
 mod child_workflow;
 mod child_workspace;
 mod config;
+mod context_controller;
 mod context_measurement;
 mod context_memory;
 mod context_plan;

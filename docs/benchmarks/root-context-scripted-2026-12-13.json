@@ -1,0 +1,35 @@
+{
+  "schema": "greenlight.root-context-scripted.v1",
+  "recorded_date": "2026-12-13",
+  "source_test": "context_controller::tests::scripted_on_off_comparison_preserves_work_and_constraints_and_reports_bytes",
+  "scope": "Scripted acceptance, not live inference, model-quality evidence, latency or invoice cost",
+  "provenance": "Focused on/off run; subsequent added guards/regressions do not change this successful fixture path",
+  "focused_log_sha256": "bcabbed2a9ff1d05b6fbda8086ce728b786ae0d4b4ca640af82b495978df6ab9",
+  "results": [
+    {
+      "all_request_message_bytes": 89540,
+      "coding_requests": 5,
+      "compactor_requests": 0,
+      "conclusion": "four reads; no tests run",
+      "enabled": false,
+      "native_reads": 4,
+      "projection": null,
+      "scope": "scripted acceptance only, not live quality or billing"
+    },
+    {
+      "all_request_message_bytes": 86889,
+      "coding_requests": 5,
+      "compactor_requests": 1,
+      "conclusion": "four reads; no tests run",
+      "enabled": true,
+      "native_reads": 4,
+      "projection": {
+        "after_bytes": 18422,
+        "before_bytes": 22828,
+        "note": "Original evidence retained; model-authored memory is not verification"
+      },
+      "scope": "scripted acceptance only, not live quality or billing"
+    }
+  ],
+  "remaining_gate": "Local Qwen 9b semantic retention, effective serving window, token occupancy and latency/cost evaluation before default policy"
+}

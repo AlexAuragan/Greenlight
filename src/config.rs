@@ -125,6 +125,8 @@ pub struct Notifications {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_compaction: Option<crate::context_controller::Config>,
     #[serde(skip)]
     pub(crate) original_provider: Option<ProviderConfig>,
     #[serde(default, skip_serializing_if = "ModelRoles::is_empty")]
@@ -435,6 +437,9 @@ pub fn load_config(root: &Path) -> Result<Config> {
         .is_some_and(|m| m.trim().is_empty())
     {
         bail!("summarizer model must not be empty");
+    }
+    if let Some(compaction) = &cfg.context_compaction {
+        compaction.validate()?;
     }
     if cfg.session.max_conversation_bytes == 0 {
         bail!("max_conversation_bytes must be positive");

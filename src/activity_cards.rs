@@ -339,6 +339,7 @@ pub fn is_protocol(kind: &str) -> bool {
                 | "context.assembled"
                 | "context.measured"
                 | "context.plan"
+                | "context.compaction-attempted"
                 | "context.memory"
                 | "context.projection-linked"
                 | "model.output"
@@ -741,6 +742,13 @@ pub fn describe(id: i64, kind: &str, raw: &str, tool: Option<&ToolEvidence>) -> 
                 .and_then(|v| v["reason"].as_str().map(str::to_owned))
                 .unwrap_or_else(|| raw.into()),
             Tone::Attention,
+        ),
+        "context.compaction-started" => card("Condensing earlier context", raw, Tone::Info),
+        "context.compaction-skipped" => card("Original context retained", raw, Tone::Info),
+        "context.compaction-used" => card(
+            "Earlier context condensed",
+            "Original evidence retained; model-authored memory is not verification",
+            Tone::Info,
         ),
         "artifact.created" => card(
             format!("Artifact stored · {}", short(raw)),

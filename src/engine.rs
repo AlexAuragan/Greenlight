@@ -986,8 +986,10 @@ impl Engine {
                     .unwrap_or("default")
                     .to_owned(),
             );
-            if let Some(preview) = &self.provider.live {
-                preview.lock().unwrap().connection = Some(transport.connection_info());
+            if purpose != crate::context_memory::PURPOSE {
+                if let Some(preview) = &self.provider.live {
+                    preview.lock().unwrap().connection = Some(transport.connection_info());
+                }
             }
 
             if let Some((message, snapshot)) = interaction {
@@ -1068,7 +1070,7 @@ impl Engine {
                     .store(true, std::sync::atomic::Ordering::SeqCst);
             }
             let mut provider = transport.clone();
-            if purpose == "parallel-review" {
+            if matches!(purpose, "parallel-review" | crate::context_memory::PURPOSE) {
                 provider.live = None;
             }
             let result = provider.complete(model, messages).await;
@@ -1606,6 +1608,33 @@ impl Engine {
                     exchange_start = None;
                 }
             }
+            let mut plan_recorded = false;
+            if self.cfg.context_compaction.is_some()
+                && replay.is_none()
+                && !frozen_retry
+                && active_projection.is_none()
+            {
+                let plan =
+                    self.store
+                        .record_context_plan(s, &step.id, &messages, &mut provenance)?;
+                plan_recorded = true;
+                match self
+                    .compact_root_boundary(s, &step.id, model, &messages, plan)
+                    .await?
+                {
+                    crate::context_controller::Outcome::Original => {}
+                    crate::context_controller::Outcome::RefreshGuidance => continue,
+                    crate::context_controller::Outcome::Applied {
+                        messages: prepared,
+                        projection,
+                    } => {
+                        messages = prepared;
+                        active_projection = Some(projection);
+                        provenance.observe(&messages)?;
+                        exchange_start = None;
+                    }
+                }
+            }
             let bytes = serde_json::to_vec(&messages)?.len();
             if bytes > self.cfg.session.max_conversation_bytes {
                 let reason = format!("Prepared conversation is {bytes} bytes, exceeding session.max_conversation_bytes={}. Execution paused before another provider request; saved artifacts and applied edits remain available. Review inputs/drafts or increase the configured byte budget before continuing.", self.cfg.session.max_conversation_bytes);
@@ -1613,7 +1642,7 @@ impl Engine {
                     .event(s, Some(&step.id), "context.limit-reached", &reason)?;
                 bail!("{reason}");
             }
-            if replay.is_none() && !frozen_retry {
+            if !plan_recorded && replay.is_none() && !frozen_retry {
                 self.store
                     .record_context_plan(s, &step.id, &messages, &mut provenance)?;
             }
