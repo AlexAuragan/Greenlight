@@ -115,3 +115,27 @@ Tier boundaries must be strictly increasing. Above a boundary (not at equality),
 Native-shaped usage separates uncached `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`. The normalized total includes all three. Cost subtracts cached and created tokens from that total before applying the ordinary input rate, then adds cache reads, cache creation and output separately. A `cache_creation` usage breakdown with `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` uses the matching TTL rates and must sum exactly to the reported creation total. Without a breakdown, a positive creation total requires `default_per_million`; the harness does not guess a TTL. Missing rates, invalid counts and unsupported categories leave cost unavailable. This normalization does not add an Anthropic-native request transport.
 
 Priority service: `provider.service_tier: priority` is optional and recorded in request notes. Token accounting remains available, but standard-tier catalog prices are not assumed to describe priority billing; these requests have unknown estimated cost.
+
+## Prepared context measurements (GL-022)
+
+New dispatches record an observation-only `context` snapshot in `usage SESSION_ID --json` and the existing TUI Request details reader. The correlated `context.measured` event is available in conversation dumps and technical activity, hidden from normal activity. Historical calls show unknown measurements; they are not backfilled.
+
+Each snapshot preserves the original input estimate/source before provider usage replaces accounting counts, ordered-message digest, serialized UTF-8 bytes/count, role byte breakdown and requested output reserve. Role labels do not identify semantic tool/host/user sections: several are carried in `user` messages. Message bytes plus array overhead equal the full serialized size. The digest covers compact serde_json message serialization, not the complete HTTP request or provider chat template. This adds no model/tokenizer/catalog request and changes no retry or byte/budget guard.
+
+Optional per-model metadata can describe the actual serving limit:
+
+```yaml
+provider:
+  # Retain your existing endpoint/model/auth settings.
+  model_metadata:
+    your-model-id:
+      context_window:
+        tokens: 32768
+        source: "Operator-confirmed serving context setting; illustrative value"
+        operating_cap: 24576  # optional, at most tokens
+        safety_margin: 1024  # defaults to zero; explicitly configured policy
+```
+
+The same metadata is supported independently inside each named provider profile. Values above are illustrative, not discovered model limits or recommended margins. Ollama's effective server context setting matters. No limit is guessed from a model name. Positive input allowance is effective capacity minus margin minus the selected transport's requested output cap, using checked arithmetic. Unknown capacity or exhausted allowance is labelled unavailable. This observation slice does not block dispatch or compact input on that basis; existing guards still apply. The input estimate remains approximate, especially for Qwen/DeepSeek chat templates, and cached tokens occupy context too.
+
+See the [compaction design and remaining gates](72-context-measurement-and-compaction.md). There is no automatic context removal or model-authored execution memory yet.

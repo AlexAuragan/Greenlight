@@ -1,5 +1,11 @@
 # Code review
 
+## GL-022 observation-only context measurements — 2026-12-13
+
+A small backend measurement module observes the final prepared message vector; it neither changes messages nor makes dispatch decisions. The existing dispatch transaction persists the optional usage snapshot and correlated technical event with exact message traces. Actual transport metadata supplies capacity and output reserve. Original pre-dispatch estimates remain independent of provider-normalized counts, and old records retain unknown measurements. Role byte totals include explicit array overhead; no semantic provenance is inferred from message contents. The normal activity filter hides the new technical event.
+
+Optional per-profile/model capacity metadata requires a positive serving limit and bounded source, validates operating cap/margin, and uses checked subtraction for input allowance. Missing capacity, missing estimates and exhausted allowance stay diagnostic. No discovery request, new scheduler, retry rewrite, budget bypass, checkpoint replay change or automatic compaction is introduced. Existing Request details, JSON usage and conversation dumps expose the measurements; the formatter lives in the backend. Tests exercise Unicode serialization, old metadata/records, actual selected-profile capacity, exact traced input, reported-count replacement and saved-retry digest identity.
+
 ## GL-022 role/workflow/child provider routing — 2026-12-13
 
 The engine captures a small provider registry at startup, reusing the active transport and preserving the original default independently of project selection. The existing dispatch/usage/retry path remains authoritative. Resolution refreshes cancellation/preview handles and never chooses a substitute provider after an error. Actual profile/origin/pricing identity is recorded before inference; live connection metadata comes from that transport. Keys stay ephemeral and per-transport. Role, workflow, task and nested-stage selectors remain separate from literal model IDs.

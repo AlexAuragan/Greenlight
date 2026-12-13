@@ -16,6 +16,8 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<crate::context_measurement::Window>,
     pub tokenizer: Option<String>,
     pub pricing: Option<Pricing>,
     pub pricing_note: Option<String>,
@@ -89,6 +91,9 @@ impl Pricing {
 
 impl ModelMetadata {
     pub fn validate(&self) -> Result<()> {
+        if let Some(window) = &self.context_window {
+            window.validate()?;
+        }
         if self
             .tokenizer
             .as_deref()
@@ -295,6 +300,8 @@ impl Counts {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Call {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<crate::context_measurement::Measurement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reservation: Option<crate::model_budget::Reservation>,
     pub id: String,
     pub started_at_utc: String,
@@ -338,6 +345,7 @@ impl Call {
             counts.notes.push(note.clone());
         }
         Self {
+            context: None,
             reservation: None,
             id: Uuid::new_v4().to_string(),
             started_at_utc: chrono::Utc::now().to_rfc3339(),
@@ -772,6 +780,7 @@ mod tests {
 
     fn metadata() -> ModelMetadata {
         ModelMetadata {
+            context_window: None,
             pricing_note: None,
             tokenizer: Some("cl100k_base".into()),
             pricing: Some(Pricing {

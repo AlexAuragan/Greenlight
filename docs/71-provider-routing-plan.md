@@ -65,4 +65,4 @@ This provider work can proceed independently of GL-038's frontend boundary; chat
 
 ## Context design gate — 2026-12-13
 
-The [measurement and compaction contract](72-context-measurement-and-compaction.md) records current code evidence, separate input/output/window measurements, immutable projection provenance, protected human/tool boundaries, recovery and opt-in acceptance. Next is observation-only accounting; no automatic compaction is enabled.
+The [measurement and compaction contract](72-context-measurement-and-compaction.md) records current code evidence, separate input/output/window measurements, immutable projection provenance, protected human/tool boundaries, recovery and opt-in acceptance. Observation-only accounting and optional configured serving-capacity metadata are implemented; next is the typed eligibility planner and durable projection/provenance records. No automatic compaction is enabled.

@@ -336,6 +336,7 @@ pub fn is_protocol(kind: &str) -> bool {
             | "parallel.child-response"
             | "step.definition"
             | "context.assembled"
+            | "context.measured"
             | "model.output"
             | "tool.request"
             | "tool.finished"

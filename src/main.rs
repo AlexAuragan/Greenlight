@@ -22,6 +22,7 @@ mod child_review;
 mod child_workflow;
 mod child_workspace;
 mod config;
+mod context_measurement;
 mod continuation;
 mod conversation_dump;
 mod credentials;

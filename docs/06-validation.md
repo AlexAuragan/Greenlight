@@ -1,5 +1,11 @@
 # Validation
 
+## GL-022 observation-only context measurements — 2026-12-13
+
+**807 ordinary tests pass**, sixteen opt-in cases ignored (`cargo test --locked --offline -- --test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. New tests cover exact Unicode message serialization/digests, role bytes plus array overhead, absent/invalid capacity metadata, checked output reserve arithmetic, unknown estimates, historical metadata and calls, actual routed transport capacity, trace reconstruction, preserved original estimates after provider usage normalization and matching saved-retry digests. Existing child phase guidance, budget, cancellation, recovery and UI readers remain covered. No live model inference or new catalog/tokenizer request is used.
+
+An earlier overlapping rebuild invalidated the running suite's subprocess executable, causing four spawn errors; the final serial suite above ran without replacing its executable and passed all four cases. No runtime cleanup or ownership rule was relaxed. Context measurements are informational: messages, retries, byte guards and budget policy are unchanged; automatic compaction remains disabled. See [configuration/reporting](18-token-usage-and-pricing.md#prepared-context-measurements-gl-022) and [the next planner gate](72-context-measurement-and-compaction.md).
+
 ## GL-022 role/workflow/child provider routing — 2026-12-13
 
 Routing acceptance covers four role defaults, workflow/step/task overrides, nested stage resets, frozen reviewers, explicit model inheritance, manager/summary snapshots, startup credential isolation over real loopback HTTP, actual usage attribution, exact retries, configuration drift and mid-run route edits. No live model inference is used.

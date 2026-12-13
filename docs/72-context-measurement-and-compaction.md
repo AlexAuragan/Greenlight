@@ -1,6 +1,6 @@
 # GL-022 context measurement and compaction contract
 
-Design recorded 2026-12-13 after provider routing. This document proposes the next implementation slices. It does not enable compaction, introduce configuration fields or claim measured token savings. GL-022 remains open.
+Design recorded 2026-12-13 after provider routing. This document defines the implementation slices. Observation-only measurements and optional configured serving-capacity metadata are implemented on the feature branch as of 2026-12-13; see the [usage reference](18-token-usage-and-pricing.md#prepared-context-measurements-gl-022). Compaction remains a proposal; no measured token savings are claimed. GL-022 remains open.
 
 ## Purpose and current evidence
 
@@ -45,7 +45,7 @@ Record:
 - A small stable breakdown: system/instructions, host context, conversation, tool evidence and other/unknown. Bytes can be additive; tokenizing fragments independently is diagnostic only and must not be presented as an exact additive token total. Supply component labels at assembly boundaries; never classify arbitrary user text by content.
 - A reference to the prepared input and later, if present, a projection ID. Do not duplicate message bodies or secrets in the measurement record.
 
-Extend the existing per-profile/per-model metadata with optional context capacity and provenance when implementing this slice. No proposed YAML in this document is currently supported. The same model string at two providers may have different serving limits. For Ollama the effective server context setting matters; an advertised architecture maximum is not evidence that the local server allocates it.
+Extend the existing per-profile/per-model metadata with optional context capacity and provenance when implementing this slice. The implemented `context_window` metadata fields are documented in the usage reference; automatic capacity discovery and compaction policy are not implemented. The same model string at two providers may have different serving limits. For Ollama the effective server context setting matters; an advertised architecture maximum is not evidence that the local server allocates it.
 
 When capacity is known, display estimated pressure against an effective input allowance:
 
@@ -99,3 +99,9 @@ For the worker model, insert one clearly labelled host memory section with sourc
 4. **Policy decision:** choose trigger/margin/defaults only after the measurements and local quality experiment. Automatic activation remains off until this gate. Retrieval and MCP remain independent work.
 
 The next coding task is item 1. This design resolves the architecture and delivery boundaries; it does not mark context compaction complete or require the user to run anything now.
+
+## Observation implementation notes — 2026-12-13
+
+New usage calls carry a version-1 measurement; pre-existing records remain unknown. The existing dispatch transaction persists it with exact request traces, and a call-correlated technical event includes it in dumps. Request details uses a shared backend formatter. Pre-dispatch input estimates remain separate from final reported counts. Capacity is explicitly configured per profile/model; no extra inference or capacity lookup is added.
+
+The initial breakdown is protocol-role bytes plus exact array framing overhead. Semantic assembly labels remain deferred: host context, tool evidence and literal human text can all use the same role, and classifying their text would misrepresent provenance. Child/actor details remain in their exact input and existing child request correlation, rather than being scraped into measurements. A future planner must supply typed labels/actor identity at assembly boundaries. Unknown or exhausted input allowance is diagnostic only in this slice; it does not introduce a new blocker. The planner/policy gate will define explicit handling before any automatic context management.

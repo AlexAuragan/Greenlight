@@ -969,6 +969,12 @@ impl Engine {
                 .unwrap_or_else(|_| "unknown provider".into());
             let mut call =
                 crate::usage::Call::new(s, step, purpose, model, &provider, metadata, messages);
+            call.context = Some(crate::context_measurement::Measurement::capture(
+                messages,
+                &call.counts.input,
+                &call.metadata,
+                u64::from(transport.cfg.max_tokens),
+            )?);
             call.provider_profile = Some(
                 transport
                     .cfg
@@ -1001,6 +1007,15 @@ impl Engine {
                     transport.cfg.service_tier.is_some(),
                 )?;
                 self.store.begin_model_call(s, &mut call)?;
+                self.store.event(
+                    s,
+                    Some(step),
+                    "context.measured",
+                    &json!({
+                        "call_id": call.id, "measurement": call.context,
+                    })
+                    .to_string(),
+                )?;
                 crate::conversation_dump::record_request(
                     &self.store,
                     s,

@@ -197,6 +197,16 @@ async fn routed_resume_retains_exact_messages_and_refuses_changed_default_identi
     restored.resume_saved(&s.id).await.unwrap();
     assert_eq!(resumed.lock().unwrap().requests[0], input);
     assert_eq!(restored.store.session(&s.id).unwrap().status, "completed");
+    let calls = restored
+        .store
+        .usage_report(&s, Scope::Session)
+        .unwrap()
+        .calls;
+    assert_eq!(
+        calls[0].context.as_ref().unwrap().messages_sha256,
+        calls[1].context.as_ref().unwrap().messages_sha256
+    );
+    assert_ne!(calls[0].id, calls[1].id);
 }
 
 #[test]
@@ -410,4 +420,77 @@ async fn review_step_model_inherits_until_a_task_selects_its_own_provider() {
             }
         );
     }
+}
+
+#[tokio::test]
+async fn context_measurements_use_selected_capacity_and_exact_traced_messages() {
+    use sha2::{Digest, Sha256};
+    let (_root, mut engine, s) = fixture("provider_roles:\n  coding: remote\n", WORK);
+    let remote = engine.provider_transports.get_mut("remote").unwrap();
+    remote.cfg.max_tokens = 200;
+    remote.cfg.model_metadata.insert(
+        "remote-model".into(),
+        serde_json::from_value(json!({
+            "context_window":{"tokens":4096,"source":"fixture server setting","safety_margin":100}
+        }))
+        .unwrap(),
+    );
+    let script = script(remote, vec![Ok("fixture response")]);
+    let messages = vec![
+        json!({"role":"system","content":"Rules"}),
+        json!({"role":"user","content":"Unicode 🦀 and tool evidence"}),
+    ];
+    engine
+        .dispatch_model_call(&s, "work", "coding", "remote-model", &messages, None)
+        .await
+        .unwrap();
+    assert_eq!(script.lock().unwrap().requests, vec![messages.clone()]);
+    let call = engine
+        .store
+        .usage_report(&s, Scope::Session)
+        .unwrap()
+        .calls
+        .remove(0);
+    let measurement = call.context.as_ref().unwrap();
+    assert_eq!(measurement.input_allowance, Some(3796));
+    assert_eq!(measurement.requested_output_tokens, 200);
+    assert_eq!(call.provider_profile.as_deref(), Some("remote"));
+    let history = engine.store.history(&s).unwrap();
+    let trace: serde_json::Value =
+        serde_json::from_str(&history.iter().find(|e| e.2 == "model.request").unwrap().3).unwrap();
+    let traced = trace["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| {
+            crate::conversation_dump::load_message(&engine.store, id.as_str().unwrap()).unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(traced, messages);
+    assert_eq!(
+        measurement.messages_sha256,
+        format!("{:x}", Sha256::digest(serde_json::to_vec(&traced).unwrap()))
+    );
+    assert!(history
+        .iter()
+        .any(|e| e.2 == "context.measured" && e.3.contains(&call.id)));
+    let mut finished = call.clone();
+    finished.finish(&crate::provider::Completion {
+        failure: None,
+        content: Ok("reply".into()),
+        raw_usage: Some(json!({"prompt_tokens":99999,"completion_tokens":1})),
+        response_id: None,
+        response_model: None,
+    });
+    assert_eq!(finished.counts.input.value, Some(99999));
+    assert_eq!(
+        finished.context.as_ref().unwrap().input_estimate.value,
+        measurement.input_estimate.value
+    );
+    let mut legacy = serde_json::to_value(call).unwrap();
+    legacy.as_object_mut().unwrap().remove("context");
+    assert!(serde_json::from_value::<crate::usage::Call>(legacy)
+        .unwrap()
+        .context
+        .is_none());
 }
