@@ -270,6 +270,14 @@ impl Store {
             }) {
                 bail!("Child projection source run changed");
             }
+            if history
+                .iter()
+                .filter(|e| e.2 == "parallel.review-cancel-requested")
+                .filter_map(|e| serde_json::from_str::<Value>(&e.3).ok())
+                .any(|value| value["owner"] == actor.owner && value["run"] == actor.run)
+            {
+                bail!("Cancelled child cannot publish a projection");
+            }
             let source = candidate.source_checkpoint.as_ref().unwrap();
             let original: Checkpoint =
                 serde_json::from_value(conversation_dump::load_message(self, &source.blob)?)?;

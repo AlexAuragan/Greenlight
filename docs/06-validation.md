@@ -1,5 +1,11 @@
 # Validation
 
+## GL-022 opt-in read-agent controller — 2026-12-14
+
+**857 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Nine new tests cover independent positive thresholds and legacy root serialization, on/off execution with four native reads per child and preserved literal constraints, concurrent sibling compaction/call identity and cross-actor rejection, invalid-memory fallback once, exact retry after reopen without repeating memory/tools, local Stop with sibling progress retained, global Stop and external source drift during generation, literal guidance before the next dispatch, independent sequential stages and publication rollback/resume.
+
+Inference uses scripted providers only. The fixtures establish host behavior, not live model quality, latency, tokenizer occupancy or cost improvements. Child compaction requires explicit `context_compaction.child_trigger_bytes`; default configuration makes no child compactor request. It uses existing summarizer routing, reviewer slots, session budgets, cancellation, traces and version-16 child-save transactions. Private writers, frozen reports and host stages remain excluded; active depth stays one. Bounded eligible-prefix selection and local Qwen 9b quality/settings evaluation remain open.
+
 ## GL-022 scoped read-agent projection checkpoints — 2026-12-14
 
 **848 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Eight new tests exercise read-only generation and exact retained/phase-prepared reconstruction, tampered actor/body/source references, sibling and stage isolation, queued guidance and renewed-run rejection, sent-input protection, archive/reset on stage advance, removal/reuse/version guards, phase changes and retained responses after reopen, atomic rollback, the independent manager slot and completed-group verification handoff. Fixtures use synthetic closed exchanges and scripted providers; no live inference or semantic-quality claim is made.

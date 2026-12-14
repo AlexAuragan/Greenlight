@@ -1,4 +1,4 @@
-//! Explicit root-only opt-in. The model never chooses whether context is rewritten.
+//! Explicit root/child opt-in. The model never chooses whether context is rewritten.
 use crate::{
     continuation::{Checkpoint, Frame},
     engine::Engine,
@@ -13,12 +13,18 @@ use std::sync::atomic::Ordering;
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// User-selected serialized-byte threshold; no automatic/default window policy.
-    pub root_trigger_bytes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_trigger_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_trigger_bytes: Option<usize>,
 }
 impl Config {
     pub fn validate(&self) -> Result<()> {
-        if self.root_trigger_bytes == 0 {
-            bail!("context_compaction.root_trigger_bytes must be positive");
+        if self.root_trigger_bytes.is_none() && self.child_trigger_bytes.is_none() {
+            bail!("context_compaction requires an explicit root or child byte threshold");
+        }
+        if self.root_trigger_bytes == Some(0) || self.child_trigger_bytes == Some(0) {
+            bail!("context_compaction byte thresholds must be positive");
         }
         Ok(())
     }
@@ -41,10 +47,15 @@ impl Engine {
         messages: &[Value],
         plan_event: i64,
     ) -> Result<Outcome> {
-        let Some(config) = &self.cfg.context_compaction else {
+        let Some(threshold) = self
+            .cfg
+            .context_compaction
+            .as_ref()
+            .and_then(|cfg| cfg.root_trigger_bytes)
+        else {
             return Ok(Outcome::Original);
         };
-        if serde_json::to_vec(messages)?.len() < config.root_trigger_bytes
+        if serde_json::to_vec(messages)?.len() < threshold
             || self.continuation.borrow().is_some()
             || matches!(
                 &*self.frame.borrow(),

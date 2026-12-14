@@ -158,17 +158,34 @@ impl Engine {
         session: &str,
         plan_event: i64,
     ) -> Result<String> {
+        self.generate_scoped_context_memory(session, plan_event, None)
+            .await
+    }
+    pub(crate) async fn generate_scoped_context_memory(
+        &self,
+        session: &str,
+        plan_event: i64,
+        cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Result<String> {
         let s = self.store.session(session)?;
+        let plan = self.store.context_plan(&s, Some(plan_event))?;
+        let scope = if cancel.is_some() {
+            let actor = plan
+                .actor
+                .as_ref()
+                .context("Scoped compaction requires a child actor")?;
+            format!("{}:{}:{}", session, actor.job, actor.stage_index)
+        } else {
+            session.to_owned()
+        };
         let locks = self
             .store
             .directory_fd
             .create_dirs(std::path::Path::new("context-memory-locks"))?;
-        let name = format!("{:x}.lock", Sha256::digest(session.as_bytes()));
+        let name = format!("{:x}.lock", Sha256::digest(scope.as_bytes()));
         let _lock = crate::locks::LockGuard::acquire(locks.lock_file(std::path::Path::new(&name))?)
             .context("Context memory generation already running for this session")?;
         let result: Result<String> = async {
-            let plan = self.store.context_plan(&s, Some(plan_event))?;
-
             if plan.branch != s.active_branch
                 || plan.step != s.current_step
                 || plan.candidates.is_empty()
@@ -229,6 +246,7 @@ impl Engine {
                 }
             }
             let messages = memory_messages(&plan, &original, &s.goal)?;
+            let input_hash = format!("{:x}", Sha256::digest(serde_json::to_vec(&messages)?));
             let model = self
                 .cfg
                 .summarizer
@@ -241,9 +259,25 @@ impl Engine {
                         .model
                         .clone(),
                 );
-            let raw = self
-                .dispatch_model_call(&s, &s.current_step, PURPOSE, &model, &messages, None)
-                .await?;
+            let scoped_actor = if cancel.is_some() {
+                plan.actor.as_ref()
+            } else {
+                None
+            };
+            let mut transport = self.transport(self.cfg.role_provider(PURPOSE))?;
+            if let Some(cancel) = &cancel {
+                transport.retry_cancel = cancel.clone();
+            }
+            transport.live = None;
+            let raw = self.dispatch_prepared_call(
+                &s, &s.current_step, PURPOSE, &model,
+                crate::engine::ModelRequest {
+                    actor: scoped_actor,
+                    messages: &messages,
+                    interaction: None,
+                },
+                &transport,
+            ).await?;
             if raw.len() > 12 * 1024 {
                 bail!("Memory output exceeds 12 KiB; exact response retained");
             }
@@ -271,7 +305,9 @@ impl Engine {
                 .calls
                 .into_iter()
                 .rev()
-                .find(|call| call.purpose == PURPOSE && call.status == "response-received")
+                .find(|call| call.purpose == PURPOSE && call.status == "response-received"
+                    && call.actor.as_ref() == scoped_actor
+                    && call.context.as_ref().is_some_and(|context| context.messages_sha256 == input_hash))
                 .context("Missing compactor accounting record")?;
             let tx = rusqlite::Transaction::new_unchecked(
                 &self.store.db,
@@ -415,6 +451,10 @@ impl Store {
             || call.provider != candidate.provider
             || call.provider_profile != candidate.provider_profile
             || call.model != candidate.model
+            || call
+                .actor
+                .as_ref()
+                .is_some_and(|actor| Some(actor) != candidate.actor.as_ref())
         {
             bail!("Memory candidate compactor provenance mismatch");
         }

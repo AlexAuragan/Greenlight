@@ -601,11 +601,10 @@ impl Engine {
             let report = if let Some(raw) = saved {
                 raw
             } else {
-                crate::child_agent::check_limit(&job, self.cfg.session.max_conversation_bytes)?;
                 let mut provider = self.transport(job.provider_profile.as_deref())?;
                 provider.retry_cancel = local.clone();
                 provider.live = None;
-                let actor = self.record_child_context(
+                let mut actor = self.record_child_context(
                     s,
                     step,
                     crate::context_child::Snapshot {
@@ -615,6 +614,46 @@ impl Engine {
                         member: None,
                     },
                 )?;
+                match self
+                    .compact_child_boundary(s, step, parent_model, &mut job, &child_run, &actor)
+                    .await?
+                {
+                    crate::context_child_controller::Outcome::Original => {}
+                    crate::context_child_controller::Outcome::RefreshGuidance => {
+                        self.checkpoint_review_boundary(
+                            s,
+                            step,
+                            parent_model,
+                            &job.id,
+                            ReviewUpdate::None,
+                        )?;
+                        job = match &*self.frame.borrow() {
+                            Frame::ParallelReview { jobs, .. } => jobs
+                                .iter()
+                                .find(|saved| saved.id == job.id)
+                                .cloned()
+                                .context("Missing refreshed child")?,
+                            _ => bail!("Missing child supervisor"),
+                        };
+                        provenance.observe(&job.messages)?;
+                        continue;
+                    }
+                    crate::context_child_controller::Outcome::Applied => {
+                        provenance = Default::default();
+                        provenance.observe(&job.messages)?;
+                        actor = self.record_child_context(
+                            s,
+                            step,
+                            crate::context_child::Snapshot {
+                                job: &job,
+                                run: &child_run,
+                                transcript: &provenance,
+                                member: None,
+                            },
+                        )?;
+                    }
+                }
+                crate::child_agent::check_limit(&job, self.cfg.session.max_conversation_bytes)?;
                 let prepared = actor.prepare(&job.messages);
                 let call = self.dispatch_prepared_call(
                     s,

@@ -948,7 +948,9 @@ impl Engine {
             if attempt > 1 {
                 self.validate_pending_retry(s, purpose)?;
             }
-            let inference_slot = if purpose == crate::parallel_review::PURPOSE {
+            let inference_slot = if purpose == crate::parallel_review::PURPOSE
+                || (purpose == crate::context_memory::PURPOSE && request.actor.is_some())
+            {
                 let slot = tokio::select! {
                     biased;
                     _=crate::provider_failure::cancelled(&transport.retry_cancel)=>return Err(Failure::local(Kind::Cancelled).into()),

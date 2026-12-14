@@ -1,5 +1,13 @@
 # Code review
 
+## GL-022 opt-in read-agent controller — 2026-12-14
+
+Independent optional root/child thresholds preserve existing root-only serialization and introduce no default. A small child controller composes typed eligibility, shared bounded memory generation and the existing per-child supervisor save. One durable attempt per child/stage/parent attempt limits retries of failed preparation; active depth stays one. No new scheduler, permission mechanism or tool executor is introduced.
+
+Scoped summarizer requests use the established transport/accounting path and reviewer semaphore with the child's local cancellation flag. Per-child/stage locks plus exact actor/input correlation prevent concurrent identical sources from adopting another child's output; forensic inspection verifies scoped dispatch identity too. The controller drains stopped inference, then checks live scope, cancellation intent, current supervisor/input fingerprint and exact child state. Safe generation failure retains original input; drift/cancellation/publication uncertainty stops. Reviewer guidance reaches the existing literal-message admission boundary, and parent guidance prevents publication. Atomic child-save merging preserves sibling progress and rolls back the live frame on failure.
+
+Deterministic acceptance covers on/off native reads, concurrent siblings, separate stages, malformed memory, exact retry/reopen, scoped/global Stop, source drift, guidance and transaction rollback. Private writers, frozen and host stages stay excluded. There is no live semantic-quality or token-saving claim; bounded large-prefix selection and local Qwen quality checks remain follow-ups.
+
 ## GL-022 scoped read-agent projection checkpoints — 2026-12-14
 
 Root and child candidates share bounded memory assembly and exact compactor input/output verification. Optional actor/retained-projection fields preserve legacy root serialization; child schema 2 binds both phase-prepared and retained projections to the saved supervisor. Only read-agent plans at fresh boundaries qualify. Writers, frozen reviews and host stages remain excluded.
