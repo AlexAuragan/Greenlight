@@ -752,3 +752,201 @@ async fn renewing_checkpoint_or_plan_cannot_make_a_dispatched_request_fresh() {
         f.release();
     }
 }
+
+fn prefix_fixture(oversized_first: bool) -> Fixture {
+    let mut f = Fixture::new();
+    let mut messages = f.original[..2].to_vec();
+    let mut transcript = Transcript::default();
+    transcript.observe(&messages).unwrap();
+    for index in 0..8 {
+        let start = messages.len();
+        messages.push(f.original[2].clone());
+        let repeats = if oversized_first && index == 0 {
+            18000
+        } else {
+            1100
+        };
+        messages.push(json!({"role":"user","content":format!("Result {index}: {}", "quote\" slash\\ newline\n🙂".repeat(repeats))}));
+        transcript.complete(&messages, start).unwrap();
+    }
+    f.engine
+        .store
+        .record_context_plan(&f.session, "work", &messages, &mut transcript)
+        .unwrap();
+    f.plan_event = f
+        .engine
+        .store
+        .history(&f.session)
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|e| e.2 == "context.plan")
+        .unwrap()
+        .0;
+    f.engine.frame.replace(Frame::Coding {
+        projection: None,
+        messages: messages.clone(),
+        response: None,
+    });
+    f.source = f
+        .engine
+        .checkpoint(
+            &f.session,
+            "work",
+            "coding",
+            "coding-fixture",
+            &messages,
+            None,
+        )
+        .unwrap()
+        .unwrap();
+    f.original = messages;
+    f
+}
+#[tokio::test]
+async fn bounded_root_prefix_keeps_unselected_exchanges_and_publishes_reopenable_proof() {
+    let f = prefix_fixture(false);
+    let id = f.generate().await;
+    let candidate = f.engine.store.context_memory(&f.session, &id).unwrap();
+    assert_eq!(candidate.schema_version, 3);
+    let selection = candidate.selection.as_ref().unwrap();
+    let plan = f
+        .engine
+        .store
+        .context_plan(&f.session, Some(f.plan_event))
+        .unwrap();
+    assert!(!selection.is_empty() && selection.len() < plan.candidates.len());
+    assert_eq!(selection, &plan.candidates[..selection.len()]);
+    let projected = f.projected(&id);
+    assert_eq!(
+        &projected[..selection[0].start],
+        &f.original[..selection[0].start]
+    );
+    assert_eq!(
+        &projected[selection[0].start + 1..],
+        &f.original[selection.last().unwrap().end..]
+    );
+    let cp = f.publish(&id).unwrap();
+    let reopened = Store::open(f.root.path()).unwrap();
+    reopened
+        .validate_projected_checkpoint(&f.session, &cp)
+        .unwrap();
+    for mode in 0..3 {
+        let mut corrupt = candidate.clone();
+        match mode {
+            0 => {
+                corrupt.selection.as_mut().unwrap().clear();
+            }
+            1 => {
+                corrupt.selection = Some(plan.candidates.clone());
+            }
+            _ => {
+                corrupt.selection.as_mut().unwrap()[0].start += 1;
+            }
+        }
+        let blob = conversation_dump::save_message(
+            &f.engine.store,
+            &serde_json::to_value(corrupt).unwrap(),
+        )
+        .unwrap();
+        f.engine
+            .store
+            .event(
+                &f.session,
+                Some("work"),
+                "context.memory",
+                &json!({"blob":blob,"messages":[blob]}).to_string(),
+            )
+            .unwrap();
+        assert!(f.engine.store.context_memory(&f.session, &blob).is_err());
+    }
+}
+#[test]
+fn exact_envelope_bound_includes_escaping_goal_and_complete_exchange_boundaries() {
+    let f = prefix_fixture(false);
+    let plan = f
+        .engine
+        .store
+        .context_plan(&f.session, Some(f.plan_event))
+        .unwrap();
+    let goal = "Literal \"quoted\" goal \\ with newline\n🙂";
+    let selected = bounded_plan(&plan, &f.original, goal).unwrap();
+    let messages = memory_messages(&selected, &f.original, goal).unwrap();
+    let sources = selected
+        .candidates
+        .iter()
+        .flat_map(|span| span.start..span.end)
+        .map(|index| json!({"message_hash":plan.messages[index],"message":f.original[index]}))
+        .collect::<Vec<_>>();
+    let old_packet = json!({"goal":goal,"closed_exchanges":sources});
+    let old_messages = [
+        json!({"role":"system","content":SYSTEM}),
+        json!({"role":"user","content":old_packet.to_string()}),
+    ];
+    assert_eq!(messages, old_messages); // Historical hashes keep the original JSON key order.
+    assert!(serde_json::to_vec(&messages).unwrap().len() <= 64 * 1024);
+    let mut next = selected.clone();
+    next.candidates = plan.candidates[..selected.candidates.len() + 1].to_vec();
+    assert!(memory_messages(&next, &f.original, goal).is_err());
+    assert!(bounded_plan(&plan, &f.original, &"large goal".repeat(20000)).is_err());
+}
+#[tokio::test]
+async fn an_oversized_first_exchange_is_not_split_or_skipped_and_causes_no_inference() {
+    let f = prefix_fixture(true);
+    let error = f
+        .engine
+        .generate_context_memory(&f.session.id, f.plan_event)
+        .await
+        .err()
+        .unwrap();
+    assert!(error
+        .to_string()
+        .contains("No complete leading tool exchange"));
+    assert!(f.script.lock().unwrap().requests.is_empty());
+    assert_eq!(
+        f.engine
+            .store
+            .pending_continuation(&f.session, false)
+            .unwrap()
+            .unwrap()
+            .id,
+        f.source.id
+    );
+}
+#[tokio::test]
+async fn citations_cannot_reach_unselected_old_tool_results() {
+    let f = prefix_fixture(false);
+    let plan = f
+        .engine
+        .store
+        .context_plan(&f.session, Some(f.plan_event))
+        .unwrap();
+    let selected = bounded_plan(&plan, &f.original, &f.session.goal).unwrap();
+    let omitted = plan.candidates[selected.candidates.len()].start + 1;
+    let memory = Memory {
+        goal_context: "Inspect honestly".into(),
+        completed_work: vec![],
+        findings: vec![],
+        failures: vec![],
+        open_questions: vec!["No verification".into()],
+        citations: vec![plan.messages[omitted].clone()],
+    };
+    f.script.lock().unwrap().responses = vec![Ok(serde_json::to_string(&memory).unwrap())].into();
+    assert!(f
+        .engine
+        .generate_context_memory(&f.session.id, f.plan_event)
+        .await
+        .err()
+        .unwrap()
+        .to_string()
+        .contains("citations"));
+    assert_eq!(
+        f.engine
+            .store
+            .pending_continuation(&f.session, false)
+            .unwrap()
+            .unwrap()
+            .id,
+        f.source.id
+    );
+}

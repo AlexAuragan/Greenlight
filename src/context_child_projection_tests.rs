@@ -22,6 +22,9 @@ struct Fixture {
 }
 impl Fixture {
     fn new(staged: bool) -> Self {
+        Self::sized(staged, false)
+    }
+    fn sized(staged: bool, large: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("workflows/demo")).unwrap();
         fs::write(root.path().join("greenlight.yaml"), "provider:\n  model: fixture\n  auth: none\n  base_url: http://127.0.0.1:9/v1\nmodel_roles:\n  summarizer: memory-fixture\n").unwrap();
@@ -62,12 +65,12 @@ impl Fixture {
         ];
         let mut transcript = Transcript::default();
         transcript.observe(&original).unwrap();
-        for _ in 0..4 {
+        for _ in 0..if large { 8 } else { 4 } {
             let start = original.len();
             original.push(
                 json!({"role":"assistant","content":"action: tool\ntool: read\npath: source.txt"}),
             );
-            original.push(json!({"role":"user","content":"Tool returned evidence\n".repeat(150)}));
+            original.push(json!({"role":"user","content":"Tool returned evidence\n".repeat(if large { 1500 } else { 150 })}));
             transcript.complete(&original, start).unwrap();
         }
         let mut state = crate::child_agent::State::default();
@@ -592,4 +595,32 @@ async fn manager_slot_is_independent_and_completed_group_can_enter_verification(
     reopened
         .validate_child_projections(&f.s, &completed, true)
         .unwrap();
+}
+
+#[tokio::test]
+async fn bounded_child_prefix_binds_both_phase_forms_and_preserves_sibling_and_suffix() {
+    let f = Fixture::sized(false, true);
+    let id = f.generate().await;
+    let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
+    assert_eq!(candidate.schema_version, 4);
+    let selected = candidate.selection.as_ref().unwrap();
+    assert!(!selected.is_empty() && selected.len() < 6);
+    let frame = f.frame(&id);
+    let Frame::ParallelReview { jobs, .. } = &frame else {
+        unreachable!()
+    };
+    let first = selected[0].start;
+    let end = selected.last().unwrap().end;
+    assert_eq!(&jobs[0].messages[..first], &f.original[..first]);
+    assert_eq!(&jobs[0].messages[first + 1..], &f.original[end..]);
+    assert_eq!(jobs[1].messages, f.original);
+    let cp = f.publish(frame).unwrap();
+    let reopened = Store::open(f.root.path()).unwrap();
+    reopened
+        .validate_child_projections(&f.s, &cp, true)
+        .unwrap();
+    assert_eq!(
+        reopened.context_memory(&f.s, &id).unwrap().selection,
+        candidate.selection
+    );
 }

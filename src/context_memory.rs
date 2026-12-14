@@ -85,6 +85,8 @@ pub struct SourceCheckpoint {
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Vec<crate::context_plan::Span>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<crate::context_child::Actor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retained_projection: Option<Vec<String>>,
@@ -126,13 +128,30 @@ pub(crate) fn project(plan: &Plan, original: &[Value], memory: &Memory) -> Resul
     Ok(prepared)
 }
 fn memory_messages(plan: &Plan, original: &[Value], goal: &str) -> Result<[Value; 2]> {
+    // Keep the original sorted JSON key order for historical input digests.
+    #[derive(Serialize)]
+    struct Source<'a> {
+        message: &'a Value,
+        message_hash: &'a str,
+    }
+    #[derive(Serialize)]
+    struct Packet<'a> {
+        closed_exchanges: Vec<Source<'a>>,
+        goal: &'a str,
+    }
     let sources = plan
         .candidates
         .iter()
         .flat_map(|span| span.start..span.end)
-        .map(|index| json!({"message_hash": plan.messages[index], "message": original[index]}))
-        .collect::<Vec<_>>();
-    let packet = json!({"goal": goal, "closed_exchanges": sources});
+        .map(|index| Source {
+            message: &original[index],
+            message_hash: &plan.messages[index],
+        })
+        .collect();
+    let packet = Packet {
+        closed_exchanges: sources,
+        goal,
+    };
     let input = crate::resource_limits::json_bytes(&packet, 64 * 1024 - SYSTEM.len())?;
     let messages = [
         json!({"role":"system","content":SYSTEM}),
@@ -140,6 +159,28 @@ fn memory_messages(plan: &Plan, original: &[Value], goal: &str) -> Result<[Value
     ];
     crate::resource_limits::json_bytes(&messages, 64 * 1024)?;
     Ok(messages)
+}
+/// Longest leading run that fits the exact double-serialized request envelope.
+/// Never split an exchange or jump over an oversized earlier exchange.
+fn bounded_plan(plan: &Plan, original: &[Value], goal: &str) -> Result<Plan> {
+    let mut selected = plan.clone();
+    let mut low = 0;
+    let mut high = plan.candidates.len();
+    while low < high {
+        let count = low + (high - low).div_ceil(2);
+        selected.candidates = plan.candidates[..count].to_vec();
+        if memory_messages(&selected, original, goal).is_ok() {
+            low = count;
+        } else {
+            high = count - 1;
+        }
+    }
+    if low == 0 {
+        bail!("No complete leading tool exchange fits the 64 KiB compactor input bound; original context retained");
+    }
+    selected.candidates = plan.candidates[..low].to_vec();
+    memory_messages(&selected, original, goal)?;
+    Ok(selected)
 }
 pub(crate) fn load_messages(store: &Store, refs: &[String]) -> Result<Vec<Value>> {
     let mut budget = crate::resource_limits::Budget::new(store.limits.materialized_bytes);
@@ -196,6 +237,9 @@ impl Engine {
                 );
             }
             let original = load_messages(&self.store, &plan.messages)?;
+            let selected = bounded_plan(&plan, &original, &s.goal)?;
+            let selection = (selected.candidates != plan.candidates).then(|| selected.candidates.clone());
+            let plan = selected;
             let fingerprint = self.continuation_fingerprint(&s)?;
             let pending = self.store.pending_continuation(&s, false)?;
             if pending.as_ref().is_some_and(|cp| {
@@ -352,7 +396,13 @@ impl Engine {
                 None
             };
             let candidate = Candidate {
-                schema_version: if plan.actor.is_some() { 2 } else { 1 },
+                schema_version: match (plan.actor.is_some(), selection.is_some()) {
+                    (false, false) => 1,
+                    (true, false) => 2,
+                    (false, true) => 3,
+                    (true, true) => 4,
+                },
+                selection,
                 actor: plan.actor.clone(),
                 retained_projection,
                 plan_event,
@@ -414,16 +464,19 @@ impl Store {
         let candidate: Candidate =
             serde_json::from_value(conversation_dump::load_message(self, id)?)?;
         let plan = self.context_plan(s, Some(candidate.plan_event))?;
-        let schema_valid = if plan.actor.is_some() {
-            candidate.schema_version == 2
-                && candidate.actor == plan.actor
-                && candidate.retained_projection.is_some()
-        } else {
-            candidate.schema_version == 1
-                && candidate.actor.is_none()
-                && candidate.retained_projection.is_none()
+        let expected_schema = match (plan.actor.is_some(), candidate.selection.is_some()) {
+            (false, false) => 1,
+            (true, false) => 2,
+            (false, true) => 3,
+            (true, true) => 4,
         };
-        if !schema_valid
+        let scope_valid = if plan.actor.is_some() {
+            candidate.actor == plan.actor && candidate.retained_projection.is_some()
+        } else {
+            candidate.actor.is_none() && candidate.retained_projection.is_none()
+        };
+        if candidate.schema_version != expected_schema
+            || !scope_valid
             || candidate.session != s.id
             || candidate.branch != plan.branch
             || candidate.step != plan.step
@@ -433,6 +486,15 @@ impl Store {
             bail!("Invalid memory candidate identity/version/source plan");
         }
         let original = load_messages(self, &candidate.original_messages)?;
+        let plan = if let Some(selection) = &candidate.selection {
+            let selected = bounded_plan(&plan, &original, &candidate.goal)?;
+            if selection != &selected.candidates || selection.len() >= plan.candidates.len() {
+                bail!("Memory selection is not the exact bounded leading prefix");
+            }
+            selected
+        } else {
+            plan
+        };
         let prepared = project(&plan, &original, &candidate.memory)?;
         if prepared != load_messages(self, &candidate.prepared_messages)?
             || candidate.prepared_sha256

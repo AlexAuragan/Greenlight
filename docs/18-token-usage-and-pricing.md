@@ -150,3 +150,5 @@ Child dispatches optionally retain typed job/run/stage/member identity alongside
 Explicit child memory generation uses the same summarizer role, budgets and accounting as root generation. Child schema-2 candidates retain both phase-prepared and saved transcript projections; the CLI only generates/inspects them and never activates child compaction.
 
 When explicitly enabled, read-agent compaction dispatches retain the asking child's actor identity while using the summarizer provider/model role. They consume the same session budgets and reviewer inference slots; exact actor and prepared-input digest select the corresponding response when siblings run concurrently. Historical or explicit read-only calls without scoped actor metadata are not backfilled.
+
+Partial-prefix memory candidates record the exact selected message ranges (root schema 3 / child schema 4). Unselected messages remain in prepared execution input. Compactor accounting still measures the actual bounded request; prefix selection does not imply a token-saving or cost claim. Full-fit candidates preserve their historical schema and packet bytes.

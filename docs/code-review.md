@@ -1,5 +1,11 @@
 # Code review
 
+## GL-022 bounded eligible-prefix selection — 2026-12-14
+
+A shared pure selector finds the longest whole-exchange prefix fitting the exact capped compactor envelope, including nested JSON escaping and the captured goal. It never jumps an oversized first exchange or crosses a protected gap. Borrowed source serialization retains historical key order and avoids full tool-result copies. Existing controllers, cancellation, budgets and publication guards remain shared.
+
+Partial selections get explicit candidate schema 3/4 proof; inspection recomputes the maximal prefix and binds citations, exact inference input/output and both child phase forms. Unselected messages remain verbatim. Full-fit schema 1/2 candidates keep their original shape and packet bytes; checkpoint versions stay 15/16. Deterministic fixtures exercise root/child publication/reopen, source selection tampering, Unicode/escaping overhead, citation isolation and no-inference failure for an oversized leading exchange. Repeated active depth and live semantic quality remain separate gates.
+
 ## GL-022 opt-in read-agent controller — 2026-12-14
 
 Independent optional root/child thresholds preserve existing root-only serialization and introduce no default. A small child controller composes typed eligibility, shared bounded memory generation and the existing per-child supervisor save. One durable attempt per child/stage/parent attempt limits retries of failed preparation; active depth stays one. No new scheduler, permission mechanism or tool executor is introduced.
