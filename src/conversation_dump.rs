@@ -177,6 +177,7 @@ impl Dump {
                     | "context.child-plan"
                     | "context.memory"
                     | "context.projection-linked"
+                    | "context.child-projection-linked"
             ) {
                 match serde_json::from_str::<Value>(&event.data) {
                     Ok(value) => {

@@ -86,6 +86,8 @@ pub struct Stage {
 #[serde(deny_unknown_fields)]
 pub struct Completed {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_approval: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<crate::child_command::Run>,
@@ -113,6 +115,8 @@ struct AskUser {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub writer: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -334,6 +338,7 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
             .clone()
     };
     state.completed.push(Completed {
+        projection: state.projection.take(),
         human_approval: approval,
         command: state.command.clone(),
         review: state.review.clone(),

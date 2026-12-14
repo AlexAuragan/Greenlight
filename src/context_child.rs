@@ -50,7 +50,7 @@ pub struct Actor {
     pub workspace: Option<Workspace>,
 }
 impl Actor {
-    fn job(job: &Job, run: &str, owner: &str, scope: &str) -> Self {
+    pub(crate) fn job(job: &Job, run: &str, owner: &str, scope: &str) -> Self {
         use crate::child_agent::StageKind;
         let state = job.agent.as_ref();
         let kind = match state {
@@ -326,7 +326,7 @@ pub(crate) fn validate_plan(
                 .as_deref()
                 .context("Missing child supervisor reference")?,
         )?)?;
-    if !matches!(cp.schema_version, 3..=14)
+    if !matches!(cp.schema_version, 3..=14 | 16)
         || cp.session != plan.session
         || cp.branch != plan.branch
         || cp.step != plan.step

@@ -146,3 +146,5 @@ Explicit `context-memory SESSION_ID --plan PLAN_EVENT_ID` generation is recorded
 
 
 Child dispatches optionally retain typed job/run/stage/member identity alongside actual provider accounting. Request details show this identity; conversation dumps retain exact child-plan prepared/retained inputs and supervisor references. Historical calls without this metadata remain unknown. Context plans do not change token counts or billing estimates.
+
+Explicit child memory generation uses the same summarizer role, budgets and accounting as root generation. Child schema-2 candidates retain both phase-prepared and saved transcript projections; the CLI only generates/inspects them and never activates child compaction.

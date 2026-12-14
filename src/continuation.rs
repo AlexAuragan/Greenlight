@@ -110,6 +110,7 @@ impl Store {
             None
         };
         self.link_context_projection(s, cp)?;
+        self.link_child_projections(s, cp)?;
         self.event(
             s,
             Some(&cp.step),
@@ -317,7 +318,9 @@ impl Engine {
             // Older binaries must refuse new execution frames instead of
             // replaying them with obsolete continuation semantics.
             schema_version: if purpose == "parallel-review" {
-                if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().is_some_and(|state| state.writer)))
+                if crate::context_child_projection::has_links(&frame) {
+                    16
+                } else if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().is_some_and(|state| state.writer)))
                 {
                     14
                 } else if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().and_then(|agent| agent.source.as_ref()).is_some_and(|source| source.steps.iter().any(|stage| stage.review.is_some()))))
@@ -389,7 +392,7 @@ impl Engine {
         Ok(Some(cp))
     }
     pub(crate) fn validate_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
-        if !matches!(cp.schema_version, 1..=15) {
+        if !matches!(cp.schema_version, 1..=16) {
             bail!("Unsupported saved continuation version; checkpoint retained");
         }
         if let Some((id, _)) = self.store.validate_projected_checkpoint(s, cp)? {
@@ -402,6 +405,7 @@ impl Engine {
                 bail!("Projected checkpoint has no committed activation link");
             }
         }
+        self.store.validate_child_projections(s, cp, true)?;
         let current = self.store.session(&s.id)?;
         if current.active_branch != s.active_branch
             || current.current_step != s.current_step

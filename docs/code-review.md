@@ -1,5 +1,11 @@
 # Code review
 
+## GL-022 scoped read-agent projection checkpoints — 2026-12-14
+
+Root and child candidates share bounded memory assembly and exact compactor input/output verification. Optional actor/retained-projection fields preserve legacy root serialization; child schema 2 binds both phase-prepared and retained projections to the saved supervisor. Only read-agent plans at fresh boundaries qualify. Writers, frozen reviews and host stages remain excluded.
+
+Version-16 supervisor saves validate per-job/stage links and archive them on stage advance. First publication atomically changes only one fresh child; it cannot edit sibling state, ignore queued guidance, adopt a changed run/owner/source, rewrite dispatched input or silently drop a committed link. Old call records without actor metadata block publication conservatively. Subsequent checkpoints preserve the projected retained prefix and consume saved responses normally. No automatic child activation path is installed; live scope/cancellation admission is explicitly left for the controller slice. Deterministic acceptance targets read-only generation, isolation, source corruption, phase/reopen behavior, transitions and transaction rollback.
+
 ## GL-022 scoped child advisory provenance — 2026-12-14
 
 Typed actors connect saved supervisor jobs/stages/frozen members to exact prepared input and actual dispatch accounting. Plans publish under current scope/owner/attempt guards and an immediate transaction; inspection reconstructs phase preparation and validates visible immutable supervisor evidence. Shared phase assembly avoids a second prompt implementation. Tool labels survive host-only phase changes, reset at stage changes, and are not restored as authority after reopen. Human content, drafts and frozen reports stay protected. Repeated exact input is diagnostic retry evidence, never authority to consume a response.

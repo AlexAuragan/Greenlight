@@ -84,6 +84,10 @@ pub struct SourceCheckpoint {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<crate::context_child::Actor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_projection: Option<Vec<String>>,
     pub schema_version: u32,
     pub plan_event: i64,
     pub session: String,
@@ -102,7 +106,7 @@ pub struct Candidate {
     pub prepared_sha256: String,
     pub source_checkpoint: Option<SourceCheckpoint>,
 }
-fn project(plan: &Plan, original: &[Value], memory: &Memory) -> Result<Vec<Value>> {
+pub(crate) fn project(plan: &Plan, original: &[Value], memory: &Memory) -> Result<Vec<Value>> {
     memory.validate(plan)?;
     let first = plan
         .candidates
@@ -164,7 +168,7 @@ impl Engine {
             .context("Context memory generation already running for this session")?;
         let result: Result<String> = async {
             let plan = self.store.context_plan(&s, Some(plan_event))?;
-            if plan.actor.is_some() { bail!("Child plans are advisory; child compaction is disabled"); }
+
             if plan.branch != s.active_branch
                 || plan.step != s.current_step
                 || plan.candidates.is_empty()
@@ -188,7 +192,7 @@ impl Engine {
             }) {
                 bail!("Repeated compaction is not supported; original evidence and active projection retained");
             }
-            let source = pending.filter(|cp| {
+            let mut source = pending.filter(|cp| {
                 matches!(
                     &cp.frame,
                     Frame::Coding {
@@ -198,8 +202,31 @@ impl Engine {
                     } if messages == &cp.messages
                 ) && cp.messages == original
             });
-            if let Some(cp) = &source {
-                self.validate_continuation(&s, cp)?;
+            if let Some(actor) = &plan.actor {
+                crate::context_child_projection::eligible(&plan)?;
+                let cp: Checkpoint = serde_json::from_value(conversation_dump::load_message(
+                    &self.store,
+                    plan.supervisor.as_deref().context("Missing child source")?,
+                )?)?;
+                if cp.fingerprint != fingerprint {
+                    bail!("Child source inputs changed; original context retained");
+                }
+                let Frame::ParallelReview { jobs, .. } = &cp.frame else {
+                    bail!("Missing child supervisor");
+                };
+                let state = jobs.iter()
+                    .find(|job| job.id == actor.job)
+                    .and_then(|job| job.agent.as_ref())
+                    .context("Missing child agent")?;
+                if state.projection.is_some() {
+                    bail!("Repeated child compaction is unsupported");
+                }
+                source = Some(cp);
+            }
+            if plan.actor.is_none() {
+                if let Some(cp) = &source {
+                    self.validate_continuation(&s, cp)?;
+                }
             }
             let messages = memory_messages(&plan, &original, &s.goal)?;
             let model = self
@@ -233,8 +260,10 @@ impl Engine {
             {
                 bail!("Inputs/branch changed during memory generation; original context retained");
             }
-            if let Some(cp) = &source {
-                self.validate_continuation(&s, cp)?;
+            if plan.actor.is_none() {
+                if let Some(cp) = &source {
+                    self.validate_continuation(&s, cp)?;
+                }
             }
             let call = self
                 .store
@@ -257,8 +286,10 @@ impl Engine {
             {
                 bail!("Memory candidate scope changed before publication");
             }
-            if let Some(cp) = &source {
-                self.validate_continuation(&s, cp)?;
+            if plan.actor.is_none() {
+                if let Some(cp) = &source {
+                    self.validate_continuation(&s, cp)?;
+                }
             }
             let source_checkpoint = source
                 .map(|cp| {
@@ -272,8 +303,22 @@ impl Engine {
                 .iter()
                 .map(|m| conversation_dump::save_message(&self.store, m))
                 .collect::<Result<Vec<_>>>()?;
+            let retained_projection = if plan.actor.is_some() {
+                let retained = load_messages(
+                    &self.store,
+                    plan.retained_messages.as_ref().context("Missing retained child input")?,
+                )?;
+                let projected = project(&plan, &retained, &memory)?;
+                Some(projected.iter()
+                    .map(|m| conversation_dump::save_message(&self.store, m))
+                    .collect::<Result<Vec<_>>>()?)
+            } else {
+                None
+            };
             let candidate = Candidate {
-                schema_version: 1,
+                schema_version: if plan.actor.is_some() { 2 } else { 1 },
+                actor: plan.actor.clone(),
+                retained_projection,
                 plan_event,
                 session: s.id.clone(),
                 branch: s.active_branch.clone(),
@@ -295,6 +340,7 @@ impl Engine {
                 conversation_dump::save_message(&self.store, &serde_json::to_value(&candidate)?)?;
             let mut refs = candidate.original_messages.clone();
             refs.extend(candidate.prepared_messages.clone());
+            refs.extend(candidate.retained_projection.iter().flatten().cloned());
             refs.push(blob.clone());
             if let Some(cp) = &candidate.source_checkpoint {
                 refs.push(cp.blob.clone());
@@ -332,10 +378,16 @@ impl Store {
         let candidate: Candidate =
             serde_json::from_value(conversation_dump::load_message(self, id)?)?;
         let plan = self.context_plan(s, Some(candidate.plan_event))?;
-        if plan.actor.is_some() {
-            bail!("Child plans cannot become root memory projections");
-        }
-        if candidate.schema_version != 1
+        let schema_valid = if plan.actor.is_some() {
+            candidate.schema_version == 2
+                && candidate.actor == plan.actor
+                && candidate.retained_projection.is_some()
+        } else {
+            candidate.schema_version == 1
+                && candidate.actor.is_none()
+                && candidate.retained_projection.is_none()
+        };
+        if !schema_valid
             || candidate.session != s.id
             || candidate.branch != plan.branch
             || candidate.step != plan.step
@@ -396,7 +448,9 @@ impl Store {
         if recorded != candidate.memory {
             bail!("Memory differs from the recorded compactor output");
         }
-        if let Some(source) = &candidate.source_checkpoint {
+        if candidate.actor.is_some() {
+            crate::context_child_projection::validate_candidate(self, &candidate, &plan)?;
+        } else if let Some(source) = &candidate.source_checkpoint {
             let cp: Checkpoint =
                 serde_json::from_value(conversation_dump::load_message(self, &source.blob)?)?;
             if cp.id != source.id
@@ -440,7 +494,8 @@ impl Store {
             bail!("Projected coding requires version 15 and identical frame/prepared messages");
         }
         let candidate = self.context_memory(s, id)?;
-        if candidate.branch != cp.branch
+        if candidate.actor.is_some()
+            || candidate.branch != cp.branch
             || candidate.step != cp.step
             || cp.attempt.as_deref() != Some(&candidate.attempt)
             || !messages.starts_with(&load_messages(self, &candidate.prepared_messages)?)

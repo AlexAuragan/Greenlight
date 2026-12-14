@@ -1,5 +1,11 @@
 # Validation
 
+## GL-022 scoped read-agent projection checkpoints — 2026-12-14
+
+**848 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Eight new tests exercise read-only generation and exact retained/phase-prepared reconstruction, tampered actor/body/source references, sibling and stage isolation, queued guidance and renewed-run rejection, sent-input protection, archive/reset on stage advance, removal/reuse/version guards, phase changes and retained responses after reopen, atomic rollback, the independent manager slot and completed-group verification handoff. Fixtures use synthetic closed exchanges and scripted providers; no live inference or semantic-quality claim is made.
+
+Child candidates use schema 2; linked supervisor checkpoints use version 16 while legacy state keeps its original shape/version. Child activation remains disabled: live scope/cancellation admission and an opt-in execution controller remain the next slice. Private writers, frozen reports and host stages remain excluded from child generation.
+
 ## GL-022 child context provenance — 2026-12-14
 
 **840 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Seven added tests cover sibling and stage isolation, exact phase input/dispatch identity, protected questions/replies and queued guidance, failed-request retry identity across runs, frozen review members, source tampering, reopen and root-memory rejection. Tests use scripted providers and native project reads, with no live model inference. Child compaction remains disabled.

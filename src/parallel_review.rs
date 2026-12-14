@@ -1533,7 +1533,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if !matches!(cp.schema_version, 3..=14)
+        if !matches!(cp.schema_version, 3..=14 | 16)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE
@@ -1541,6 +1541,7 @@ impl crate::store::Store {
         {
             bail!("Review snapshot identity mismatch");
         }
+        self.validate_child_projections(selected, &cp, true)?;
         let (start,end):(i64,Option<i64>)=self.db.query_row("SELECT start_event,end_event FROM step_attempts WHERE id=?1 AND session=?2 AND branch=?3",rusqlite::params![cp.attempt,cp.session,cp.branch],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let owner = self.steering(selected)?;
         let mut stoppable = Vec::new();
