@@ -48,7 +48,7 @@ pub(crate) fn validate_candidate(store: &Store, candidate: &Candidate, plan: &Pl
             .as_ref()
             .context("Missing retained child evidence")?,
     )?;
-    let projected = project(plan, &retained, &candidate.memory)?;
+    let projected = project(plan, &retained, &candidate.memory, candidate.contract()?)?;
     if projected
         != load_messages(
             store,

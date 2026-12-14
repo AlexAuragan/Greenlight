@@ -1,5 +1,11 @@
 # Code review
 
+## GL-022 live-probe recovery and selected-history memory — 2026-12-14
+
+User traces show correct facts in rejected artifact/finish batches, generic repair followed by false registration claims, and repeated child reads after rejection. Shared feedback now states that all actions/artifacts in a rejected response had no effects while earlier accepted results remain, and derives registered/pending output status from the current host attempt/draft. Root premature finish is validated before productive-turn recovery resets, shares bounded correction, and falls back to the existing missing-artifact deviation/detector path after exhaustion. The late verification/output guard remains in place. No rejected batch is split or auto-executed.
+
+The compactor contract now identifies a historical subset, treats the goal as background, forbids inferring absent work/failures or registration from omissions, and permits empty question lists. Prompt-versioned schema 5/6 candidates include input/output scope; legacy schemas 1–4 reconstruct with their original prompt, packet, wrapper and question constraint. This avoids invalidating immutable candidate/retry evidence. Unknown versions fail closed; source, dispatch, selection, owner and checkpoint guards remain shared. Tests cover actual engine recovery, stale prior-attempt artifacts, scoped child correction, empty questions and all four historical candidate formats. Prompt instructions are not semantic proof; new live results are still needed.
+
 ## GL-022 local compaction evaluation harness — 2026-12-14
 
 A test-only, opt-in collector drives the existing engine/controllers in fresh synthetic projects against installed local `qwen3.5:9b`. Keyless loopback validation, proxy bypass, redirect refusal, disabled pricing discovery and finite dispatch/time budgets bound the experiment. No model downloads, source writes, serving-setting changes or default compaction policy are introduced. A test-only client setter leaves production transport behavior intact.

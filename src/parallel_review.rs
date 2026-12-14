@@ -882,9 +882,11 @@ impl Engine {
                         },
                     );
                 }
-                Err(error) => {
-                    crate::child_agent::repair_feedback(&error, job.agent.as_ref().unwrap())
-                }
+                Err(error) => crate::child_agent::repair_feedback(
+                    &error,
+                    job.agent.as_ref().unwrap(),
+                    &job.output,
+                ),
             };
             job.messages
                 .push(json!({"role":"assistant","content":report}));

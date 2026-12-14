@@ -189,7 +189,7 @@ async fn run(
                 if matches!(contract, Contract::JsonReport) {
                     format!("Rejected before dispatch: {error:#}. Return exactly one JSON object matching the schema. No rejected action was executed.")
                 } else {
-                    child_agent::repair_feedback(&error, &state)
+                    child_agent::repair_feedback(&error, &state, "review.md")
                 }
             }
         };

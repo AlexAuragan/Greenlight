@@ -350,14 +350,14 @@ async fn engine_generated_failures_still_evaluate_their_detector_once() {
         Err("injected failure"),
     ] {
         let rule = "  - id: missing_artifact\n    action: pause\n    prompt: detector.md";
-        let mut h = Harness::new(rule, vec![Ok(FINISH), response]);
+        let mut h = Harness::new(rule, vec![Ok(FINISH), Ok(FINISH), Ok(FINISH), response]);
         let file = h.root.path().join("workflows/demo/step.md");
         let text = fs::read_to_string(&file)
             .unwrap()
             .replace("tools: []", "tools: []\noutputs:\n  required: [report.md]");
         fs::write(file, text).unwrap();
         h.run().await;
-        h.assert_calls(2);
+        h.assert_calls(4);
         assert_eq!(h.status(), "blocked");
         assert_eq!(h.count("step.blocked"), 1);
         assert_eq!(h.count("step.deviation"), 1);
@@ -1595,4 +1595,82 @@ fn interrupted_coding_never_saves_a_resumable_boundary_with_unconfirmed_cleanup(
         .pending_continuation(&s, false)
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn rejected_artifact_batches_and_premature_finish_recover_from_host_registration_state() {
+    const FIRST: &str = "action: artifact\nname: first.md\ncontent: First accepted document";
+    const BATCH: &str = "```yaml\naction: artifact\nname: report.md\ncontent: Second document\n```\n```yaml\naction: finish\nsummary: Both registered\n```";
+    const SECOND: &str = "action: artifact\nname: report.md\ncontent: Second accepted document";
+    let mut h = Harness::new(
+        "  - id: blocker\n    action: pause",
+        vec![Ok(FIRST), Ok(BATCH), Ok(FINISH), Ok(SECOND), Ok(FINISH)],
+    );
+    let path = h.root.path().join("workflows/demo/step.md");
+    fs::write(
+        &path,
+        fs::read_to_string(&path).unwrap().replace(
+            "tools: []",
+            "tools: []\noutputs:\n  required: [first.md, report.md]",
+        ),
+    )
+    .unwrap();
+    h.run().await;
+    h.assert_calls(5);
+    assert_eq!(h.status(), "completed");
+    assert_eq!(h.count("protocol.error"), 2);
+    assert_eq!(h.count("artifact.created"), 2);
+    assert_eq!(h.count("step.deviation"), 0);
+    let requests = &h.script.lock().unwrap().requests;
+    for index in [2, 3] {
+        let correction = requests[index].last().unwrap()["content"].as_str().unwrap();
+        assert!(correction.contains("no artifact was stored by it"));
+        assert!(correction.contains("registered required outputs = [\"first.md\"]"));
+        assert!(correction.contains("pending required outputs = [\"report.md\"]"));
+        assert!(correction.contains("Do not combine artifact and finish"));
+    }
+    let s = h.engine.store.session(&h.session).unwrap();
+    assert_eq!(
+        h.engine
+            .store
+            .artifacts(&s, "session")
+            .unwrap()
+            .iter()
+            .find(|a| a.name == "report.md")
+            .unwrap()
+            .content,
+        "Second accepted document"
+    );
+}
+#[tokio::test]
+async fn repeated_premature_finish_is_bounded_and_never_uses_old_attempt_artifacts() {
+    let mut h = Harness::new(
+        "  - id: missing_artifact\n    action: pause",
+        vec![Ok(FINISH), Ok(FINISH), Ok(FINISH)],
+    );
+    let path = h.root.path().join("workflows/demo/step.md");
+    fs::write(
+        &path,
+        fs::read_to_string(&path)
+            .unwrap()
+            .replace("tools: []", "tools: []\noutputs:\n  required: [report.md]"),
+    )
+    .unwrap();
+    let s = h.engine.store.session(&h.session).unwrap();
+    h.engine
+        .store
+        .add_artifact(
+            &s,
+            "step",
+            "report.md",
+            "Old artifact outside this new attempt",
+        )
+        .unwrap();
+    h.run().await;
+    h.assert_calls(3);
+    assert_eq!(h.status(), "blocked");
+    assert_eq!(h.count("protocol.error"), 3);
+    assert_eq!(h.count("protocol.repair-stopped"), 1);
+    assert_eq!(h.count("step.completed"), 0);
+    assert_eq!(h.count("step.deviation"), 1);
 }

@@ -1732,13 +1732,37 @@ impl Engine {
             self.enforce_input_approvals(s, wf, step, &self.select_inputs(s, wf, step)?)?;
             exchange_start.get_or_insert(messages.len());
             messages.push(json!({"role":"assistant","content":raw}));
-            let action = match parse_action(&raw) {
+            let parsed = parse_action(&raw);
+            let registered = self.store.current_run_artifacts(s, &step.id)?;
+            let missing = step
+                .outputs
+                .required
+                .iter()
+                .filter(|name| !registered.contains(name))
+                .collect::<Vec<_>>();
+            let premature_finish = parsed
+                .as_ref()
+                .is_ok_and(|action| action.action == "finish")
+                && !missing.is_empty();
+            let parsed = if premature_finish {
+                Err(anyhow!(
+                    "Finish rejected: required artifacts are not registered: {}",
+                    serde_json::to_string(&missing)?
+                ))
+            } else {
+                parsed
+            };
+            let action = match parsed {
                 Ok(a) => {
                     repairs.record(true);
                     a
                 }
                 Err(e) => {
-                    let result = crate::agent_protocol::correction(&e, tools);
+                    let result = format!(
+                        "{}\n{}",
+                        crate::agent_protocol::correction(&e, tools),
+                        crate::agent_protocol::artifact_status(&step.outputs.required, &registered)
+                    );
                     self.store.event(
                         s,
                         Some(&step.id),
@@ -1748,6 +1772,9 @@ impl Engine {
                     if let Some(reason) = repairs.record(false) {
                         self.store
                             .event(s, Some(&step.id), "protocol.repair-stopped", &reason)?;
+                        if premature_finish {
+                            return Ok(Outcome::Deviation("missing_artifact".into(), format!("Required outputs remain unregistered after bounded correction: {reason}")));
+                        }
                         bail!("{reason}");
                     }
                     messages.push(json!({"role":"user","content":result}));

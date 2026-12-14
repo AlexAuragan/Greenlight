@@ -68,7 +68,7 @@ pub(crate) fn format_error(error: &anyhow::Error) -> String {
     if excerpt.len() < detail.len() {
         excerpt.push_str(" [error excerpt; original response remains recorded]");
     }
-    format!("Invalid YAML action (protocol format error): {excerpt}\nRejected before tool dispatch; no tool was attempted. This is NOT evidence that tools are unavailable.\nReturn exactly one valid YAML action, with no commentary or additional actions. Do not change the intended arguments or bypass a denial.")
+    format!("Invalid YAML action (protocol format error): {excerpt}\nThe entire response was rejected: no action from it was executed and no artifact was stored by it. Rejected before tool dispatch; no tool was attempted. Earlier accepted results remain recorded; this error does not reset progress. This is NOT evidence that tools are unavailable.\nReturn exactly one valid YAML action, with no commentary or additional actions. Do not change the intended arguments or bypass a denial.")
 }
 pub fn correction(error: &anyhow::Error, tools: &[String]) -> String {
     format!(
@@ -80,6 +80,24 @@ pub fn correction(error: &anyhow::Error, tools: &[String]) -> String {
             tools.join(", ")
         }
     )
+}
+
+/// Registration state comes from the host, never from rejected assistant prose.
+pub(crate) fn artifact_status(required: &[String], registered: &[String]) -> String {
+    let pending = required
+        .iter()
+        .filter(|name| !registered.contains(name))
+        .collect::<Vec<_>>();
+    let accepted = required
+        .iter()
+        .filter(|name| registered.contains(name))
+        .collect::<Vec<_>>();
+    let next = if pending.is_empty() {
+        "Required artifacts are registered. Finish only when the task is complete."
+    } else {
+        "Finish is unavailable while required artifacts are pending. When a document is ready, send only one action: artifact with its exact name and content. Wait for the host acknowledgement, then finish in a later response. Do not combine artifact and finish."
+    };
+    format!("Host artifact state: registered required outputs = {}; pending required outputs = {}. {next}", serde_json::to_string(&accepted).unwrap(), serde_json::to_string(&pending).unwrap())
 }
 
 #[cfg(test)]

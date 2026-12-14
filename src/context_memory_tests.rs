@@ -421,25 +421,25 @@ fn memory_schema_limits_and_original_source_citations_are_strict() {
         .unwrap()
         .clone();
     let base: Memory = serde_json::from_str(&raw).unwrap();
-    base.validate(&plan).unwrap();
+    base.validate(&plan, Contract::Legacy).unwrap();
     let mut bad = base.clone();
     bad.citations = vec![plan.messages[0].clone()];
-    assert!(bad.validate(&plan).is_err());
+    assert!(bad.validate(&plan, Contract::Legacy).is_err());
     bad = base.clone();
     bad.citations.push(bad.citations[0].clone());
-    assert!(bad.validate(&plan).is_err());
+    assert!(bad.validate(&plan, Contract::Legacy).is_err());
     bad = base.clone();
     bad.open_questions.clear();
-    assert!(bad.validate(&plan).is_err());
+    assert!(bad.validate(&plan, Contract::Legacy).is_err());
     bad = base.clone();
     bad.goal_context = "🦀".repeat(401);
-    assert!(bad.validate(&plan).is_err());
+    assert!(bad.validate(&plan, Contract::Legacy).is_err());
     bad = base.clone();
     bad.findings = vec!["finding".into(); 9];
-    assert!(bad.validate(&plan).is_err());
+    assert!(bad.validate(&plan, Contract::Legacy).is_err());
     bad = base;
     bad.goal_context = "invalid\u{001b}".into();
-    assert!(bad.validate(&plan).is_err());
+    assert!(bad.validate(&plan, Contract::Legacy).is_err());
     f.release();
 }
 
@@ -808,7 +808,7 @@ async fn bounded_root_prefix_keeps_unselected_exchanges_and_publishes_reopenable
     let f = prefix_fixture(false);
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.session, &id).unwrap();
-    assert_eq!(candidate.schema_version, 3);
+    assert_eq!(candidate.schema_version, 5);
     let selection = candidate.selection.as_ref().unwrap();
     let plan = f
         .engine
@@ -870,8 +870,8 @@ fn exact_envelope_bound_includes_escaping_goal_and_complete_exchange_boundaries(
         .context_plan(&f.session, Some(f.plan_event))
         .unwrap();
     let goal = "Literal \"quoted\" goal \\ with newline\n🙂";
-    let selected = bounded_plan(&plan, &f.original, goal).unwrap();
-    let messages = memory_messages(&selected, &f.original, goal).unwrap();
+    let selected = bounded_plan(&plan, &f.original, goal, Contract::Legacy).unwrap();
+    let messages = memory_messages(&selected, &f.original, goal, Contract::Legacy).unwrap();
     let sources = selected
         .candidates
         .iter()
@@ -880,15 +880,21 @@ fn exact_envelope_bound_includes_escaping_goal_and_complete_exchange_boundaries(
         .collect::<Vec<_>>();
     let old_packet = json!({"goal":goal,"closed_exchanges":sources});
     let old_messages = [
-        json!({"role":"system","content":SYSTEM}),
+        json!({"role":"system","content":LEGACY_SYSTEM}),
         json!({"role":"user","content":old_packet.to_string()}),
     ];
     assert_eq!(messages, old_messages); // Historical hashes keep the original JSON key order.
     assert!(serde_json::to_vec(&messages).unwrap().len() <= 64 * 1024);
     let mut next = selected.clone();
     next.candidates = plan.candidates[..selected.candidates.len() + 1].to_vec();
-    assert!(memory_messages(&next, &f.original, goal).is_err());
-    assert!(bounded_plan(&plan, &f.original, &"large goal".repeat(20000)).is_err());
+    assert!(memory_messages(&next, &f.original, goal, Contract::Legacy).is_err());
+    assert!(bounded_plan(
+        &plan,
+        &f.original,
+        &"large goal".repeat(20000),
+        Contract::Legacy
+    )
+    .is_err());
 }
 #[tokio::test]
 async fn an_oversized_first_exchange_is_not_split_or_skipped_and_causes_no_inference() {
@@ -921,7 +927,7 @@ async fn citations_cannot_reach_unselected_old_tool_results() {
         .store
         .context_plan(&f.session, Some(f.plan_event))
         .unwrap();
-    let selected = bounded_plan(&plan, &f.original, &f.session.goal).unwrap();
+    let selected = bounded_plan(&plan, &f.original, &f.session.goal, Contract::Selected).unwrap();
     let omitted = plan.candidates[selected.candidates.len()].start + 1;
     let memory = Memory {
         goal_context: "Inspect honestly".into(),
@@ -949,4 +955,183 @@ async fn citations_cannot_reach_unselected_old_tool_results() {
             .id,
         f.source.id
     );
+}
+
+// Build historical records through the same accounting/trace path, with the old
+// packet and wrapper. Both root and child readers must retain these contracts.
+pub(crate) async fn legacy_candidate(engine: &Engine, s: &Session, event: i64) -> String {
+    let original_plan = engine.store.context_plan(s, Some(event)).unwrap();
+    let original = load_messages(&engine.store, &original_plan.messages).unwrap();
+    let plan = bounded_plan(&original_plan, &original, &s.goal, Contract::Legacy).unwrap();
+    let selection = (plan.candidates != original_plan.candidates).then(|| plan.candidates.clone());
+    let input = memory_messages(&plan, &original, &s.goal, Contract::Legacy).unwrap();
+    let model = engine
+        .cfg
+        .model_roles
+        .summarizer
+        .clone()
+        .unwrap_or_else(|| engine.cfg.provider.model.clone());
+    let raw = engine
+        .dispatch_model_call(s, &s.current_step, PURPOSE, &model, &input, None)
+        .await
+        .unwrap();
+    let memory: Memory = serde_json::from_str(&raw).unwrap();
+    let prepared = project(&plan, &original, &memory, Contract::Legacy).unwrap();
+    let call = engine
+        .store
+        .usage_report(s, Scope::Session)
+        .unwrap()
+        .calls
+        .into_iter()
+        .rev()
+        .find(|call| call.purpose == PURPOSE)
+        .unwrap();
+    let source = if let Some(blob) = &plan.supervisor {
+        serde_json::from_value(conversation_dump::load_message(&engine.store, blob).unwrap())
+            .unwrap()
+    } else {
+        engine
+            .store
+            .pending_continuation(s, false)
+            .unwrap()
+            .unwrap()
+    };
+    let source: Checkpoint = source;
+    let refs = |values: &[Value]| {
+        values
+            .iter()
+            .map(|message| conversation_dump::save_message(&engine.store, message).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let retained_projection = plan.retained_messages.as_ref().map(|retained| {
+        refs(
+            &project(
+                &plan,
+                &load_messages(&engine.store, retained).unwrap(),
+                &memory,
+                Contract::Legacy,
+            )
+            .unwrap(),
+        )
+    });
+    let candidate = Candidate {
+        prompt_version: None,
+        selection: selection.clone(),
+        actor: plan.actor.clone(),
+        retained_projection,
+        schema_version: match (plan.actor.is_some(), selection.is_some()) {
+            (false, false) => 1,
+            (true, false) => 2,
+            (false, true) => 3,
+            (true, true) => 4,
+        },
+        plan_event: event,
+        session: s.id.clone(),
+        branch: s.active_branch.clone(),
+        step: s.current_step.clone(),
+        attempt: plan.attempt,
+        fingerprint: source.fingerprint.clone(),
+        goal: s.goal.clone(),
+        memory,
+        compactor_call: call.id,
+        provider_profile: call.provider_profile,
+        provider: call.provider,
+        model,
+        original_messages: plan.messages,
+        prepared_messages: refs(&prepared),
+        prepared_sha256: format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&prepared).unwrap())
+        ),
+        source_checkpoint: Some(SourceCheckpoint {
+            id: source.id.clone(),
+            blob: conversation_dump::save_message(
+                &engine.store,
+                &serde_json::to_value(source).unwrap(),
+            )
+            .unwrap(),
+        }),
+    };
+    let blob =
+        conversation_dump::save_message(&engine.store, &serde_json::to_value(candidate).unwrap())
+            .unwrap();
+    engine
+        .store
+        .event(
+            s,
+            Some(&s.current_step),
+            "context.memory",
+            &json!({"blob":blob,"messages":[blob]}).to_string(),
+        )
+        .unwrap();
+    blob
+}
+#[tokio::test]
+async fn old_root_memory_versions_keep_exact_input_and_projection_after_prompt_upgrade() {
+    for large in [false, true] {
+        let f = if large {
+            prefix_fixture(false)
+        } else {
+            Fixture::new()
+        };
+        let id = legacy_candidate(&f.engine, &f.session, f.plan_event).await;
+        let old = f.engine.store.context_memory(&f.session, &id).unwrap();
+        assert_eq!(old.schema_version, if large { 3 } else { 1 });
+        assert!(old.prompt_version.is_none());
+        let cp = f.publish(&id).unwrap();
+        Store::open(f.root.path())
+            .unwrap()
+            .validate_projected_checkpoint(&f.session, &cp)
+            .unwrap();
+        let value = serde_json::to_value(old).unwrap();
+        assert!(value.get("prompt_version").is_none());
+    }
+}
+#[tokio::test]
+async fn selected_history_contract_allows_no_questions_and_preserves_auditable_scope() {
+    let f = Fixture::new();
+    let plan = f
+        .engine
+        .store
+        .context_plan(&f.session, Some(f.plan_event))
+        .unwrap();
+    let mut memory: Memory =
+        serde_json::from_str(f.script.lock().unwrap().responses[0].as_ref().unwrap()).unwrap();
+    memory.open_questions.clear();
+    f.script.lock().unwrap().responses = vec![Ok(serde_json::to_string(&memory).unwrap())].into();
+    let id = f.generate().await;
+    let candidate = f.engine.store.context_memory(&f.session, &id).unwrap();
+    assert_eq!(candidate.prompt_version, Some(2));
+    assert_eq!(candidate.schema_version, 5);
+    assert!(candidate.memory.open_questions.is_empty());
+    let requests = &f.script.lock().unwrap().requests;
+    assert!(requests[0][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Absence from this view is NOT evidence"));
+    let packet: Value = serde_json::from_str(requests[0][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        packet["selected_ranges"],
+        serde_json::to_value(&plan.candidates).unwrap()
+    );
+    assert_eq!(packet["source_scope"], SOURCE_SCOPE);
+    let projected = f.projected(&id);
+    let memory_packet: Value =
+        serde_json::from_str(projected[2]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(memory_packet["source_scope"], SOURCE_SCOPE);
+    let mut corrupt = candidate;
+    corrupt.prompt_version = Some(99);
+    let blob =
+        conversation_dump::save_message(&f.engine.store, &serde_json::to_value(corrupt).unwrap())
+            .unwrap();
+    f.engine
+        .store
+        .event(
+            &f.session,
+            Some("work"),
+            "context.memory",
+            &json!({"blob":blob}).to_string(),
+        )
+        .unwrap();
+    assert!(f.engine.store.context_memory(&f.session, &blob).is_err());
 }

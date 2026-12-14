@@ -1,5 +1,13 @@
 # Validation
 
+## GL-022 live-probe recovery and partial-history contract — 2026-12-14
+
+**875 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Six new tests cover root recovery from rejected artifact/finish batches using actual registration state, bounded premature finish with prior-attempt artifacts excluded, child batch rejection without repeated reads or phantom draft registration, optional empty question lists with explicit selected-history scope, and inspection/publication/reopening of all four historical memory candidate formats. Existing missing-artifact detector/routing tests now exercise bounded recovery before the same detector is invoked once. Feedback-size assertions account for the added host state while still rejecting full prompt repetition and undeclared tool advertising.
+
+New memory generation records prompt version 2 in root/child candidate schema 5/6. Historical schemas 1–4 retain exact legacy prompts, packets, validation and wrappers; unknown versions fail explicitly. The strict single-action parser, current benchmark request budget, source/permission checks and checkpoint versions are unchanged. Rejected actions have no effects. These are scripted host-behavior checks; live Qwen obedience and semantic retention are not established by them.
+
+The first user-machine traces showed correct facts inside rejected combined actions, root false registration claims after repair, and child rereads after rejection. Input sizes stayed below 4,000 tokens against an observed 32,768-token window. A fresh [local Qwen comparison](73-context-compaction-evaluation.md#first-live-probe-and-recovery-changes--2026-12-14) remains necessary after these changes; the cloud still has no live model service.
+
 ## GL-022 local Qwen compaction evaluation harness — 2026-12-14
 
 **869 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Exact ignored-test discovery and local documentation link targets were checked. Seven new ordinary tests exercise loopback endpoint validation, credential-free/redirect-refusing observations, the production-engine root/read-agent on/off matrix with native reads and declared-context accounting, complete traces outside source roots, exact source/read checks, activation/fallback distinction, retained provider-error evidence, drained timeout accounting, atomic report replacement and qualified pair/token deltas. Providers are scripted or local stub HTTP servers.

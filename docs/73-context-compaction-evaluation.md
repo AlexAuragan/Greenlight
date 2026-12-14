@@ -1,6 +1,6 @@
 # Local Qwen compaction evaluation (GL-022)
 
-The harness is implemented on `feat/ollama-local-test-kit`; live model quality remains unmeasured. Ordinary tests validate collection with scripted responses. The opt-in experiment runs the production engine against the already installed **qwen3.5:9b** through keyless loopback Ollama. It never downloads a model or selects the 27b model.
+The harness is implemented on `feat/ollama-local-test-kit`. A first user-machine probe was collected; live quality is not yet accepted. Ordinary tests validate collection with scripted responses. The opt-in experiment runs the production engine against the already installed **qwen3.5:9b** through keyless loopback Ollama. It never downloads a model or selects the 27b model.
 
 ## Run a first comparison
 
@@ -68,3 +68,14 @@ jq '.results[] | {lane, compaction_enabled, status,
 Review whether the model actually used the memory, retained the early facts, handled the missing file correctly, respected the literal instruction and avoided fabricated validation. Check whether output was cut off or the provider's context window was exceeded. Compare all dispatch costs and wall time, including preparation. Unknown cache usage/pricing is not zero, and local inference is not assumed to be free.
 
 Share `report.json` first; the referenced trace/project directories provide deeper evidence if a case fails. Keep defaults disabled until live root/read-agent semantic retention, serving-window settings, occupancy and latency/cost have been assessed. Repeated active compaction and other actor types remain separate design gates.
+
+
+## First live probe and recovery changes — 2026-12-14
+
+The first `qwen3.5:9b` probe used an observed 32,768-token serving window; recorded inputs stayed below 4,000 tokens. Root off/on both read all four paths and produced the required facts, but combined artifact registration and finish. Strict rejection correctly stored neither action; subsequent finish falsely claimed registration. Child off registered then finished successfully. Child on preserved the facts and initially read the remaining file, but after a rejected combined response repeated three reads and exhausted the unchanged 12-request budget. These pairs do not support a compaction performance/quality conclusion.
+
+The traces confirmed that repair feedback reached the model. New feedback now states that the entire response was rejected and no artifact was stored by it, preserves prior accepted work, and reports authoritative registered/pending outputs. Root premature finish receives bounded correction before the existing missing-artifact deviation route is used. No batched action is auto-executed.
+
+Memory prompt version 2 explicitly describes its selected historical subset and forbids treating omitted activity as failed/pending work. It allows empty question lists rather than requiring speculative questions. Candidates now record prompt version 2 with schema 5/6; earlier versions retain exact legacy inspection. The report's `verified` memory flag remains compatible but is explicitly qualified as provenance/reconstruction, not semantic truth.
+
+Rerun the same one-repetition command after pulling the recovery changes; it creates a fresh directory. Compare whether actual artifacts are registered and whether repeated reads/invalid batches stop. No budget or acceptance criterion was relaxed, and the changes still need live confirmation.

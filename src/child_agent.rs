@@ -207,7 +207,7 @@ pub(crate) enum Action {
 
 /// Only model-facing guidance is scoped here. Callers record the original error
 /// separately, and `parse` remains the execution/acceptance boundary.
-pub(crate) fn repair_feedback(error: &anyhow::Error, state: &State) -> String {
+pub(crate) fn repair_feedback(error: &anyhow::Error, state: &State, output: &str) -> String {
     let enabled: &[&str] = match (state.kind(), state.writer) {
         (StageKind::Agent, true) => &["read", "write"],
         (StageKind::Agent, false) => &["read"],
@@ -233,7 +233,14 @@ pub(crate) fn repair_feedback(error: &anyhow::Error, state: &State) -> String {
         Some(detail) => crate::agent_protocol::format_error(&anyhow::anyhow!(detail)),
         None => crate::agent_protocol::format_error(error),
     };
-    format!("{feedback}\nActive child tools: {tools}. Host permissions and path/workspace restrictions still apply; repair feedback grants no additional capabilities.")
+    let output = state.output(output).to_owned();
+    let registered = if state.draft.is_some() {
+        vec![output.clone()]
+    } else {
+        vec![]
+    };
+    let status = crate::agent_protocol::artifact_status(&[output], &registered);
+    format!("{feedback}\n{status}\nActive child tools: {tools}. Host permissions and path/workspace restrictions still apply; repair feedback grants no additional capabilities.")
 }
 pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
     let envelope = crate::action_envelope::yaml(raw)?;
@@ -591,7 +598,7 @@ mod repair_tests {
         ] {
             let state = profile(kind, writer);
             let error = parse(raw, "report.md", &state).err().unwrap();
-            let feedback = repair_feedback(&error, &state);
+            let feedback = repair_feedback(&error, &state, "report.md");
             assert_eq!(error.to_string(), original);
             assert!(feedback.contains(expected), "{feedback}");
             assert!(feedback.contains("unknown tool listdir"));
@@ -599,7 +606,8 @@ mod repair_tests {
             assert!(!feedback.contains("tool: shell"));
             assert!(!feedback.contains("tool: check"));
             assert!(!feedback.contains(SYSTEM));
-            assert!(feedback.len() < 700);
+            // Includes authoritative registration state, without copying the system prompt.
+            assert!(feedback.len() < 1400, "{feedback}");
         }
     }
 
@@ -618,7 +626,7 @@ mod repair_tests {
                 .err()
                 .unwrap()
                 .context("Child parse failed");
-            let feedback = repair_feedback(&error, &state);
+            let feedback = repair_feedback(&error, &state, "report.md");
             assert_eq!(
                 feedback.contains(&format!("tool: {tool}")),
                 example,

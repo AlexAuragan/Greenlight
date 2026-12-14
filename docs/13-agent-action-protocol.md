@@ -197,3 +197,10 @@ Each step receives the exact required artifact names and configured deviation ID
 ## Project inspection profile
 
 Simple supported shell calls can use GL-012's [project inspection profile](46-project-inspection-permissions.md) when enabled by host policy. These run as fixed argument vectors in a filtered temporary view inside Bubblewrap. Workflow tool enablement, sensitive-path checks and explicit denies remain authoritative. Unsupported forms retain exact-command approval; no command-name or prefix grant is introduced.
+
+
+## Rejected batches and artifact registration
+
+A rejected response has no effects: none of its actions run and none of its artifacts are stored. Earlier accepted actions remain recorded; rejection does not reset work. Root and child correction feedback includes the host's registered/pending required outputs. Assistant prose claiming registration, including text from a rejected response, does not alter that state.
+
+Submit one artifact action, wait for host acknowledgement, then finish in a later response. A root finish with missing required outputs receives the same bounded format/contract recovery allowance. Repeated premature finishes stop through the existing `missing_artifact` deviation path after recovery is exhausted; configured detectors/routing still apply. The parser never splits a multi-action response or executes its first block automatically. Permissions, required outputs and verification remain enforced.

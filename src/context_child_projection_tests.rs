@@ -234,7 +234,7 @@ async fn child_candidate_is_read_only_and_projection_roundtrips_with_exact_phase
         f.source.id
     );
     let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
-    assert_eq!(candidate.schema_version, 2);
+    assert_eq!(candidate.schema_version, 6);
     for variant in 0..3 {
         let mut corrupt = candidate.clone();
         match variant {
@@ -602,7 +602,7 @@ async fn bounded_child_prefix_binds_both_phase_forms_and_preserves_sibling_and_s
     let f = Fixture::sized(false, true);
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
-    assert_eq!(candidate.schema_version, 4);
+    assert_eq!(candidate.schema_version, 6);
     let selected = candidate.selection.as_ref().unwrap();
     assert!(!selected.is_empty() && selected.len() < 6);
     let frame = f.frame(&id);
@@ -623,4 +623,20 @@ async fn bounded_child_prefix_binds_both_phase_forms_and_preserves_sibling_and_s
         reopened.context_memory(&f.s, &id).unwrap().selection,
         candidate.selection
     );
+}
+
+#[tokio::test]
+async fn old_child_memory_versions_remain_reopenable_after_scoped_prompt_upgrade() {
+    for large in [false, true] {
+        let f = Fixture::sized(false, large);
+        let id = crate::context_memory::tests::legacy_candidate(&f.engine, &f.s, f.plan).await;
+        let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
+        assert_eq!(candidate.schema_version, if large { 4 } else { 2 });
+        assert!(candidate.prompt_version.is_none());
+        let cp = f.publish(f.frame(&id)).unwrap();
+        Store::open(f.root.path())
+            .unwrap()
+            .validate_child_projections(&f.s, &cp, true)
+            .unwrap();
+    }
 }

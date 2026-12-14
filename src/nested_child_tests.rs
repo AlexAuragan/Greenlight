@@ -164,7 +164,7 @@ async fn nested_child_repeated_definitions_map_exports_select_inputs_and_keep_in
         let error = crate::child_agent::parse(raw, "correctness.md", &at_read)
             .err()
             .unwrap();
-        let feedback = crate::child_agent::repair_feedback(&error, &at_read);
+        let feedback = crate::child_agent::repair_feedback(&error, &at_read, "correctness.md");
         assert!(feedback.contains("evidence.md"), "{feedback}");
         assert!(!feedback.contains("left/evidence.md"), "{feedback}");
         assert!(!feedback.contains("correctness.md"), "{feedback}");

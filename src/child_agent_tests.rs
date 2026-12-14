@@ -2415,7 +2415,9 @@ async fn child_format_repair_keeps_failed_output_and_exact_error_without_repeati
                 assert!(feedback.contains("missing closing YAML fence"));
                 assert!(feedback.contains("exactly one valid YAML action"));
                 assert!(!feedback.contains(crate::child_agent::SYSTEM));
-                assert!(feedback.len() < 600);
+                assert!(feedback.contains("no artifact was stored by it"));
+                assert!(feedback.contains("pending required outputs = [\"correctness.md\"]"));
+                assert!(feedback.len() < 1400, "{feedback}");
                 Ok("action: artifact\nname: correctness.md\ncontent: Repaired report".into())
             }
             6 => Ok("action: finish".into()),

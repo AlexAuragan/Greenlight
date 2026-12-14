@@ -422,3 +422,68 @@ async fn queued_guidance_is_protected_on_the_next_child_run() {
     }
     assert!(seen);
 }
+
+#[tokio::test]
+async fn child_batch_rejection_keeps_reads_and_requires_one_host_acknowledged_artifact() {
+    fn repair(messages: &[Value]) -> std::result::Result<String, String> {
+        let next = respond(messages)?;
+        if next.starts_with("action: artifact")
+            && !messages.iter().any(|message| {
+                message["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("The entire response was rejected")
+            })
+        {
+            return Ok(format!(
+                "```yaml\n{next}\n```\n```yaml\naction: finish\nsummary: Already registered\n```"
+            ));
+        }
+        if messages.last().unwrap()["content"]
+            .as_str()
+            .unwrap_or("")
+            .contains("The entire response was rejected")
+        {
+            let feedback = messages.last().unwrap()["content"].as_str().unwrap();
+            assert!(feedback.contains("no artifact was stored by it"));
+            assert!(feedback.contains("registered required outputs = []"));
+            assert!(feedback.contains("pending required outputs = [\"left.md\"]"));
+        }
+        Ok(next)
+    }
+    let mut f = Fixture::new(false, None);
+    f.script.lock().unwrap().responder = Some(repair);
+    f.engine.run(&f.s.id, None, None).await.unwrap();
+    let s = f.engine.store.session(&f.s.id).unwrap();
+    assert_eq!(s.status, "completed");
+    let history = f.engine.store.history(&s).unwrap();
+    assert_eq!(
+        history
+            .iter()
+            .filter(|e| e.2 == "parallel.child-tool-requested")
+            .count(),
+        4
+    );
+    let turns = history
+        .iter()
+        .filter(|e| e.2 == "parallel.child-turn")
+        .map(|e| serde_json::from_str::<Value>(&e.3).unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        turns
+            .iter()
+            .filter(|turn| turn.get("validation_error").is_some())
+            .count(),
+        1
+    );
+    assert_eq!(
+        turns
+            .iter()
+            .filter(|turn| turn["result"]
+                .as_str()
+                .unwrap_or("")
+                .contains("Declared report retained as a child draft"))
+            .count(),
+        1
+    );
+}

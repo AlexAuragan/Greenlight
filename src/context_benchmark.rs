@@ -270,7 +270,7 @@ async fn run_case(
             let value: Value = serde_json::from_str(&entry.3)?;
             let id = value["blob"].as_str().context("Missing candidate ID")?;
             memories.push(match engine.store.context_memory(&current, id) {
-                Ok(candidate) => json!({"id":id,"verified":true,"candidate":candidate}),
+                Ok(candidate) => json!({"id":id,"verified":true,"verification_scope":"provenance and reconstruction only; semantic truth is unassessed","candidate":candidate}),
                 Err(error) => json!({"id":id,"verified":false,"error":format!("{error:#}")}),
             });
         }
