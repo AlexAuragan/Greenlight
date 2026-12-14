@@ -22,6 +22,7 @@ mod child_review;
 mod child_workflow;
 mod child_workspace;
 mod config;
+mod context_child;
 mod context_controller;
 mod context_measurement;
 mod context_memory;
@@ -234,7 +235,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Inspect an advisory context plan and verify its original source links; no inference
+    /// Inspect an advisory root/child context plan and verify original source links; no inference
     ContextPlan {
         session: String,
         /// Exact branch-visible plan event; omit to inspect the latest

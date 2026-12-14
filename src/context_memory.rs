@@ -164,6 +164,7 @@ impl Engine {
             .context("Context memory generation already running for this session")?;
         let result: Result<String> = async {
             let plan = self.store.context_plan(&s, Some(plan_event))?;
+            if plan.actor.is_some() { bail!("Child plans are advisory; child compaction is disabled"); }
             if plan.branch != s.active_branch
                 || plan.step != s.current_step
                 || plan.candidates.is_empty()
@@ -331,6 +332,9 @@ impl Store {
         let candidate: Candidate =
             serde_json::from_value(conversation_dump::load_message(self, id)?)?;
         let plan = self.context_plan(s, Some(candidate.plan_event))?;
+        if plan.actor.is_some() {
+            bail!("Child plans cannot become root memory projections");
+        }
         if candidate.schema_version != 1
             || candidate.session != s.id
             || candidate.branch != plan.branch

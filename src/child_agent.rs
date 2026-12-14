@@ -169,27 +169,7 @@ impl State {
     /// Transport-only guidance: retain original conversation evidence verbatim.
     /// Derived from the saved draft, so a retry/reopen does not advance the phase.
     pub(crate) fn prepare_messages(&self, messages: &[Value], export: &str) -> Vec<Value> {
-        let output = self.output(export);
-        let phase = if self.draft.is_some() {
-            format!("Host execution phase: report {output} registered. Acknowledge completion with only action: finish in this response; do not combine actions or repeat the report. Existing tools, path restrictions and permissions are unchanged.")
-        } else {
-            format!("Host execution phase: carry out the current task within your existing profile, then register {output} using action: artifact. Each response must contain one action. Finish is a later phase after the host acknowledges registration. No new tools or permissions are granted.")
-        };
-        let mut prepared = messages.to_vec();
-        // Refresh host context only. Human replies and tool results stay verbatim,
-        // including their message positions, in both history and provider input.
-        if let Some(mut packet) = prepared
-            .get(1)
-            .and_then(|message| message["content"].as_str())
-            .and_then(|text| serde_json::from_str::<Value>(text).ok())
-            .filter(Value::is_object)
-        {
-            packet["host_execution_phase"] = phase.into();
-            prepared[1]["content"] = packet.to_string().into();
-        } else {
-            prepared.push(serde_json::json!({"role":"user","content":phase}));
-        }
-        prepared
+        prepare_phase(messages, self.output(export), self.draft.is_some())
     }
     pub(crate) fn system(&self) -> &'static str {
         if self.writer {
@@ -282,6 +262,29 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
 }
 /// Prepare a new independent conversation, retaining confirmed earlier steps.
 /// The caller commits this job and its transition event in one checkpoint transaction.
+/// Shared by live dispatch and forensic child-plan reconstruction.
+pub(crate) fn prepare_phase(messages: &[Value], output: &str, registered: bool) -> Vec<Value> {
+    let phase = if registered {
+        format!("Host execution phase: report {output} registered. Acknowledge completion with only action: finish in this response; do not combine actions or repeat the report. Existing tools, path restrictions and permissions are unchanged.")
+    } else {
+        format!("Host execution phase: carry out the current task within your existing profile, then register {output} using action: artifact. Each response must contain one action. Finish is a later phase after the host acknowledges registration. No new tools or permissions are granted.")
+    };
+    let mut prepared = messages.to_vec();
+    // Refresh host context only. Human replies and tool results stay verbatim,
+    // including their message positions, in both history and provider input.
+    if let Some(mut packet) = prepared
+        .get(1)
+        .and_then(|message| message["content"].as_str())
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(Value::is_object)
+    {
+        packet["host_execution_phase"] = phase.into();
+        prepared[1]["content"] = packet.to_string().into();
+    } else {
+        prepared.push(serde_json::json!({"role":"user","content":phase}));
+    }
+    prepared
+}
 pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>) -> Result<bool> {
     let state = job.agent.as_mut().context("Missing child state")?;
     let Some(source) = &mut state.source else {

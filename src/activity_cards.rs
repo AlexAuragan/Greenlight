@@ -329,7 +329,8 @@ fn card(title: impl Into<String>, summary: impl Into<String>, tone: Tone) -> Car
     }
 }
 pub fn is_protocol(kind: &str) -> bool {
-    kind.starts_with("context.memory")
+    kind.starts_with("context.child")
+        || kind.starts_with("context.memory")
         || matches!(
             kind,
             "continuation.state"

@@ -201,6 +201,14 @@ fn request_text(call: &Call) -> String {
         call.provider,
         call.provider_profile.as_deref().unwrap_or("Not recorded")
     ));
+    if let Some(actor) = &call.actor {
+        text.push_str(&format!(
+            "Child agent: {} · stage: {} · reviewer: {}\n\n",
+            actor.job,
+            actor.stage.as_deref().unwrap_or("inline"),
+            actor.member.as_deref().unwrap_or("—")
+        ));
+    }
     if let Some(context) = &call.context {
         text.push_str(&context.display());
         text.push('\n');

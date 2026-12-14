@@ -1,5 +1,9 @@
 # Validation
 
+## GL-022 child context provenance — 2026-12-14
+
+**840 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Seven added tests cover sibling and stage isolation, exact phase input/dispatch identity, protected questions/replies and queued guidance, failed-request retry identity across runs, frozen review members, source tampering, reopen and root-memory rejection. Tests use scripted providers and native project reads, with no live model inference. Child compaction remains disabled.
+
 ## GL-022 opt-in root context controller — 2026-12-13
 
 **833 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Eight new tests cover absent/invalid/positive configuration and legacy serialization, on/off real-engine execution with protected literal inputs and four native reads, safe one-attempt fallback plus exact saved retry, Stop/source drift during preparation with a readable main preview, actual accepted manager guidance arriving during the compactor call, byte-guard relief followed by an honest depth-one pause, protected-only overflow without inference, and publication failures both before and after the link commit. Resume preserves the actual saved boundary and does not repeat completed tools or compactor inference.

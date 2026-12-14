@@ -30,6 +30,7 @@ macro_rules! console_eprintln {
 }
 
 pub(crate) struct ModelRequest<'a> {
+    pub actor: Option<&'a crate::context_child::Actor>,
     pub messages: &'a [serde_json::Value],
     pub interaction: Option<(&'a str, &'a str)>,
 }
@@ -884,6 +885,7 @@ impl Engine {
             purpose,
             model,
             ModelRequest {
+                actor: None,
                 messages,
                 interaction,
             },
@@ -972,6 +974,7 @@ impl Engine {
                 .unwrap_or_else(|_| "unknown provider".into());
             let mut call =
                 crate::usage::Call::new(s, step, purpose, model, &provider, metadata, messages);
+            call.actor = request.actor.cloned();
             call.context = Some(crate::context_measurement::Measurement::capture(
                 messages,
                 &call.counts.input,
@@ -1012,6 +1015,14 @@ impl Engine {
                     transport.cfg.service_tier.is_some(),
                 )?;
                 self.store.begin_model_call(s, &mut call)?;
+                if let Some(actor) = &call.actor {
+                    self.store.event(
+                        s,
+                        Some(step),
+                        "context.child-dispatch",
+                        &json!({"call_id":call.id,"actor":actor}).to_string(),
+                    )?;
+                }
                 self.store.event(
                     s,
                     Some(step),

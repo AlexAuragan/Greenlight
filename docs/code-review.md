@@ -1,5 +1,11 @@
 # Code review
 
+## GL-022 scoped child advisory provenance — 2026-12-14
+
+Typed actors connect saved supervisor jobs/stages/frozen members to exact prepared input and actual dispatch accounting. Plans publish under current scope/owner/attempt guards and an immediate transaction; inspection reconstructs phase preparation and validates visible immutable supervisor evidence. Shared phase assembly avoids a second prompt implementation. Tool labels survive host-only phase changes, reset at stage changes, and are not restored as authority after reopen. Human content, drafts and frozen reports stay protected. Repeated exact input is diagnostic retry evidence, never authority to consume a response.
+
+Seven deterministic acceptance tests cover sibling isolation, native reads, stage transitions, questions/replies, queued guidance, new-run retry identity, frozen members, reopen and tampered sources. No child inference/activation controller or new checkpoint version is added. Root memory rejects child plans. Scoped child projection/checkpoint support remains a separate slice.
+
 ## GL-022 opt-in root context controller — 2026-12-13
 
 A small root-only controller composes existing typed planning, bounded candidate generation and atomic checkpoint publication. Optional configuration requires a user-selected positive byte threshold; absence preserves legacy serialization and behavior. It runs only at a fresh coding boundary, before the byte guard, and records one durable attempt per root attempt. It never lets the model choose activation, rewrites a frozen provider request, consumes a retained response early or changes tool/verification authority. Active depth remains one.

@@ -300,6 +300,8 @@ impl Counts {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Call {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<crate::context_child::Actor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<crate::context_measurement::Measurement>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reservation: Option<crate::model_budget::Reservation>,
@@ -345,6 +347,7 @@ impl Call {
             counts.notes.push(note.clone());
         }
         Self {
+            actor: None,
             context: None,
             reservation: None,
             id: Uuid::new_v4().to_string(),

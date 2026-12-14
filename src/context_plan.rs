@@ -29,10 +29,18 @@ pub enum Boundary {
     QueuedGuidance,
     UncertainCleanup,
     StaleOwner,
+    FrozenReport,
+    HostStage,
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<crate::context_child::Actor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retained_messages: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supervisor: Option<String>,
     pub schema_version: u32,
     pub policy: String,
     pub session: String,
@@ -50,7 +58,7 @@ pub struct Plan {
 }
 
 /// The host labels completed exchanges. Unknown/restored/human messages stay protected.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Transcript {
     hashes: Vec<String>,
     completed: Vec<Span>,
@@ -89,7 +97,26 @@ impl Transcript {
         });
         Ok(())
     }
-    fn ranges(&self, boundary: &Boundary) -> (Vec<Span>, Vec<Span>) {
+    /// Host phase changes are permitted only outside labelled completed exchanges.
+    pub(crate) fn projected(&self, retained: &[Value], prepared: &[Value]) -> Result<Self> {
+        let mut next = self.clone();
+        next.observe(retained)?;
+        let original = next.hashes.clone();
+        let completed = next.completed.clone();
+        next.observe(prepared)?;
+        if prepared.len() >= retained.len()
+            && completed.iter().all(|span| {
+                original.get(span.start..span.end) == next.hashes.get(span.start..span.end)
+            })
+        {
+            next.completed = completed;
+        }
+        Ok(next)
+    }
+    pub(crate) fn completed(&self) -> Vec<Span> {
+        self.completed.clone()
+    }
+    pub(crate) fn ranges(&self, boundary: &Boundary) -> (Vec<Span>, Vec<Span>) {
         let mut candidates: Vec<Span> = Vec::new();
         if *boundary == Boundary::NewRequest {
             for span in self
@@ -180,6 +207,9 @@ impl Store {
             .map(|message| conversation_dump::save_message(self, message))
             .collect::<Result<Vec<_>>>()?;
         let plan = Plan {
+            actor: None,
+            retained_messages: None,
+            supervisor: None,
             schema_version: 1,
             policy: POLICY.into(),
             session: s.id.clone(),
@@ -209,7 +239,10 @@ impl Store {
         let entry = history
             .iter()
             .rev()
-            .find(|entry| entry.2 == "context.plan" && event.is_none_or(|id| id == entry.0))
+            .find(|entry| {
+                matches!(entry.2.as_str(), "context.plan" | "context.child-plan")
+                    && event.is_none_or(|id| id == entry.0)
+            })
             .context("No matching branch-visible context plan")?;
         let plan: Plan = serde_json::from_str(&entry.3)?;
         let branch: String = self.db.query_row(
@@ -217,8 +250,18 @@ impl Store {
             rusqlite::params![entry.0, s.id],
             |row| row.get(0),
         )?;
-        if plan.schema_version != 1
-            || plan.policy != POLICY
+        let policy_valid = if plan.actor.is_some() {
+            plan.schema_version == 2
+                && plan.policy == crate::context_child::POLICY
+                && entry.2 == "context.child-plan"
+        } else {
+            plan.schema_version == 1
+                && plan.policy == POLICY
+                && entry.2 == "context.plan"
+                && plan.retained_messages.is_none()
+                && plan.supervisor.is_none()
+        };
+        if !policy_valid
             || plan.session != s.id
             || plan.branch != branch
             || plan.step != entry.1
@@ -247,6 +290,9 @@ impl Store {
         }
         if plan.messages_sha256 != format!("{:x}", Sha256::digest(serde_json::to_vec(&messages)?)) {
             bail!("Context plan input digest mismatch");
+        }
+        if plan.actor.is_some() {
+            crate::context_child::validate_plan(self, s, &plan, &messages)?;
         }
         let mut end = 0;
         for span in &plan.completed {

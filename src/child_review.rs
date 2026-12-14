@@ -49,6 +49,23 @@ impl Member {
         let mut transport = engine.transport(self.provider_profile.as_deref())?;
         transport.retry_cancel = scope.stop.clone();
         transport.live = None;
+        let Frame::ParallelReview { jobs, .. } = engine.frame.borrow().clone() else {
+            bail!("Missing child supervisor");
+        };
+        let parent = jobs
+            .iter()
+            .find(|saved| saved.id == job)
+            .context("Missing frozen member parent")?;
+        let actor = engine.record_child_context(
+            s,
+            step,
+            crate::context_child::Snapshot {
+                job: parent,
+                run: scope,
+                transcript: &crate::context_plan::Transcript::default(),
+                member: Some(self),
+            },
+        )?;
         let returned = engine
             .dispatch_prepared_call(
                 s,
@@ -56,6 +73,7 @@ impl Member {
                 PURPOSE,
                 &self.model,
                 ModelRequest {
+                    actor: Some(&actor),
                     messages: &self.messages,
                     interaction: None,
                 },

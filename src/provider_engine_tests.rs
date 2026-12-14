@@ -700,6 +700,7 @@ async fn prepared_dispatch_accounts_for_its_transport_without_default_provider_l
                     "coding",
                     "fixture",
                     ModelRequest {
+                        actor: None,
                         messages: &[],
                         interaction: None
                     },
