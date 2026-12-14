@@ -98,6 +98,7 @@ fn options() -> Options {
         runs: 1,
         seconds: 10,
         declared_context: Some(16384),
+        summarizer: MODEL.into(),
     }
 }
 #[test]
@@ -340,4 +341,65 @@ async fn observation_does_not_follow_redirects_or_send_credentials() {
     assert!(result.err().unwrap().to_string().contains("302"));
     assert!(request.starts_with("GET /api/version "));
     assert!(!request.to_ascii_lowercase().contains("authorization:"));
+}
+
+#[test]
+fn summarizer_selection_requires_an_exact_installed_model_without_fallback() {
+    for name in ["qwen3.5:9b", "qwen3.5:27b", "local/custom:q4"] {
+        assert_eq!(summarizer_model(name).unwrap(), name);
+    }
+    for name in ["", " qwen3.5:27b", "bad\nmodel", "two models"] {
+        assert!(summarizer_model(name).is_err());
+    }
+    assert!(summarizer_model(&"x".repeat(201)).is_err());
+    let tags = json!({"models":[{"name":MODEL,"digest":"working"},{"model":"qwen3.5:27b","digest":"summary"}]});
+    assert_eq!(
+        installed_model(&tags, "qwen3.5:27b").unwrap()["digest"],
+        "summary"
+    );
+    assert!(installed_model(&tags, "missing:latest").is_err());
+}
+#[tokio::test]
+async fn alternate_summarizer_routes_only_compactor_calls_in_both_lanes() {
+    for lane in [Lane::Root, Lane::Child] {
+        for enabled in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let script = Arc::new(Mutex::new(Script {
+                responder: Some(respond),
+                ..Default::default()
+            }));
+            let mut options = options();
+            options.summarizer = "qwen3.5:27b".into();
+            let result = run_case(
+                &directory.path().join("case/project"),
+                lane,
+                enabled,
+                1,
+                &options,
+                Some(script),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result["status"], "completed");
+            assert_eq!(result["compaction"]["effective"], enabled);
+            assert_eq!(result["quality"]["all_exact_labels"], true);
+            assert_eq!(result["summarizer_model"], options.summarizer);
+            let calls = result["usage"]["calls"].as_array().unwrap();
+            for call in calls {
+                assert_eq!(
+                    call["model"],
+                    if call["purpose"] == crate::context_memory::PURPOSE {
+                        "qwen3.5:27b"
+                    } else {
+                        MODEL
+                    }
+                );
+            }
+            assert_eq!(result["serving_samples"], json!([]));
+            for timing in result["response_timings"].as_array().unwrap() {
+                assert!(timing["model"].is_string());
+                assert!(timing["load_duration_ms"].is_null());
+            }
+        }
+    }
 }

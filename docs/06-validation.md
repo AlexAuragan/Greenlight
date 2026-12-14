@@ -1,5 +1,10 @@
 # Validation
 
+## GL-022 selectable summarizer evaluation — 2026-12-14
+
+**9 focused benchmark tests pass**, one live Ollama test ignored; strict all-target Clippy and formatting pass. Two added tests cover exact installed-model lookup and invalid selector rejection, and alternate-model dispatch attribution across root/child and off/on cases through the real engine. Working/control calls stay on 9B while only compactor calls select 27B; reports retain model attribution and explicitly unknown separate loading duration. Existing collection, timeout, fallback, trace, token-coverage and credential-free observation checks pass. This is a test-only harness change; live 9B/27B comparison remains user-run, and summaries still require manual factual review.
+
+
 ## GL-022 short bullet extraction trial — 2026-12-14
 
 **883 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Three added tests check plain bullet parsing/bounds, the task/source-only prompt without hashes or action chains, and historical root exact-quotation inspection/publication. Existing child history coverage now also reopens schema-8 candidates, including partial selections. Current root/child controller, source selection, receipt tampering, malformed-output fallback and exact retry/reopen checks pass with schemas 9/10. The live Qwen trial is pending: shape/provenance checks do not prove semantic accuracy or performance.

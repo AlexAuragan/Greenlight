@@ -1,5 +1,10 @@
 # Code review
 
+## GL-022 selectable local summarizer benchmark — 2026-12-14
+
+Test-only harness now changes just the summarizer model role via an explicit installed model tag; actual engine/accounting tests verify both root and child routing while all other dispatches stay on 9B. Preflight checks both exact model identities without download/fallback. Periodic bounded read-only residency observations run alongside live engine execution and are cancelled when the case ends; scripted tests make no observation requests. Response model attribution comes from usage records. The OpenAI transport does not expose loading duration: it is recorded as unknown, never inferred from snapshots. No production prompt/controller, serving settings or request budget changed.
+
+
 ## GL-022 short bullet extraction trial — 2026-12-14
 
 The new contract uses plain task/source input and bounded bullet text, avoiding strict JSON/hash reproduction in the compactor. It preserves raw output verbatim and labels paraphrases as untrusted model-authored context; host receipts remain independently reconstructed. Prompt 4 and schemas 9/10 prevent rewriting historical schema 1–8 contracts. No semantic-verification claim, default activation, retry behavior or budget change is introduced. Root/child source selection, digest reconstruction, stop/drift guards and exact checkpoint replay remain shared with earlier formats.

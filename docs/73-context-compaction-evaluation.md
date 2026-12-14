@@ -93,3 +93,34 @@ The subsequent prompt-3 implementation used exact source quotations with separat
 Both enabled cases in the next user-machine probe dispatched a compactor but activated zero links. Both outputs quoted the first source's ticket/window/boundary correctly, then falsely cited `missing: unavailable`, `verification: not run` and `literal: violet-keep-1` from the goal as source quotations. The supplied hashes were correct; exact-text validation rejected those three absent strings. Root inference took 41.464 seconds and child 60.448 seconds. Original-input fallback allowed all four cases to complete with matching reads and exact labels; neither pair is an effective-compaction comparison.
 
 Prompt 4 now trials the user-proposed short bullet extraction approach, permitting paraphrases and removing JSON/hash copying from the inference task. The host still preserves exact provenance and scoped progress separately. Pull the change and run the same one-repetition command; inspect activation first, then extracts versus source, literal retention and all-purpose usage/timing. Shape validation is not factual validation. No default-policy or performance acceptance is claimed.
+
+## Selectable local summarizer comparison — 2026-12-14
+
+The first prompt-4 probe activated both lanes, with all four workflows completed, matching reads and exact labels. Semantic review still failed: root extracts labelled two reads as skipped; child extracts claimed `report.md` was stored despite the captured host draft state being false. Both compactors saw only the first source. Root input changed 18,372 → 16,968 tokens and elapsed 25.135 → 29.224 seconds; child input 17,569 → 14,996 and elapsed 32.703 → 42.067 seconds. These single pairs are mechanically comparable, not quality acceptance or a cost benefit.
+
+To compare model capability without changing the prompt or working agent, select an already installed summarizer with `GL_CONTEXT_BENCH_SUMMARIZER`. It defaults to `qwen3.5:9b`. The working agent and frozen control remain on `qwen3.5:9b`; only `model_roles.summarizer` changes. Both exact model tags must exist in `/api/tags` before inference starts; there is no download, warming, eviction or fallback. Existing fixture revision, 12-request budget, sampling settings and prompt remain unchanged. The declared context option, if supplied, is applied as metadata to both model names, not as an Ollama serving setting.
+
+Run the following sequentially, with other local inference stopped. The output directories must not already exist:
+
+```bash
+git pull --ff-only
+GL_CONTEXT_BENCH_RUNS=1 \
+GL_CONTEXT_BENCH_SUMMARIZER=qwen3.5:9b \
+GL_CONTEXT_BENCH_OUTPUT=/tmp/gl022-summary-9b \
+cargo test --locked --offline \
+  context_benchmark::local_compaction_comparison -- --ignored --nocapture
+```
+
+```bash
+GL_CONTEXT_BENCH_RUNS=1 \
+GL_CONTEXT_BENCH_SUMMARIZER=qwen3.5:27b \
+GL_CONTEXT_BENCH_OUTPUT=/tmp/gl022-summary-27b \
+cargo test --locked --offline \
+  context_benchmark::local_compaction_comparison -- --ignored --nocapture
+```
+
+Reports are `/tmp/gl022-summary-9b/report.json` and `/tmp/gl022-summary-27b/report.json`; each includes its own off/on controls. Check the extracts against supplied evidence before comparing speed or tokens. The existing final-report label probes are not summary-factuality checks; invented summary claims still require manual review.
+
+Reports identify the selected summarizer at top level and per case, retain both models' installed metadata and `/api/show` observations, and attribute response timings to the actual accounted model. Live cases also sample `/api/ps` approximately once per second during execution (maximum 1801 samples and 8 MiB; exceeding the byte bound records a stop marker). Before/after snapshots remain available. Samples can miss short transitions and observation errors remain visible; they do not prove full GPU residency throughout a request.
+
+**Loading/switching time is unknown separately.** The OpenAI-compatible response does not expose Ollama's native `load_duration`; each timing records `load_duration_ms: null`. Response elapsed time includes loading/switching overhead. Do not subtract an estimated loading interval from latency or interpret these runs as warmed-model throughput. A 27B/9B role switch can cause repeated reloads or CPU offload on limited VRAM; this is part of the end-to-end result. This comparison does not change server context, cache quantization, backend or GPU settings.

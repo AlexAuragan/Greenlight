@@ -33,6 +33,7 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
     - [x] Repair/state feedback and compactor-scope corrections implemented after the first live Qwen probe (2026-12-14), unmerged: rejected batches have explicit zero effects and host-derived artifact status; premature root finish gets bounded correction; prompt v2 records only selected history, permits no open questions and preserves old candidate formats. Fresh live confirmation is still required.
     - [x] Replace narrative progress with exact source quotations and separately reconstructed host receipts/registration (prompt 3, schemas 7/8); retain historical schemas 1–6. Scripted verification covers invention, source identity, registration scope and tampering. Live Qwen retention/performance confirmation remains open.
     - [x] Add the user-requested short bullet extraction trial (prompt 4, schemas 9/10), removing model-facing JSON/hash copying while retaining historical formats and separate host progress. Live activation, semantic accuracy and performance evaluation remain open.
+    - [x] Add an installed-model summarizer selector to the local comparison harness, keeping the working agent fixed on 9B; record both model identities, response timing and bounded live residency samples. Compare 9B/27B extracts manually before accepting quality; separate loading duration remains unknown.
     - [ ] Bound code retrieval and opt-in MCP separately, preserving project scope, permissions and resource budgets.
 
 

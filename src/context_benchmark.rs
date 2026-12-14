@@ -41,6 +41,7 @@ struct Options {
     runs: usize,
     seconds: u64,
     declared_context: Option<u64>,
+    summarizer: String,
 }
 fn local_origin(value: &str) -> Result<String> {
     let url = reqwest::Url::parse(value)?;
@@ -61,6 +62,27 @@ fn local_origin(value: &str) -> Result<String> {
         bail!("Context benchmark accepts only a credential-free loopback Ollama origin, without a path/query/fragment");
     }
     Ok(url.origin().ascii_serialization())
+}
+fn summarizer_model(value: &str) -> Result<String> {
+    if value.is_empty()
+        || value.len() > 200
+        || value.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        bail!("Summarizer must be an installed Ollama model name without whitespace (at most 200 bytes)");
+    }
+    Ok(value.to_owned())
+}
+fn installed_model<'a>(tags: &'a Value, name: &str) -> Result<&'a Value> {
+    tags["models"]
+        .as_array()
+        .and_then(|models| {
+            models
+                .iter()
+                .find(|m| m["name"] == name || m["model"] == name)
+        })
+        .with_context(|| {
+            format!("Model {name:?} is not installed; no download or fallback attempted")
+        })
 }
 impl Options {
     fn environment() -> Result<Self> {
@@ -84,7 +106,11 @@ impl Options {
                 "Runs must be 1..5, case seconds 1..1800, declared context positive when supplied"
             );
         }
+        let summarizer = summarizer_model(
+            &std::env::var("GL_CONTEXT_BENCH_SUMMARIZER").unwrap_or_else(|_| MODEL.into()),
+        )?;
         Ok(Self {
+            summarizer,
             origin,
             runs,
             seconds,
@@ -138,6 +164,7 @@ fn fixture(
     let mut config = json!({"provider":{"base_url":format!("{}/v1",options.origin),"auth":"none","model":MODEL,"max_tokens":2048,"reasoning_effort":"none","pricing_discovery":false},
         "permissions":{"read":"allow","write":"deny","shell":"deny","web":"deny"},
         "budgets":{"session":{"requests":MAX_CALLS}},"session":{"max_conversation_bytes":160000,"max_artifact_bytes":16000}});
+    config["model_roles"] = json!({"summarizer":options.summarizer});
     if enabled {
         config["context_compaction"] = match lane {
             Lane::Root => json!({"root_trigger_bytes":1}),
@@ -145,7 +172,9 @@ fn fixture(
         };
     }
     if let Some(tokens) = options.declared_context {
-        config["provider"]["model_metadata"] = json!({MODEL:{"context_window":{"tokens":tokens,"source":"User-declared GL_CONTEXT_BENCH_CONTEXT; not auto-detected or a serving setting"}}});
+        for name in [MODEL, options.summarizer.as_str()] {
+            config["provider"]["model_metadata"][name] = json!({"context_window":{"tokens":tokens,"source":"User-declared GL_CONTEXT_BENCH_CONTEXT; not auto-detected or a serving setting"}});
+        }
     }
     std::fs::write(
         root.join("greenlight.yaml"),
@@ -217,15 +246,49 @@ async fn run_case(
             .connect_timeout(Duration::from_secs(5))
             .build()?,
     );
+    let live = script.is_none();
     engine.provider.script = script;
     let session = engine.store.create("eval", &goal, "work")?;
     let cancel = engine.provider.retry_cancel.clone();
     let started = Instant::now();
+    let mut residency = Vec::new();
+    let observation_client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(2))
+        .build()?;
     let timed_out;
     let result = {
         let running = engine.run(&session.id, None, None);
         tokio::pin!(running);
+        // Observe without inference, warming, eviction or changing server settings.
+        // Dropping this future at case completion also cancels pending observations.
+        let observing = async {
+            if !live {
+                std::future::pending::<()>().await;
+            }
+            let mut sample_bytes = 0;
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tick.tick().await;
+                if residency.len() >= 1801 {
+                    std::future::pending::<()>().await;
+                }
+                let sample = json!({"offset_ms":started.elapsed().as_millis(),"observation":observe(&observation_client, &options.origin).await});
+                sample_bytes += serde_json::to_vec(&sample)
+                    .expect("JSON value serialization")
+                    .len();
+                if sample_bytes > 8 * 1024 * 1024 {
+                    residency.push(json!({"sampling_stopped":"8 MiB observation bound reached"}));
+                    std::future::pending::<()>().await;
+                }
+                residency.push(sample);
+            }
+        };
+        tokio::pin!(observing);
         tokio::select! {
+            _ = &mut observing => unreachable!("residency observation runs until case completion"),
             result=&mut running=>{timed_out=false;result},
             _=tokio::time::sleep(Duration::from_secs(options.seconds))=>{timed_out=true;cancel.store(true,Ordering::SeqCst);running.await},
         }
@@ -264,7 +327,8 @@ async fn run_case(
         }
         if entry.2 == "model.response" {
             let value: Value = serde_json::from_str(&entry.3)?;
-            timings.push(json!({"call_id":value["call_id"],"purpose":value["purpose"],"elapsed_ms":value["elapsed_ms"]}));
+            let call = usage.calls.iter().find(|call| value["call_id"] == call.id);
+            timings.push(json!({"call_id":value["call_id"],"purpose":value["purpose"],"elapsed_ms":value["elapsed_ms"],"model":call.map(|call|call.model.as_str()),"load_duration_ms":null}));
         }
         if entry.2 == "context.memory" {
             let value: Value = serde_json::from_str(&entry.3)?;
@@ -342,6 +406,8 @@ async fn run_case(
         "session":session.id,"project":root,"trace":if trace.is_ok(){json!(trace_path)}else{Value::Null},"trace_error":trace.err().map(|e|format!("{e:#}")),
         "compaction":{"links":links,"compactor_calls":compactor_calls,"effective":links>0,"comparison_eligible":comparable,"memories":memories},
         "quality":audit(report,repetition),"report":report,"reads":reads,"exact_read_sequence":read_sequence_matches,"fixture_sources_unchanged":source_unchanged,"unexpected_tool_requests":unexpected,
+        "working_model":MODEL,"summarizer_model":options.summarizer,"serving_samples":residency,
+        "timing_note":"Response elapsed time includes any model loading/switching. OpenAI transport does not expose a separate Ollama load duration; null is unknown. Residency is sampled once per second and can miss short transitions. No warming or eviction is performed.",
         "registered_message_bytes":registered_message_bytes,"usage":usage,"response_timings":timings,"errors":errors,"manual_review_required":true}),
     )
 }
@@ -414,8 +480,8 @@ async fn local_compaction_comparison() -> Result<()> {
         });
     std::fs::create_dir(&directory)
         .context("Benchmark output must be a NEW directory; existing paths are never reused")?;
-    let mut report = json!({"live_inference":true,"schema":"greenlight.context-evaluation.v1","fixture_revision":REVISION,"created_at":chrono::Utc::now().to_rfc3339(),"greenlight_version":env!("CARGO_PKG_VERSION"),"complete":false,"model":MODEL,"origin":options.origin,"declared_context":options.declared_context,"results":[],
-        "limits":{"runs":options.runs,"requests_per_case":MAX_CALLS,"output_tokens_per_request":2048,"case_seconds":options.seconds},"notes":["Production engine/transport with proxy bypass and pricing discovery disabled; keyless loopback only.","Child lane includes one frozen control review; its usage is included in totals.","No warm-up inference or model downloads; loaded state is observed and order rotates. Other applications, server load and cache are not controlled.","Sampling uses provider defaults, no seed override. Engine elapsed time excludes fixture/setup/export IO. Registered bytes describe message vectors, not HTTP traffic.","Serving /api/ps observations and static /api/show information are distinct. Declared context does not set Ollama context.","Exact labels and successful workflow completion are not semantic-quality or performance proof.","Unknown cached usage/cost is not zero; compactor/retry/failure requests are included."]});
+    let mut report = json!({"live_inference":true,"schema":"greenlight.context-evaluation.v1","fixture_revision":REVISION,"created_at":chrono::Utc::now().to_rfc3339(),"greenlight_version":env!("CARGO_PKG_VERSION"),"complete":false,"model":MODEL,"summarizer_model":options.summarizer,"origin":options.origin,"declared_context":options.declared_context,"results":[],
+        "limits":{"runs":options.runs,"requests_per_case":MAX_CALLS,"output_tokens_per_request":2048,"case_seconds":options.seconds},"notes":["Production engine/transport with proxy bypass and pricing discovery disabled; keyless loopback only.","Child lane includes one frozen control review; its usage is included in totals.","No warm-up inference or model downloads; loaded state is observed and order rotates. Other applications, server load and cache are not controlled.","Sampling uses provider defaults, no seed override. Engine elapsed time excludes fixture/setup/export IO. Registered bytes describe message vectors, not HTTP traffic.","Serving /api/ps observations and static /api/show information are distinct. Declared context does not set Ollama context.","Exact labels and successful workflow completion are not semantic-quality or performance proof.","Unknown cached usage/cost is not zero; compactor/retry/failure requests are included.","The working model stays qwen3.5:9b; only the summarizer role is selectable. Response times include unknown model loading/switching overhead; residency samples do not measure loading duration."]});
     save(&directory, &report)?;
     eprintln!(
         "Context evaluation output: {}",
@@ -429,9 +495,13 @@ async fn local_compaction_comparison() -> Result<()> {
     let preflight=async {
         let version=api(&client,&options.origin,"/api/version",None).await?;
         let tags=api(&client,&options.origin,"/api/tags",None).await?;
-        let model=tags["models"].as_array().and_then(|models|models.iter().find(|m|m["name"]==MODEL || m["model"]==MODEL)).context("qwen3.5:9b is not installed; no download or fallback attempted")?;
+        let model = installed_model(&tags, MODEL)?;
+        let summary_model = installed_model(&tags, &options.summarizer)?;
         let show=api(&client,&options.origin,"/api/show",Some(json!({"model":MODEL,"verbose":false}))).await;
-        Ok::<_,anyhow::Error>(json!({"version":version,"installed_model":model,"show":match show {Ok(value)=>value,Err(error)=>json!({"error":format!("{error:#}")})}}))
+        let summary_show = if options.summarizer == MODEL { None } else { Some(api(&client,&options.origin,"/api/show",Some(json!({"model":options.summarizer,"verbose":false}))).await) };
+        let show = match show {Ok(value)=>value,Err(error)=>json!({"error":format!("{error:#}")})};
+        let summary_show = match summary_show { None => show.clone(), Some(Ok(value)) => value, Some(Err(error)) => json!({"error":format!("{error:#}")}) };
+        Ok::<_,anyhow::Error>(json!({"version":version,"installed_model":model,"show":show,"summarizer":{"installed_model":summary_model,"show":summary_show}}))
     }.await;
     match preflight {
         Ok(value) => report["ollama"] = value,
@@ -442,6 +512,7 @@ async fn local_compaction_comparison() -> Result<()> {
         }
     }
     save(&directory, &report)?;
+    eprintln!("Working model: {MODEL}; summarizer: {}. Cases run sequentially; no model downloads or warm-up.", options.summarizer);
     for repetition in 1..=options.runs {
         // Rotate all four cells, including lane order, across repetitions.
         let cells = [
