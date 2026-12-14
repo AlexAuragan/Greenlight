@@ -1,5 +1,11 @@
 # Validation
 
+## GL-022 local Qwen compaction evaluation harness — 2026-12-14
+
+**869 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Exact ignored-test discovery and local documentation link targets were checked. Seven new ordinary tests exercise loopback endpoint validation, credential-free/redirect-refusing observations, the production-engine root/read-agent on/off matrix with native reads and declared-context accounting, complete traces outside source roots, exact source/read checks, activation/fallback distinction, retained provider-error evidence, drained timeout accounting, atomic report replacement and qualified pair/token deltas. Providers are scripted or local stub HTTP servers.
+
+The new ignored `context_benchmark::local_compaction_comparison` test performs actual installed `qwen3.5:9b` inference only when explicitly selected. It creates fresh disposable projects and atomically saves partial/final reports, exact traces, activation/candidate proofs, all-purpose accounting and serving observations. A passing collection test is not a semantic-quality or performance verdict. The cloud workspace's `localhost:11434/api/version` refused connection; no live Qwen inference was performed here. Follow the [run and interpretation guide](73-context-compaction-evaluation.md) on the user's Ollama machine. Compaction defaults remain disabled pending live assessment.
+
 ## GL-022 bounded eligible-prefix selection — 2026-12-14
 
 **862 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Five added tests cover large root candidate publication/reopen and changed/empty/full/split selection rejection, paired child retained/prepared projections with untouched sibling/tail, exact Unicode/escaping/goal overhead and historical packet bytes, no inference when the first complete exchange exceeds the bound, and rejection of citations into unselected tool results. Sources are synthetic closed exchanges and inference is scripted; no live model quality or token-saving claim is made.

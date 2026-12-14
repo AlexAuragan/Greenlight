@@ -167,6 +167,10 @@ async fn read_body(
 }
 
 impl Provider {
+    #[cfg(test)]
+    pub(crate) fn set_test_client(&mut self, client: Client) {
+        self.client = client;
+    }
     pub fn new(cfg: ProviderConfig) -> Self {
         Self {
             client: Client::builder()

@@ -22,6 +22,8 @@ mod child_review;
 mod child_workflow;
 mod child_workspace;
 mod config;
+#[cfg(test)]
+mod context_benchmark;
 mod context_child;
 mod context_child_controller;
 mod context_child_projection;

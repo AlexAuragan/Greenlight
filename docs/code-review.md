@@ -1,5 +1,11 @@
 # Code review
 
+## GL-022 local compaction evaluation harness — 2026-12-14
+
+A test-only, opt-in collector drives the existing engine/controllers in fresh synthetic projects against installed local `qwen3.5:9b`. Keyless loopback validation, proxy bypass, redirect refusal, disabled pricing discovery and finite dispatch/time budgets bound the experiment. No model downloads, source writes, serving-setting changes or default compaction policy are introduced. A test-only client setter leaves production transport behavior intact.
+
+The four-cell root/child on/off matrix records verified activation separately from label probes and workflow completion. Independent root sessions include actual tool failures and early-only facts; child runs include a frozen control request in costs. Exact traces sit outside source roots, and summary replacement is atomic after each cell. Cancellation drains local inference; timeout stops later cells. Paired deltas require matching completed read sequences and activation, and token differences require full provider-reported coverage. Model/show metadata, declared context and observed serving windows remain distinct. Scripted acceptance validates collection rather than model quality; the cloud has no live Ollama service, so user-machine evaluation remains open.
+
 ## GL-022 bounded eligible-prefix selection — 2026-12-14
 
 A shared pure selector finds the longest whole-exchange prefix fitting the exact capped compactor envelope, including nested JSON escaping and the captured goal. It never jumps an oversized first exchange or crosses a protected gap. Borrowed source serialization retains historical key order and avoids full tool-result copies. Existing controllers, cancellation, budgets and publication guards remain shared.

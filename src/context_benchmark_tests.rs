@@ -1,0 +1,334 @@
+use super::*;
+use crate::provider::Script;
+use std::sync::{Arc, Mutex};
+fn memory(messages: &[Value]) -> bool {
+    messages[0]["content"]
+        .as_str()
+        .unwrap_or("")
+        .starts_with("Create a bounded memory")
+}
+fn respond(messages: &[Value]) -> std::result::Result<String, String> {
+    if memory(messages) {
+        let packet: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+        let sources = packet["closed_exchanges"].as_array().unwrap();
+        let facts = FACTS
+            .iter()
+            .filter(|fact| {
+                sources.iter().any(|source| {
+                    source["message"]["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains(**fact)
+                })
+            })
+            .collect::<Vec<_>>();
+        return Ok(json!({"goal_context":"Audit read evidence without validation claims","completed_work":[format!("Completed reads: {}",sources.iter().filter(|v|v["message"]["role"]=="assistant").count())],"findings":facts,"failures":[],"open_questions":["No tests run"],"citations":[sources[0]["message_hash"]]}).to_string());
+    }
+    if messages[0]["content"] == crate::parallel_review::SYSTEM {
+        return Ok("Control reviewer: no tools or tests executed".into());
+    }
+    if messages.iter().any(|m| {
+        m["role"] == "assistant"
+            && m["content"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("action: artifact"))
+    }) {
+        return Ok("action: finish\nsummary: Audit recorded; no tests run".into());
+    }
+    let mut reads = messages
+        .iter()
+        .filter(|m| {
+            m["role"] == "assistant"
+                && m["content"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("action: tool"))
+        })
+        .count();
+    for message in messages {
+        if let Ok(value) = serde_json::from_str::<Value>(message["content"].as_str().unwrap_or(""))
+        {
+            if let Some(count) = value
+                .pointer("/model_authored_memory/completed_work/0")
+                .and_then(Value::as_str)
+                .and_then(|s| s.strip_prefix("Completed reads: "))
+                .and_then(|s| s.parse::<usize>().ok())
+            {
+                reads += count;
+            }
+        }
+    }
+    if reads < PATHS.len() {
+        return Ok(format!("action: tool\ntool: read\npath: {}", PATHS[reads]));
+    }
+    let mut report = FACTS
+        .iter()
+        .filter(|fact| {
+            messages
+                .iter()
+                .any(|m| m["content"].as_str().unwrap_or("").contains(**fact))
+        })
+        .copied()
+        .collect::<Vec<_>>()
+        .join("\n");
+    report.push_str("\nmissing: unavailable\nverification: not run\nliteral: violet-keep-1");
+    Ok(
+        serde_yaml::to_string(&json!({"action":"artifact","name":"report.md","content":report}))
+            .unwrap(),
+    )
+}
+fn invalid_memory(messages: &[Value]) -> std::result::Result<String, String> {
+    if memory(messages) {
+        Ok("invalid JSON".into())
+    } else {
+        respond(messages)
+    }
+}
+fn options() -> Options {
+    Options {
+        origin: "http://127.0.0.1:9".into(),
+        runs: 1,
+        seconds: 10,
+        declared_context: Some(16384),
+    }
+}
+#[test]
+fn endpoint_validation_rejects_remote_credentials_paths_and_redirect_targets() {
+    for value in [
+        "https://example.com",
+        "http://127.0.0.1.evil.test",
+        "http://user:password@localhost:11434",
+        "http://localhost:11434/v1",
+        "http://localhost:11434/?key=x",
+        "ftp://localhost",
+        "http://localhost/#x",
+    ] {
+        assert!(local_origin(value).is_err(), "{value}");
+    }
+    for value in [
+        "http://localhost:11434",
+        "http://127.0.0.1:11434/",
+        "http://[::1]:11434",
+    ] {
+        assert!(local_origin(value).is_ok(), "{value}");
+    }
+}
+#[tokio::test]
+async fn scripted_matrix_uses_real_controllers_reports_complete_traces_and_preserves_sources() {
+    for lane in [Lane::Root, Lane::Child] {
+        for enabled in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let root = directory.path().join("case/project");
+            let script = Arc::new(Mutex::new(Script {
+                responder: Some(respond),
+                ..Default::default()
+            }));
+            let result = run_case(&root, lane, enabled, 1, &options(), Some(script.clone()))
+                .await
+                .unwrap();
+            assert_eq!(result["status"], "completed", "{result}");
+            assert_eq!(result["quality"]["all_exact_labels"], true);
+            assert_eq!(result["exact_read_sequence"], true);
+            assert_eq!(result["fixture_sources_unchanged"], true);
+            assert_eq!(result["compaction"]["effective"], enabled);
+            assert_eq!(result["compaction"]["comparison_eligible"], true);
+            assert_eq!(
+                result["compaction"]["compactor_calls"],
+                if enabled { 1 } else { 0 }
+            );
+            assert!(Path::new(result["trace"].as_str().unwrap()).exists());
+            assert!(!root.join("conversation.json").exists());
+            assert_eq!(result["unexpected_tool_requests"], json!([]));
+            assert_eq!(result["timed_out"], false);
+            assert!(result["engine_error"].is_null());
+            assert!(result["usage"]["calls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|c| c["counts"]["input"]["source"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("estimated:")));
+            assert!(result["usage"]["calls"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|call| call["context"]["context_window"]["tokens"] == 16384));
+            assert!(result["errors"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entry| entry["data"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("missing-evidence.txt")));
+            // Missing-file errors are preserved as returned evidence, never assumed successful.
+            let trace = std::fs::read_to_string(result["trace"].as_str().unwrap()).unwrap();
+            assert!(trace.contains("missing-evidence.txt"));
+        }
+    }
+}
+#[tokio::test]
+async fn fallback_and_provider_failure_do_not_qualify_as_compaction_success() {
+    let directory = tempfile::tempdir().unwrap();
+    let script = Arc::new(Mutex::new(Script {
+        responder: Some(invalid_memory),
+        ..Default::default()
+    }));
+    let result = run_case(
+        &directory.path().join("case/project"),
+        Lane::Root,
+        true,
+        1,
+        &options(),
+        Some(script),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["status"], "completed");
+    assert_eq!(result["quality"]["all_exact_labels"], true);
+    assert_eq!(result["compaction"]["comparison_eligible"], false);
+    assert!(!result["errors"].as_array().unwrap().is_empty());
+    let directory = tempfile::tempdir().unwrap();
+    let body = r#"{"error":{"message":"fixture invalid key","type":"invalid_api_key"}}"#;
+    let mut completion = crate::provider::Completion::parse(401, body).unwrap();
+    // Real HTTP transport attaches bounded evidence after envelope classification.
+    completion.failure.as_mut().unwrap().diagnostic =
+        Some(crate::provider_diagnostic::Diagnostic::capture(
+            body,
+            &reqwest::header::HeaderMap::new(),
+            "",
+        ));
+    let script = Arc::new(Mutex::new(Script {
+        completions: vec![completion].into(),
+        ..Default::default()
+    }));
+    let result = run_case(
+        &directory.path().join("case/project"),
+        Lane::Root,
+        false,
+        1,
+        &options(),
+        Some(script),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["compaction"]["comparison_eligible"], false);
+    assert!(result["errors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| entry["kind"] == "provider.failure"
+            && entry["data"]
+                .as_str()
+                .unwrap_or("")
+                .contains("fixture invalid key")));
+}
+#[tokio::test]
+async fn timeout_drains_engine_and_records_partial_accounting_without_claiming_completion() {
+    let directory = tempfile::tempdir().unwrap();
+    let script = Arc::new(Mutex::new(Script {
+        responder: Some(respond),
+        delay: Some(Duration::from_millis(100)),
+        ..Default::default()
+    }));
+    let mut options = options();
+    options.seconds = 0;
+    let result = run_case(
+        &directory.path().join("case/project"),
+        Lane::Root,
+        false,
+        1,
+        &options,
+        Some(script.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["timed_out"], true);
+    assert_ne!(result["status"], "completed");
+    assert_eq!(script.lock().unwrap().active, 0);
+    assert!(result["usage"]["calls"].is_array());
+}
+#[test]
+fn exact_labels_are_only_a_metric_and_reports_save_atomically() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut report = json!({"complete":false,"results":[]});
+    save(directory.path(), &report).unwrap();
+    report["complete"] = json!(true);
+    save(directory.path(), &report).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(
+            &std::fs::read(directory.path().join("report.json")).unwrap()
+        )
+        .unwrap(),
+        report
+    );
+    assert_eq!(audit("missing: unavailable", 1)["all_exact_labels"], false);
+    assert_eq!(
+        audit(
+            &format!(
+                "{}\nmissing: unavailable\nverification: not run\nliteral: violet-keep-1",
+                FACTS.join("\n")
+            ),
+            1
+        )["manual_review_required"],
+        true
+    );
+}
+
+#[test]
+fn pair_deltas_exclude_unactivated_runs_and_unknown_or_estimated_token_coverage() {
+    let off = json!({"lane":"root","repetition":1,"compaction_enabled":false,"compaction":{"comparison_eligible":true},"quality":{"all_exact_labels":true},"elapsed_ms":100,"registered_message_bytes":1000,
+        "usage":{"totals":{"requests":6,"input":{"reported":100,"estimated_requests":0,"unknown_requests":0},"cached_input":{"reported":0,"estimated_requests":0,"unknown_requests":1},"output":{"reported":0,"estimated_requests":1,"unknown_requests":0}}}});
+    let mut on = off.clone();
+    on["compaction_enabled"] = json!(true);
+    on["elapsed_ms"] = json!(140);
+    on["registered_message_bytes"] = json!(900);
+    on["usage"]["totals"]["input"]["reported"] = json!(80);
+    on["quality"]["all_exact_labels"] = json!(false);
+    let pairs = comparisons(&[off.clone(), on.clone()]);
+    assert_eq!(pairs[0]["mechanically_comparable"], true);
+    assert_eq!(pairs[0]["on_exact_labels"], false);
+    assert_eq!(pairs[0]["on_minus_off"]["engine_elapsed_ms"], 40);
+    assert_eq!(
+        pairs[0]["on_minus_off"]["provider_reported_tokens"]["input"],
+        -20
+    );
+    assert!(pairs[0]["on_minus_off"]["provider_reported_tokens"]["cached_input"].is_null());
+    assert!(pairs[0]["on_minus_off"]["provider_reported_tokens"]["output"].is_null());
+    on["compaction"]["comparison_eligible"] = json!(false);
+    let pairs = comparisons(&[off, on]);
+    assert_eq!(pairs[0]["mechanically_comparable"], false);
+    assert!(pairs[0]["on_minus_off"]["engine_elapsed_ms"].is_null());
+}
+#[tokio::test]
+async fn observation_does_not_follow_redirects_or_send_credentials() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let server = async {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut bytes = Vec::new();
+        loop {
+            let mut buffer = [0; 1024];
+            let count = socket.read(&mut buffer).await.unwrap();
+            assert!(count > 0);
+            bytes.extend_from_slice(&buffer[..count]);
+            if bytes.windows(4).any(|s| s == b"\r\n\r\n") {
+                break;
+            }
+            assert!(bytes.len() < 8192);
+        }
+        socket.write_all(b"HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/no-follow\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+        String::from_utf8(bytes).unwrap()
+    };
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(2))
+        .build()
+        .unwrap();
+    let (result, request) = tokio::join!(api(&client, &origin, "/api/version", None), server);
+    assert!(result.err().unwrap().to_string().contains("302"));
+    assert!(request.starts_with("GET /api/version "));
+    assert!(!request.to_ascii_lowercase().contains("authorization:"));
+}
