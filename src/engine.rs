@@ -1410,6 +1410,7 @@ impl Engine {
                     input: Some(cmd.into()),
                     path: None,
                     start_line: None,
+                    query: None,
                     end_line: None,
                     content: None,
                     name: None,

@@ -1,5 +1,10 @@
 # Validation
 
+## GL-022 bounded literal project-content search — 2026-12-14
+
+**897 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Seven new tests cover literal/case-sensitive matching and exact CRLF lines/hash freshness, private/generated/symlink/outside exclusions, oversized/non-text/long-line omissions, result and escaped-JSON output bounds, scan byte/file bounds and cancellation, existing read policy without shell, invalid/ambiguous query modes, and query retention in host receipts without changing historical absent-field serialization. The final regression run includes default reads, excerpts/discovery, root/child execution, saved requests and all historical context formats. No live model/API call, index/cache or external search service was introduced.
+
+
 ## GL-022 API-first continuation and bounded file excerpts — 2026-12-14
 
 **890 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Five added tests cover exact UTF-8/CRLF excerpt bytes and full-read compatibility, SHA-256 changes after edits, EOF/empty files, parser/line/output/file bounds, read-policy and project/symlink boundaries, directory/filter rejection and retention of requested ranges in host receipts. The final regression run also covers new child-packet guidance and the internal boxed action payload, historical memory formats, source guards and saved retries. Local 9B/27B experiments are recorded without quality acceptance; further local tuning is deferred by user decision. API models are the normal assumption, not factuality proof; no live API evaluation or automatic provider change was performed.

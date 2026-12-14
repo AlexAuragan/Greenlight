@@ -56,6 +56,7 @@ mod pricing;
 mod project;
 mod project_execution;
 mod project_inspection;
+mod project_search;
 #[cfg(test)]
 mod protocol_benchmark;
 mod provider;

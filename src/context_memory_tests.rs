@@ -1494,3 +1494,27 @@ fn host_receipts_preserve_requested_read_ranges() {
     assert_eq!(progress.tool_exchanges[0].end_line, Some(40));
     assert!(progress.tool_exchanges[1].start_line.is_none());
 }
+
+#[test]
+fn host_receipts_distinguish_content_search_from_full_reads() {
+    let f = Fixture::new();
+    let mut plan = f
+        .engine
+        .store
+        .context_plan(&f.session, Some(f.plan_event))
+        .unwrap();
+    let mut original = f.original.clone();
+    original[2]["content"] = json!("action: tool\ntool: read\npath: .\nquery: Needle");
+    plan.messages[2] = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&original[2]).unwrap())
+    );
+    let progress =
+        crate::context_evidence::Progress::capture(&f.engine.store, &f.session, &plan, &original)
+            .unwrap();
+    assert_eq!(progress.tool_exchanges[0].query.as_deref(), Some("Needle"));
+    assert!(serde_json::to_value(&progress.tool_exchanges[1])
+        .unwrap()
+        .get("query")
+        .is_none());
+}

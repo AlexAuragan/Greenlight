@@ -1,5 +1,10 @@
 # Code review
 
+## GL-022 bounded native content search — 2026-12-14
+
+A distinct native-read query mode performs literal case-sensitive search without shell/regex/index dependencies. Shared query validation rejects ambiguous input/range modes; search reuses discovery exclusions, canonical project checks and descriptor-anchored files. Traversal counts excluded/unreadable entries, file attempts reserve bytes even on errors, and explicit limits/cancellation bound the work. Matching lines retain exact bytes and captured file hashes. Output pruning and unreadable/oversized/long-line omissions mark incompleteness; non-text exclusions have separate counters. Optional query receipt fields preserve historical serialization when absent. Existing root/read-agent profiles and read permissions remain authoritative; no new model call or provider behavior is introduced.
+
+
 ## GL-022 API-first continuation and native file excerpts — 2026-12-14
 
 Local 9B/27B tuning is deferred without summary-quality acceptance. Native read now supports optional bounded 1-based inclusive line ranges; unchanged full-read behavior and existing anchored project/file/permission limits remain authoritative. Excerpts preserve exact bytes and include source SHA-256 and actual/requested bounds; oversized content fails rather than silently truncating. Shared action validation rejects range fields on other operations. Optional range receipt fields preserve historical encoding when absent, and avoid treating partial reads as full reads during compaction. No indexing service, permission widening, provider switch or automatic compaction policy is introduced.

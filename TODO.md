@@ -35,11 +35,12 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
     - [x] Add the user-requested short bullet extraction trial (prompt 4, schemas 9/10), removing model-facing JSON/hash copying while retaining historical formats and separate host progress. Live activation was observed; summary accuracy failed in local trials. API quality/performance validation remains open.
     - [x] Add an installed-model summarizer selector to the local comparison harness, keeping the working agent fixed on 9B; record both model identities, response timing and bounded live residency samples. 9B/27B comparisons are recorded without quality acceptance; further local tuning is deferred. Separate loading duration remains unknown.
     - [x] First bounded code-retrieval slice: optional native-read line ranges with exact UTF-8 bytes, requested/actual ranges, file SHA-256, 500-line/24KB excerpt bounds and existing project/read/file limits. Full reads and directory discovery remain compatible. [Contract and remaining work](docs/74-bounded-code-retrieval.md).
-    - [ ] Add bounded project-content search and assess indexing separately, retaining explicit source scope, truncation and freshness evidence. Line excerpts do not complete code retrieval/indexing.
+    - [x] Add bounded literal project-content search through native `read` + `query`, with shared project/read scope, traversal/read/output limits, exact matching lines/source hashes, explicit skipped/unreadable/truncated evidence and retained query receipts. No shell, index, cache or embedding dependency.
+    - [ ] Assess indexing only if measured retrieval needs justify it; require freshness/invalidation and permission tests before enabling a cache. Excerpts/literal search establish the initial retrieval baseline, not a completed indexing feature.
     - [ ] Design and implement opt-in MCP tool integrations separately, preserving enabled-tool profiles, permissions, audit evidence and resource budgets.
 
 
-**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction quality/default-policy acceptance stays open for API models, with no automatic model selection or fallback. **Next delivery:** bounded project-content search after line excerpts, then a separate MCP design gate. GL-038 still precedes large UI experiments.
+**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction quality/default-policy acceptance stays open for API models, with no automatic model selection or fallback. **Next delivery:** a separate MCP capability/permission design gate; indexing stays conditional on measured need. GL-038 still precedes large UI experiments.
 
 ## Before further UI experiments
 

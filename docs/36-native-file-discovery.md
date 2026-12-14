@@ -44,3 +44,7 @@ end_line: 60
 ```
 
 This returns JSON with exact content, requested/actual ranges, total lines and a file SHA-256. Missing start defaults to 1; missing end selects up to 200 lines. Ranges are limited to 500 lines and 24,000 content bytes, within the existing 100 KB regular UTF-8 file/read/project limits. Oversized content fails rather than silently truncating. Beyond EOF, content is empty and actual bounds are null. Full file reads without range fields keep their plain-text output. Directory reads cannot use line ranges. See [the complete contract](74-bounded-code-retrieval.md).
+
+## Search file contents
+
+For a bounded literal content search, use `action: tool`, `tool: read`, `path: .` (or a directory/file) and `query: your_literal_text`. Matching is case-sensitive; query is at most 256 UTF-8 bytes with no controls. Do not combine query with directory `input` filters or line ranges. Results include file paths, exact line text/numbers, source hashes and scan/skip/truncation counters. Private/generated paths, symlinks and non-text files are excluded. Check incompleteness before claiming absence. See [search scope and limits](74-bounded-code-retrieval.md#literal-project-content-search).

@@ -23,6 +23,8 @@ pub struct AgentAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_line: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_line: Option<usize>,
     pub content: Option<String>,
     pub name: Option<String>,
@@ -31,6 +33,21 @@ pub struct AgentAction {
 }
 
 impl AgentAction {
+    fn validate_query(&self) -> Result<()> {
+        if let Some(query) = &self.query {
+            if self.action != "tool"
+                || self.tool.as_deref() != Some("read")
+                || self.input.is_some()
+                || self.start_line.is_some()
+                || self.end_line.is_some()
+            {
+                bail!("query applies only to native read, without input or line ranges");
+            }
+            crate::project_search::validate_query(query)?;
+        }
+        Ok(())
+    }
+
     fn read_range(&self) -> Result<Option<(usize, usize)>> {
         if self.start_line.is_none() && self.end_line.is_none() {
             return Ok(None);
@@ -113,6 +130,7 @@ pub fn parse_action(text: &str) -> Result<AgentAction> {
         _ => {}
     }
     action.read_range()?;
+    action.validate_query()?;
     Ok(action)
 }
 
@@ -569,6 +587,7 @@ impl Tools {
     }
     fn read(&mut self, action: &AgentAction) -> Result<String> {
         let range = action.read_range()?;
+        action.validate_query()?;
         let path = action.path.as_deref().context("read path required")?;
         self.permission("read", path)?;
         let file = if matches!(path, "." | "./") {
@@ -579,6 +598,9 @@ impl Tools {
         let relative = file
             .strip_prefix(&self.root)
             .context("read escapes project root")?;
+        if let Some(query) = &action.query {
+            return crate::project_search::search(&self.directory, relative, query, &self.stop);
+        }
         if self.directory.open_dir(relative).is_ok() {
             if range.is_some() {
                 bail!("line ranges require a regular file, not a directory");
@@ -1967,5 +1989,59 @@ mod excerpt_tests {
                 .unwrap_err()
         )
         .contains("forbidden by policy"));
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    #[tokio::test]
+    async fn queries_use_read_policy_and_project_scope_without_shell() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("source.txt"), "find me").unwrap();
+        std::fs::write(outside.path().join("secret.txt"), "find me").unwrap();
+        std::os::unix::fs::symlink(outside.path(), root.path().join("escape")).unwrap();
+        let mut tools = Tools::new(
+            root.path().into(),
+            Permissions {
+                shell: "deny".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let action = parse_action("action: tool\ntool: read\npath: .\nquery: find").unwrap();
+        let result: serde_json::Value =
+            serde_json::from_str(&tools.call(&action).await.unwrap()).unwrap();
+        assert_eq!(result["matches"].as_array().unwrap().len(), 1);
+        let escaped =
+            parse_action("action: tool\ntool: read\npath: escape/secret.txt\nquery: find").unwrap();
+        assert!(tools.call(&escaped).await.is_err());
+        tools.policies.read = "deny".into();
+        assert!(
+            format!("{:#}", tools.call(&action).await.unwrap_err()).contains("forbidden by policy")
+        );
+        assert!(!tools.decisions.iter().any(|d| d.starts_with("shell:")));
+    }
+    #[test]
+    fn query_fields_reject_ambiguous_modes_invalid_literals_and_wrong_tools() {
+        for fields in [
+            "query: ''",
+            "query: '   '",
+            "query: [a]",
+            "query: x\ninput: path",
+            "query: x\nstart_line: 1",
+            "query: x\nend_line: 1",
+            "query: \"x\\ny\"",
+        ] {
+            assert!(parse_action(&format!("action: tool\ntool: read\npath: .\n{fields}")).is_err());
+        }
+        assert!(parse_action(&format!(
+            "action: tool\ntool: read\npath: .\nquery: {}",
+            "x".repeat(257)
+        ))
+        .is_err());
+        assert!(parse_action("action: tool\ntool: shell\ninput: pwd\nquery: x").is_err());
+        assert!(parse_action("action: finish\nquery: x").is_err());
     }
 }
