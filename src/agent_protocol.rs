@@ -1,4 +1,5 @@
 //! Shared request examples and actionable format-repair feedback. Never dispatches tools.
+pub const READ_EXCERPT_HELP: &str = "When native read is enabled: For a file excerpt, add start_line: 20 and end_line: 60 (1-based inclusive; at most 500 lines and 24000 content bytes). Missing start defaults to 1; missing end selects up to 200 lines. File excerpts return JSON with exact content, actual/requested ranges, total lines and a source SHA-256. Full reads without range fields stay plain text. The 100KB UTF-8 file limit still applies; ranges are not allowed on directories.";
 pub const SYSTEM: &str = include_str!("../docs/prompts/coding-agent-v1.md");
 pub fn tool_example(tool: &str) -> Option<&'static str> {
     match tool {
@@ -22,6 +23,7 @@ pub fn tool_help(tools: &[String]) -> String {
     }
     if tools.iter().any(|t| t == "read") {
         text.push_str("\nNative file discovery: read with path: . recursively lists project paths without shell. To find filenames/paths, add input: clock (literal case-sensitive substring). Read a returned file path separately to inspect its contents. Directory listings are bounded and report truncation; narrow path/input when needed.\n");
+        text.push_str(READ_EXCERPT_HELP);
     }
     if tools.iter().any(|t| t == "shell") {
         text.push_str("\nDepending on host policy, simple project inspection commands may run without a prompt against a bounded filtered snapshot: pwd, ls -a, cat FILE, head -n 20 FILE, wc -l FILE, grep -n -F PATTERN FILE, rg PATTERN DIRECTORY. Native read remains useful for project discovery. Supported 2–4-stage read-only pipelines (for example cat FILE | grep PATTERN | head -n 20) may use the same filtered snapshot, with stdin-only filters. Unsupported shell syntax, globs, metadata flags such as ls -l, unsupported options and private/outside paths retain exact-command approval. Do not add wrappers or operators to evade a restriction; snapshot limits require a narrower request or an explicit user rerun.\n");
@@ -158,6 +160,7 @@ mod tests {
     fn context_examples_are_scoped_to_workflow_tools() {
         let help = tool_help(&["read".into()]);
         assert!(help.contains("tool: read"));
+        assert!(help.contains("start_line: 20"));
         assert!(!help.contains("tool: shell"));
         assert!(!help.contains("tool: write"));
         let help = tool_help(&[]);

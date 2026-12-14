@@ -92,6 +92,10 @@ impl Extracted {
 pub struct Receipt {
     pub tool: String,
     pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_line: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<usize>,
     pub input: Option<String>,
     pub outcome: String,
     pub request_message: String,
@@ -154,6 +158,8 @@ impl Progress {
             tool_exchanges.push(Receipt {
                 tool,
                 path: action.path,
+                start_line: action.start_line,
+                end_line: action.end_line,
                 input: action.input,
                 outcome: outcome.into(),
                 request_message: plan.messages[request].clone(),

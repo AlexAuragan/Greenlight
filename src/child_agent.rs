@@ -199,7 +199,7 @@ pub(crate) const WRITER_SYSTEM: &str = include_str!("../docs/prompts/writer-chil
 pub(crate) const TOOL_FREE_SYSTEM: &str = include_str!("../docs/prompts/tool-free-child-v1.md");
 
 pub(crate) enum Action {
-    Tool(crate::tools::AgentAction),
+    Tool(Box<crate::tools::AgentAction>),
     AskUser(String),
     Artifact(String),
     Finish,
@@ -260,7 +260,7 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
     let canonical_output = state.output(output);
     let action = crate::tools::parse_action(raw)?;
     match action.action.as_str() {
-        "tool" if state.kind() == StageKind::Agent && (action.tool.as_deref() == Some("read") || (state.writer && action.tool.as_deref() == Some("write"))) => Ok(Action::Tool(action)),
+        "tool" if state.kind() == StageKind::Agent && (action.tool.as_deref() == Some("read") || (state.writer && action.tool.as_deref() == Some("write"))) => Ok(Action::Tool(Box::new(action))),
         "artifact" if action.name.as_deref() == Some(output)
             || state.source.as_ref().is_some_and(|source| action.name.as_deref() == Some(&source.output)
                 || source.steps.get(state.completed.len()).and_then(|stage|stage.definition.as_ref()).is_some_and(|definition|action.name.as_deref()==Some(&definition.output))) => {

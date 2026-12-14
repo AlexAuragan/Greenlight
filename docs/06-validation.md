@@ -1,5 +1,10 @@
 # Validation
 
+## GL-022 API-first continuation and bounded file excerpts — 2026-12-14
+
+**890 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Five added tests cover exact UTF-8/CRLF excerpt bytes and full-read compatibility, SHA-256 changes after edits, EOF/empty files, parser/line/output/file bounds, read-policy and project/symlink boundaries, directory/filter rejection and retention of requested ranges in host receipts. The final regression run also covers new child-packet guidance and the internal boxed action payload, historical memory formats, source guards and saved retries. Local 9B/27B experiments are recorded without quality acceptance; further local tuning is deferred by user decision. API models are the normal assumption, not factuality proof; no live API evaluation or automatic provider change was performed.
+
+
 ## GL-022 selectable summarizer evaluation — 2026-12-14
 
 **9 focused benchmark tests pass**, one live Ollama test ignored; strict all-target Clippy and formatting pass. Two added tests cover exact installed-model lookup and invalid selector rejection, and alternate-model dispatch attribution across root/child and off/on cases through the real engine. Working/control calls stay on 9B while only compactor calls select 27B; reports retain model attribution and explicitly unknown separate loading duration. Existing collection, timeout, fallback, trace, token-coverage and credential-free observation checks pass. This is a test-only harness change; live 9B/27B comparison remains user-run, and summaries still require manual factual review.

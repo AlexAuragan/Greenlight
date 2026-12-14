@@ -1471,3 +1471,26 @@ async fn bullet_prompt_uses_task_and_selected_text_without_hashes_or_json_contra
     assert!(!body.contains("action: tool"));
     assert!(matches!(c.memory, Memory::Bullets(_)));
 }
+
+#[test]
+fn host_receipts_preserve_requested_read_ranges() {
+    let f = Fixture::new();
+    let mut plan = f
+        .engine
+        .store
+        .context_plan(&f.session, Some(f.plan_event))
+        .unwrap();
+    let mut original = f.original.clone();
+    original[2]["content"] =
+        json!("action: tool\ntool: read\npath: fixture.txt\nstart_line: 20\nend_line: 40");
+    plan.messages[2] = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&original[2]).unwrap())
+    );
+    let progress =
+        crate::context_evidence::Progress::capture(&f.engine.store, &f.session, &plan, &original)
+            .unwrap();
+    assert_eq!(progress.tool_exchanges[0].start_line, Some(20));
+    assert_eq!(progress.tool_exchanges[0].end_line, Some(40));
+    assert!(progress.tool_exchanges[1].start_line.is_none());
+}

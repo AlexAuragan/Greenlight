@@ -1409,6 +1409,8 @@ impl Engine {
                     tool: Some("shell".into()),
                     input: Some(cmd.into()),
                     path: None,
+                    start_line: None,
+                    end_line: None,
                     content: None,
                     name: None,
                     summary: None,

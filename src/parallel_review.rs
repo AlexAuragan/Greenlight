@@ -1114,6 +1114,10 @@ impl Engine {
                             .as_str()
                             .context("Missing child packet")?,
                     )?;
+                    if state.kind() == crate::child_agent::StageKind::Agent {
+                        packet["read_excerpt_help"] =
+                            json!(crate::agent_protocol::READ_EXCERPT_HELP);
+                    }
                     if let Some(definition) = state
                         .source
                         .as_ref()

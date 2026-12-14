@@ -1,5 +1,10 @@
 # Code review
 
+## GL-022 API-first continuation and native file excerpts — 2026-12-14
+
+Local 9B/27B tuning is deferred without summary-quality acceptance. Native read now supports optional bounded 1-based inclusive line ranges; unchanged full-read behavior and existing anchored project/file/permission limits remain authoritative. Excerpts preserve exact bytes and include source SHA-256 and actual/requested bounds; oversized content fails rather than silently truncating. Shared action validation rejects range fields on other operations. Optional range receipt fields preserve historical encoding when absent, and avoid treating partial reads as full reads during compaction. No indexing service, permission widening, provider switch or automatic compaction policy is introduced.
+
+
 ## GL-022 selectable local summarizer benchmark — 2026-12-14
 
 Test-only harness now changes just the summarizer model role via an explicit installed model tag; actual engine/accounting tests verify both root and child routing while all other dispatches stay on 9B. Preflight checks both exact model identities without download/fallback. Periodic bounded read-only residency observations run alongside live engine execution and are cancelled when the case ends; scripted tests make no observation requests. Response model attribution comes from usage records. The OpenAI transport does not expose loading duration: it is recorded as unknown, never inferred from snapshots. No production prompt/controller, serving settings or request budget changed.
