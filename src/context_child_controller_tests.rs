@@ -17,6 +17,12 @@ fn remembered(messages: &[Value]) -> usize {
         .iter()
         .filter_map(|m| serde_json::from_str::<Value>(m["content"].as_str().unwrap_or("")).ok())
         .filter_map(|v| {
+            if let Some(receipts) = v
+                .pointer("/host_progress/tool_exchanges")
+                .and_then(Value::as_array)
+            {
+                return Some(receipts.len());
+            }
             v.pointer("/model_authored_memory/completed_work/0")
                 .and_then(Value::as_str)
                 .and_then(|v| v.strip_prefix("Reads completed: "))
@@ -25,6 +31,10 @@ fn remembered(messages: &[Value]) -> usize {
         .sum()
 }
 fn respond(messages: &[Value]) -> std::result::Result<String, String> {
+    if let Some(reply) = crate::context_evidence::scripted_quotes(messages) {
+        return Ok(reply);
+    }
+
     if is_memory(messages) {
         let packet: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
         let sources = packet["closed_exchanges"].as_array().unwrap();

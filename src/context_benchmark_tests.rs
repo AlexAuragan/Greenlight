@@ -8,6 +8,10 @@ fn memory(messages: &[Value]) -> bool {
         .starts_with("Create a bounded memory")
 }
 fn respond(messages: &[Value]) -> std::result::Result<String, String> {
+    if let Some(reply) = crate::context_evidence::scripted_quotes(messages) {
+        return Ok(reply);
+    }
+
     if memory(messages) {
         let packet: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
         let sources = packet["closed_exchanges"].as_array().unwrap();
@@ -47,6 +51,10 @@ fn respond(messages: &[Value]) -> std::result::Result<String, String> {
     for message in messages {
         if let Ok(value) = serde_json::from_str::<Value>(message["content"].as_str().unwrap_or(""))
         {
+            reads += value
+                .pointer("/host_progress/tool_exchanges")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
             if let Some(count) = value
                 .pointer("/model_authored_memory/completed_work/0")
                 .and_then(Value::as_str)

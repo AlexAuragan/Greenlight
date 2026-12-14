@@ -70,7 +70,7 @@ impl Fixture {
             original.push(
                 json!({"role":"assistant","content":"action: tool\ntool: read\npath: source.txt"}),
             );
-            original.push(json!({"role":"user","content":"Tool returned evidence\n".repeat(if large { 1500 } else { 150 })}));
+            original.push(json!({"role":"user","content":"read returned:\nTool returned evidence\n".repeat(if large { 1500 } else { 150 })}));
             transcript.complete(&original, start).unwrap();
         }
         let mut state = crate::child_agent::State::default();
@@ -160,13 +160,16 @@ impl Fixture {
             .unwrap()
             .0;
         let p = engine.store.context_plan(&s, Some(plan)).unwrap();
-        let memory = crate::context_memory::Memory {
-            goal_context: "Read honestly".into(),
-            completed_work: vec!["Earlier tools returned evidence".into()],
-            findings: vec![],
-            failures: vec![],
-            open_questions: vec!["No tests run".into()],
-            citations: vec![p.messages[2].clone()],
+        let memory = crate::context_evidence::Extracted {
+            quotes: vec![crate::context_evidence::Quote {
+                message_hash: p.messages[3].clone(),
+                quote: original[3]["content"]
+                    .as_str()
+                    .unwrap()
+                    .chars()
+                    .take(160)
+                    .collect(),
+            }],
         };
         let script = Arc::new(Mutex::new(Script {
             responses: vec![Ok(serde_json::to_string(&memory).unwrap())].into(),
@@ -234,7 +237,7 @@ async fn child_candidate_is_read_only_and_projection_roundtrips_with_exact_phase
         f.source.id
     );
     let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
-    assert_eq!(candidate.schema_version, 6);
+    assert_eq!(candidate.schema_version, 8);
     for variant in 0..3 {
         let mut corrupt = candidate.clone();
         match variant {
@@ -602,7 +605,7 @@ async fn bounded_child_prefix_binds_both_phase_forms_and_preserves_sibling_and_s
     let f = Fixture::sized(false, true);
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
-    assert_eq!(candidate.schema_version, 6);
+    assert_eq!(candidate.schema_version, 8);
     let selected = candidate.selection.as_ref().unwrap();
     assert!(!selected.is_empty() && selected.len() < 6);
     let frame = f.frame(&id);
@@ -627,12 +630,27 @@ async fn bounded_child_prefix_binds_both_phase_forms_and_preserves_sibling_and_s
 
 #[tokio::test]
 async fn old_child_memory_versions_remain_reopenable_after_scoped_prompt_upgrade() {
-    for large in [false, true] {
+    for (large, contract) in [
+        (false, crate::context_memory::Contract::Legacy),
+        (true, crate::context_memory::Contract::Legacy),
+        (false, crate::context_memory::Contract::Selected),
+        (true, crate::context_memory::Contract::Selected),
+    ] {
         let f = Fixture::sized(false, large);
-        let id = crate::context_memory::tests::legacy_candidate(&f.engine, &f.s, f.plan).await;
+        let id =
+            crate::context_memory::tests::historical_candidate(&f.engine, &f.s, f.plan, contract)
+                .await;
         let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
-        assert_eq!(candidate.schema_version, if large { 4 } else { 2 });
-        assert!(candidate.prompt_version.is_none());
+        assert_eq!(
+            candidate.schema_version,
+            if contract == crate::context_memory::Contract::Selected {
+                6
+            } else if large {
+                4
+            } else {
+                2
+            }
+        );
         let cp = f.publish(f.frame(&id)).unwrap();
         Store::open(f.root.path())
             .unwrap()

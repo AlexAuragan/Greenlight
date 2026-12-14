@@ -1,5 +1,10 @@
 # Validation
 
+## GL-022 exact quotation memory and host progress — 2026-12-14
+
+**880 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Five added tests cover exact quotation rejection (including foreign hashes, invented prose and unknown narrative fields), Unicode/whitespace fidelity, host wrapper outcomes, cutoff-scoped artifact registration, deterministic receipt tampering and unchanged checkpoints after unsupported narrative output. Historical root/child schemas 1–6 remain inspectable/reopenable; current integration tests use schemas 7/8 and verify selected receipts do not duplicate retained work. Live Qwen retention and performance remain unverified for prompt 3; run the documented opt-in comparison on the user machine. No default trigger or budget change.
+
+
 ## GL-022 live-probe recovery and partial-history contract — 2026-12-14
 
 **875 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Six new tests cover root recovery from rejected artifact/finish batches using actual registration state, bounded premature finish with prior-attempt artifacts excluded, child batch rejection without repeated reads or phantom draft registration, optional empty question lists with explicit selected-history scope, and inspection/publication/reopening of all four historical memory candidate formats. Existing missing-artifact detector/routing tests now exercise bounded recovery before the same detector is invoked once. Feedback-size assertions account for the added host state while still rejecting full prompt repetition and undeclared tool advertising.

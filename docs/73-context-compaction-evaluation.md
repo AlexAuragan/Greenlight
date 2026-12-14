@@ -79,3 +79,11 @@ The traces confirmed that repair feedback reached the model. New feedback now st
 Memory prompt version 2 explicitly describes its selected historical subset and forbids treating omitted activity as failed/pending work. It allows empty question lists rather than requiring speculative questions. Candidates now record prompt version 2 with schema 5/6; earlier versions retain exact legacy inspection. The report's `verified` memory flag remains compatible but is explicitly qualified as provenance/reconstruction, not semantic truth.
 
 Rerun the same one-repetition command after pulling the recovery changes; it creates a fresh directory. Compare whether actual artifacts are registered and whether repeated reads/invalid batches stop. No budget or acceptance criterion was relaxed, and the changes still need live confirmation.
+
+## Second live probe and structural correction — 2026-12-14
+
+The second user-machine probe completed all four workflows and retained the exact audit labels. Root-on reread the first evidence source after compaction, so its work sequence is not comparable. Child-off/on retained the same four-read sequence, but the v2 child memory claimed all reads and report registration from a selected prefix containing only the first read. Completion and provenance checks did not establish semantic correctness.
+
+Child total input fell from 17,569 to 16,033 tokens (8.7%), while known uncached input rose from 5,699 to 6,416; cached input fell from 11,870 to 9,617. Output rose from 271 to 710 (439 compactor tokens), dispatches from 8 to 9, and elapsed time from 28.594 s to 55.808 s. This single synthetic pair establishes no cost or latency benefit.
+
+The next implementation uses exact source quotations with separate host receipts/registration (prompt 3, schemas 7/8). Unsupported narrative progress cannot be accepted as memory. The original run's semantic defect remains recorded; rerun the same one-repetition command after pulling the fix and inspect report plus traces. Do not enable a default trigger from these results.

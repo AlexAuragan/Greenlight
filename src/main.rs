@@ -28,6 +28,7 @@ mod context_child;
 mod context_child_controller;
 mod context_child_projection;
 mod context_controller;
+mod context_evidence;
 mod context_measurement;
 mod context_memory;
 mod context_plan;

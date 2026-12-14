@@ -1,5 +1,10 @@
 # Code review
 
+## GL-022 grounded extraction and host state — 2026-12-14
+
+A shared evidence module validates exact quoted substrings and reconstructs bounded progress independently of model output. Selected terminal tool-result wrappers determine returned/failed receipts; source prose cannot change outcomes or register artifacts. Registration snapshots are attempt/cutoff scoped or child-draft scoped. Inspection recomputes this state before accepting a projection. Narrative schemas 1–6 retain their historical contracts; new generation requires prompt 3 and schemas 7/8. Original context remains the safe fallback. Exact quotes still need live semantic review; source claims are not verification. No default trigger, repeat depth or budget change is included.
+
+
 ## GL-022 live-probe recovery and selected-history memory — 2026-12-14
 
 User traces show correct facts in rejected artifact/finish batches, generic repair followed by false registration claims, and repeated child reads after rejection. Shared feedback now states that all actions/artifacts in a rejected response had no effects while earlier accepted results remain, and derives registered/pending output status from the current host attempt/draft. Root premature finish is validated before productive-turn recovery resets, shares bounded correction, and falls back to the existing missing-artifact deviation/detector path after exhaustion. The late verification/output guard remains in place. No rejected batch is split or auto-executed.
