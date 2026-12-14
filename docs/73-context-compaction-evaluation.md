@@ -76,7 +76,7 @@ The first `qwen3.5:9b` probe used an observed 32,768-token serving window; recor
 
 The traces confirmed that repair feedback reached the model. New feedback now states that the entire response was rejected and no artifact was stored by it, preserves prior accepted work, and reports authoritative registered/pending outputs. Root premature finish receives bounded correction before the existing missing-artifact deviation route is used. No batched action is auto-executed.
 
-Memory prompt version 2 explicitly describes its selected historical subset and forbids treating omitted activity as failed/pending work. It allows empty question lists rather than requiring speculative questions. Candidates now record prompt version 2 with schema 5/6; earlier versions retain exact legacy inspection. The report's `verified` memory flag remains compatible but is explicitly qualified as provenance/reconstruction, not semantic truth.
+Memory prompt version 2 explicitly describes its selected historical subset and forbids treating omitted activity as failed/pending work. It allows empty question lists rather than requiring speculative questions. That generation recorded prompt version 2 with schema 5/6; earlier versions retain exact legacy inspection. The report's `verified` memory flag remains compatible but is explicitly qualified as provenance/reconstruction, not semantic truth.
 
 Rerun the same one-repetition command after pulling the recovery changes; it creates a fresh directory. Compare whether actual artifacts are registered and whether repeated reads/invalid batches stop. No budget or acceptance criterion was relaxed, and the changes still need live confirmation.
 
@@ -86,4 +86,10 @@ The second user-machine probe completed all four workflows and retained the exac
 
 Child total input fell from 17,569 to 16,033 tokens (8.7%), while known uncached input rose from 5,699 to 6,416; cached input fell from 11,870 to 9,617. Output rose from 271 to 710 (439 compactor tokens), dispatches from 8 to 9, and elapsed time from 28.594 s to 55.808 s. This single synthetic pair establishes no cost or latency benefit.
 
-The next implementation uses exact source quotations with separate host receipts/registration (prompt 3, schemas 7/8). Unsupported narrative progress cannot be accepted as memory. The original run's semantic defect remains recorded; rerun the same one-repetition command after pulling the fix and inspect report plus traces. Do not enable a default trigger from these results.
+The subsequent prompt-3 implementation used exact source quotations with separate host receipts/registration (prompt 3, schemas 7/8). Unsupported narrative progress cannot be accepted as memory. The original run's semantic defect remains recorded; rerun the same one-repetition command after pulling the fix and inspect report plus traces. Do not enable a default trigger from these results.
+
+## Prompt-3 live result and prompt-4 trial — 2026-12-14
+
+Both enabled cases in the next user-machine probe dispatched a compactor but activated zero links. Both outputs quoted the first source's ticket/window/boundary correctly, then falsely cited `missing: unavailable`, `verification: not run` and `literal: violet-keep-1` from the goal as source quotations. The supplied hashes were correct; exact-text validation rejected those three absent strings. Root inference took 41.464 seconds and child 60.448 seconds. Original-input fallback allowed all four cases to complete with matching reads and exact labels; neither pair is an effective-compaction comparison.
+
+Prompt 4 now trials the user-proposed short bullet extraction approach, permitting paraphrases and removing JSON/hash copying from the inference task. The host still preserves exact provenance and scoped progress separately. Pull the change and run the same one-repetition command; inspect activation first, then extracts versus source, literal retention and all-purpose usage/timing. Shape validation is not factual validation. No default-policy or performance acceptance is claimed.

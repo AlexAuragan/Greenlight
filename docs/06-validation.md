@@ -1,5 +1,10 @@
 # Validation
 
+## GL-022 short bullet extraction trial — 2026-12-14
+
+**883 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Three added tests check plain bullet parsing/bounds, the task/source-only prompt without hashes or action chains, and historical root exact-quotation inspection/publication. Existing child history coverage now also reopens schema-8 candidates, including partial selections. Current root/child controller, source selection, receipt tampering, malformed-output fallback and exact retry/reopen checks pass with schemas 9/10. The live Qwen trial is pending: shape/provenance checks do not prove semantic accuracy or performance.
+
+
 ## GL-022 exact quotation memory and host progress — 2026-12-14
 
 **880 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Five added tests cover exact quotation rejection (including foreign hashes, invented prose and unknown narrative fields), Unicode/whitespace fidelity, host wrapper outcomes, cutoff-scoped artifact registration, deterministic receipt tampering and unchanged checkpoints after unsupported narrative output. Historical root/child schemas 1–6 remain inspectable/reopenable; current integration tests use schemas 7/8 and verify selected receipts do not duplicate retained work. Live Qwen retention and performance remain unverified for prompt 3; run the documented opt-in comparison on the user machine. No default trigger or budget change.

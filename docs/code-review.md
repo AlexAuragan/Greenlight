@@ -1,5 +1,10 @@
 # Code review
 
+## GL-022 short bullet extraction trial — 2026-12-14
+
+The new contract uses plain task/source input and bounded bullet text, avoiding strict JSON/hash reproduction in the compactor. It preserves raw output verbatim and labels paraphrases as untrusted model-authored context; host receipts remain independently reconstructed. Prompt 4 and schemas 9/10 prevent rewriting historical schema 1–8 contracts. No semantic-verification claim, default activation, retry behavior or budget change is introduced. Root/child source selection, digest reconstruction, stop/drift guards and exact checkpoint replay remain shared with earlier formats.
+
+
 ## GL-022 grounded extraction and host state — 2026-12-14
 
 A shared evidence module validates exact quoted substrings and reconstructs bounded progress independently of model output. Selected terminal tool-result wrappers determine returned/failed receipts; source prose cannot change outcomes or register artifacts. Registration snapshots are attempt/cutoff scoped or child-draft scoped. Inspection recomputes this state before accepting a projection. Narrative schemas 1–6 retain their historical contracts; new generation requires prompt 3 and schemas 7/8. Original context remains the safe fallback. Exact quotes still need live semantic review; source claims are not verification. No default trigger, repeat depth or budget change is included.

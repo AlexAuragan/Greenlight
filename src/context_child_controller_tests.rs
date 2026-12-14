@@ -11,6 +11,7 @@ fn is_memory(messages: &[Value]) -> bool {
         .as_str()
         .unwrap_or("")
         .starts_with("Create a bounded memory")
+        || messages[0]["content"] == crate::context_evidence::BULLET_SYSTEM
 }
 fn remembered(messages: &[Value]) -> usize {
     messages
@@ -31,7 +32,7 @@ fn remembered(messages: &[Value]) -> usize {
         .sum()
 }
 fn respond(messages: &[Value]) -> std::result::Result<String, String> {
-    if let Some(reply) = crate::context_evidence::scripted_quotes(messages) {
+    if let Some(reply) = crate::context_evidence::scripted_extracts(messages) {
         return Ok(reply);
     }
 

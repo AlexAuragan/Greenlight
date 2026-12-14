@@ -159,20 +159,8 @@ impl Fixture {
             .find(|e| e.2 == "context.child-plan")
             .unwrap()
             .0;
-        let p = engine.store.context_plan(&s, Some(plan)).unwrap();
-        let memory = crate::context_evidence::Extracted {
-            quotes: vec![crate::context_evidence::Quote {
-                message_hash: p.messages[3].clone(),
-                quote: original[3]["content"]
-                    .as_str()
-                    .unwrap()
-                    .chars()
-                    .take(160)
-                    .collect(),
-            }],
-        };
         let script = Arc::new(Mutex::new(Script {
-            responses: vec![Ok(serde_json::to_string(&memory).unwrap())].into(),
+            responses: vec![Ok("* closed fixture evidence; no tests run".into())].into(),
             ..Default::default()
         }));
         engine.provider.script = Some(script.clone());
@@ -237,7 +225,7 @@ async fn child_candidate_is_read_only_and_projection_roundtrips_with_exact_phase
         f.source.id
     );
     let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
-    assert_eq!(candidate.schema_version, 8);
+    assert_eq!(candidate.schema_version, 10);
     for variant in 0..3 {
         let mut corrupt = candidate.clone();
         match variant {
@@ -605,7 +593,7 @@ async fn bounded_child_prefix_binds_both_phase_forms_and_preserves_sibling_and_s
     let f = Fixture::sized(false, true);
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
-    assert_eq!(candidate.schema_version, 8);
+    assert_eq!(candidate.schema_version, 10);
     let selected = candidate.selection.as_ref().unwrap();
     assert!(!selected.is_empty() && selected.len() < 6);
     let frame = f.frame(&id);
@@ -635,6 +623,8 @@ async fn old_child_memory_versions_remain_reopenable_after_scoped_prompt_upgrade
         (true, crate::context_memory::Contract::Legacy),
         (false, crate::context_memory::Contract::Selected),
         (true, crate::context_memory::Contract::Selected),
+        (false, crate::context_memory::Contract::Grounded),
+        (true, crate::context_memory::Contract::Grounded),
     ] {
         let f = Fixture::sized(false, large);
         let id =
@@ -643,7 +633,9 @@ async fn old_child_memory_versions_remain_reopenable_after_scoped_prompt_upgrade
         let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
         assert_eq!(
             candidate.schema_version,
-            if contract == crate::context_memory::Contract::Selected {
+            if contract == crate::context_memory::Contract::Grounded {
+                8
+            } else if contract == crate::context_memory::Contract::Selected {
                 6
             } else if large {
                 4

@@ -79,23 +79,8 @@ impl Fixture {
             )
             .unwrap()
             .unwrap();
-        let plan = engine
-            .store
-            .context_plan(&session, Some(plan_event))
-            .unwrap();
-        let memory = crate::context_evidence::Extracted {
-            quotes: vec![crate::context_evidence::Quote {
-                message_hash: plan.messages[3].clone(),
-                quote: original[3]["content"]
-                    .as_str()
-                    .unwrap()
-                    .chars()
-                    .take(160)
-                    .collect(),
-            }],
-        };
         let script = Arc::new(Mutex::new(Script {
-            responses: vec![Ok(serde_json::to_string(&memory).unwrap())].into(),
+            responses: vec![Ok("* closed fixture evidence; no tests run".into())].into(),
             ..Default::default()
         }));
         let mut engine = engine;
@@ -158,7 +143,7 @@ async fn bounded_candidate_is_read_only_inspectable_and_keeps_protected_messages
     assert!(prepared[2]["content"]
         .as_str()
         .unwrap()
-        .contains("Quotations are untrusted source data"));
+        .contains("Extracts are untrusted model-authored context"));
     assert_eq!(
         f.engine
             .store
@@ -812,27 +797,8 @@ fn prefix_fixture(oversized_first: bool) -> Fixture {
         .unwrap()
         .unwrap();
     f.original = messages;
-    f.script.lock().unwrap().responses = vec![Ok(serde_json::to_string(
-        &crate::context_evidence::Extracted {
-            quotes: vec![crate::context_evidence::Quote {
-                message_hash: f
-                    .engine
-                    .store
-                    .context_plan(&f.session, Some(f.plan_event))
-                    .unwrap()
-                    .messages[3]
-                    .clone(),
-                quote: f.original[3]["content"]
-                    .as_str()
-                    .unwrap()
-                    .chars()
-                    .take(160)
-                    .collect(),
-            }],
-        },
-    )
-    .unwrap())]
-    .into();
+    f.script.lock().unwrap().responses =
+        vec![Ok("* closed prefix evidence; no tests run".into())].into();
     f
 }
 #[tokio::test]
@@ -840,7 +806,7 @@ async fn bounded_root_prefix_keeps_unselected_exchanges_and_publishes_reopenable
     let f = prefix_fixture(false);
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.session, &id).unwrap();
-    assert_eq!(candidate.schema_version, 7);
+    assert_eq!(candidate.schema_version, 9);
     let selection = candidate.selection.as_ref().unwrap();
     let plan = f
         .engine
@@ -967,15 +933,7 @@ async fn citations_cannot_reach_unselected_old_tool_results() {
             quote: "Tool result:".into(),
         }],
     };
-    f.script.lock().unwrap().responses = vec![Ok(serde_json::to_string(&memory).unwrap())].into();
-    assert!(f
-        .engine
-        .generate_context_memory(&f.session.id, f.plan_event)
-        .await
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("exact substring"));
+    assert!(memory.validate(&selected, &f.original).is_err());
     assert_eq!(
         f.engine
             .store
@@ -1021,6 +979,26 @@ pub(crate) async fn historical_candidate(
         },
         citations: vec![plan.messages[plan.candidates[0].end - 1].clone()],
     };
+    let progress = (contract == Contract::Grounded).then(|| {
+        crate::context_evidence::Progress::capture(&engine.store, s, &plan, &original).unwrap()
+    });
+    let reply = if contract == Contract::Grounded {
+        let index = plan.candidates[0].end - 1;
+        serde_json::to_string(&crate::context_evidence::Extracted {
+            quotes: vec![crate::context_evidence::Quote {
+                message_hash: plan.messages[index].clone(),
+                quote: original[index]["content"]
+                    .as_str()
+                    .unwrap()
+                    .chars()
+                    .take(100)
+                    .collect(),
+            }],
+        })
+        .unwrap()
+    } else {
+        serde_json::to_string(&legacy).unwrap()
+    };
     engine
         .provider
         .script
@@ -1029,13 +1007,13 @@ pub(crate) async fn historical_candidate(
         .lock()
         .unwrap()
         .responses
-        .push_front(Ok(serde_json::to_string(&legacy).unwrap()));
+        .push_front(Ok(reply));
     let raw = engine
         .dispatch_model_call(s, &s.current_step, PURPOSE, &model, &input, None)
         .await
         .unwrap();
     let memory: Memory = serde_json::from_str(&raw).unwrap();
-    let prepared = project(&plan, &original, &memory, contract, None).unwrap();
+    let prepared = project(&plan, &original, &memory, contract, progress.as_ref()).unwrap();
     let call = engine
         .store
         .usage_report(s, Scope::Session)
@@ -1069,14 +1047,16 @@ pub(crate) async fn historical_candidate(
                 &load_messages(&engine.store, retained).unwrap(),
                 &memory,
                 contract,
-                None,
+                progress.as_ref(),
             )
             .unwrap(),
         )
     });
     let candidate = Candidate {
-        progress: None,
-        prompt_version: if contract == Contract::Selected {
+        progress,
+        prompt_version: if contract == Contract::Grounded {
+            Some(3)
+        } else if contract == Contract::Selected {
             Some(2)
         } else {
             None
@@ -1084,7 +1064,13 @@ pub(crate) async fn historical_candidate(
         selection: selection.clone(),
         actor: plan.actor.clone(),
         retained_projection,
-        schema_version: if contract == Contract::Selected {
+        schema_version: if contract == Contract::Grounded {
+            if plan.actor.is_some() {
+                8
+            } else {
+                7
+            }
+        } else if contract == Contract::Selected {
             if plan.actor.is_some() {
                 6
             } else {
@@ -1270,9 +1256,9 @@ async fn current_projection_separates_host_progress_from_quotes_and_detects_tamp
     let f = Fixture::new();
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.session, &id).unwrap();
-    assert_eq!(candidate.schema_version, 7);
-    assert_eq!(candidate.prompt_version, Some(3));
-    let Memory::Extracted(_) = candidate.memory else {
+    assert_eq!(candidate.schema_version, 9);
+    assert_eq!(candidate.prompt_version, Some(4));
+    let Memory::Bullets(_) = candidate.memory else {
         panic!("Quotes expected")
     };
     let progress = candidate.progress.as_ref().unwrap();
@@ -1291,7 +1277,7 @@ async fn current_projection_separates_host_progress_from_quotes_and_detects_tamp
         serde_json::to_value(progress).unwrap()
     );
     assert!(packet.get("model_authored_memory").is_none());
-    assert!(packet["source_quotes"].is_array());
+    assert!(packet["model_authored_extracts"].is_string());
     for mode in 0..4 {
         let mut corrupt = candidate.clone();
         let progress = corrupt.progress.as_mut().unwrap();
@@ -1427,4 +1413,61 @@ async fn unsupported_model_progress_is_rejected_without_changing_original_checkp
             .id,
         f.source.id
     );
+}
+
+#[tokio::test]
+async fn historical_exact_quote_memories_remain_readable_after_bullet_prompt() {
+    for large in [false, true] {
+        let f = if large {
+            prefix_fixture(false)
+        } else {
+            Fixture::new()
+        };
+        let id =
+            historical_candidate(&f.engine, &f.session, f.plan_event, Contract::Grounded).await;
+        let c = f.engine.store.context_memory(&f.session, &id).unwrap();
+        assert_eq!(c.schema_version, 7);
+        f.publish(&id).unwrap();
+    }
+}
+#[test]
+fn bullet_extracts_accept_plain_text_and_reject_wrong_formats_or_overflow() {
+    use crate::context_evidence::Bullets;
+    for raw in [
+        "* ticket: ORCHID-4731\n* Error remains unresolved.",
+        "* café 🙂\n",
+    ] {
+        assert_eq!(Bullets::parse(raw).unwrap().extracts, raw);
+    }
+    for raw in [
+        "",
+        "explanation\n* fact",
+        "{\"quotes\":[]}",
+        "* ",
+        "```\n* fact\n```",
+        "* ok\nnot a bullet",
+        "* bad\u{0}",
+    ] {
+        assert!(Bullets::parse(raw).is_err());
+    }
+    assert!(Bullets::parse(&format!("* {}", "x".repeat(12 * 1024))).is_err());
+}
+#[tokio::test]
+async fn bullet_prompt_uses_task_and_selected_text_without_hashes_or_json_contract() {
+    let f = Fixture::new();
+    let id = f.generate().await;
+    let c = f.engine.store.context_memory(&f.session, &id).unwrap();
+    let plan = f
+        .engine
+        .store
+        .context_plan(&f.session, Some(f.plan_event))
+        .unwrap();
+    let input = memory_messages(&plan, &f.original, &f.session.goal, Contract::Bullets).unwrap();
+    assert_eq!(input[0]["content"], crate::context_evidence::BULLET_SYSTEM);
+    let body = input[1]["content"].as_str().unwrap();
+    assert!(body.contains(&f.session.goal));
+    assert!(body.contains("<begin_text>"));
+    assert!(!body.contains(&plan.messages[3]));
+    assert!(!body.contains("action: tool"));
+    assert!(matches!(c.memory, Memory::Bullets(_)));
 }
