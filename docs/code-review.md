@@ -1,5 +1,10 @@
 # Code review
 
+## MCP-1 offline contracts and inspection — 2026-12-15
+
+One offline module separates user-owned registry bindings from project alias requests. Anchored bounded loads and strict typed configuration reject duplicate/unsafe registrations; credential references remain names, never resolved values. `mcp-inspect` bypasses project dotenv and constructs no Engine/store/client transport. Namespaced action parsing preserves bounded JSON argument types and rejects duplicate/deep/tagged/nonfinite values and mixed native fields. Workflow enablement and tool dispatch explicitly fail while execution is unimplemented. Existing native actions omit the absent arguments field; no provider/model behavior or tool grant state is added. Candidate SDK/schema release manifests meet the declared MSRV, with transitive compilation and transport semantics deferred to MCP-2 before adding dependencies. Tests assert zero connections against a fake endpoint; session/project tool grants across arguments remain the MCP-3 policy.
+
+
 ## MCP grant scope revised by user decision — 2026-12-15
 
 The MCP proposal now grants a selected server/tool across schema-valid arguments, with once, workflow-session and persistent project choices. Reusable grants do not contain argument digests; individual pending decisions, audit records and recovery intents still preserve exact arguments. Session/project grants follow private persistence, isolation, revocation and explicit-deny precedence; endpoint/selected-tool definition changes invalidate them, unrelated catalog changes do not. This replaces the earlier exact-argument/process-only restriction without expanding workflow tool scope or permitting uncertain-call replay. Updated delivery acceptance and the OpenCode comparison consistently. Documentation only; MCP runtime remains unimplemented.

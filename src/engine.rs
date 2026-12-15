@@ -1406,6 +1406,7 @@ impl Engine {
                 let action = crate::tools::AgentAction {
                     action: "tool".into(),
                     activity_title: None,
+                    arguments: None,
                     tool: Some("shell".into()),
                     input: Some(cmd.into()),
                     path: None,

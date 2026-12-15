@@ -1,5 +1,10 @@
 # Validation
 
+## MCP-1 offline trust and action contracts — 2026-12-15
+
+**905 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Eight new tests cover explicit alias resolution and name-only credential metadata, duplicate/unsafe registrations, HTTPS/header/timeout/anchored-file bounds, project-only alias requests, typed argument/native serialization compatibility, duplicate/deep/tagged/nonfinite/oversized argument rejection, zero fake-endpoint connections during offline inspection/refused dispatch, and blocked workflow/child enablement. Existing context/history/provider tests pass with absent MCP/argument fields omitted. This slice does not resolve credentials, connect servers, execute tools or grant permission. SDK/schema candidates were checked against published manifests only; transitive build/transport/schema validation remains MCP-2. A built-CLI smoke resolved aliases with an unset credential and malformed project dotenv, created no project state, and rejected an unregistered alias without fallback.
+
+
 ## GL-022 bounded literal project-content search — 2026-12-14
 
 **897 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Seven new tests cover literal/case-sensitive matching and exact CRLF lines/hash freshness, private/generated/symlink/outside exclusions, oversized/non-text/long-line omissions, result and escaped-JSON output bounds, scan byte/file bounds and cancellation, existing read policy without shell, invalid/ambiguous query modes, and query retention in host receipts without changing historical absent-field serialization. The final regression run includes default reads, excerpts/discovery, root/child execution, saved requests and all historical context formats. No live model/API call, index/cache or external search service was introduced.

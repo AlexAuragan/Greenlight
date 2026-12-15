@@ -49,6 +49,7 @@ mod manager;
 mod manager_delivery;
 mod manager_inbox;
 mod markdown;
+mod mcp;
 mod model_budget;
 mod parallel_review;
 mod paths;
@@ -114,6 +115,8 @@ fn build_version() -> &'static str {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Validate requested MCP aliases against the user registry without connecting or loading project dotenv
+    McpInspect,
     /// Initialize project-local settings and bundled workflows without overwriting files
     Init,
     /// Validate a workflow and referenced step files
@@ -496,8 +499,13 @@ async fn main() -> Result<()> {
     }
     let cwd = std::env::current_dir()?;
     let root = project::resolve_root(cli.root.as_deref(), &cwd, matches!(command, Commands::Init))?;
-    project::load_environment(&root)?;
+    if !matches!(command, Commands::McpInspect) {
+        project::load_environment(&root)?;
+    }
     match command {
+        Commands::McpInspect => {
+            println!("{}", serde_json::to_string_pretty(&mcp::inspect(&root)?)?)
+        }
         Commands::Init => {
             println!("{}", project::init(&root)?);
         }

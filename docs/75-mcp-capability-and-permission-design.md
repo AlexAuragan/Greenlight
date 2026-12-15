@@ -1,6 +1,6 @@
 # Opt-in MCP tools — GL-022 design gate
 
-Recorded 2026-12-15. **Design only: no MCP server configuration, connection or execution is implemented by this document.** API-first model use does not determine MCP transport. The initial recommendation is a bounded remote HTTPS tools client; local subprocess servers require a separate isolation decision. Compaction quality/default-policy acceptance and optional indexing remain independent.
+Recorded 2026-12-15. **MCP-1 offline configuration, action contracts and inspection are implemented on the feature branch. Server connection, catalog/schema validation, grants and execution remain unimplemented; later sections are their design contract.** API-first model use does not determine MCP transport. The initial recommendation is a bounded remote HTTPS tools client; local subprocess servers require a separate isolation decision. Compaction quality/default-policy acceptance and optional indexing remain independent.
 
 ## User experience and scope
 
@@ -15,7 +15,7 @@ Initially defer stdio/process launch, local HTTP, legacy HTTP+SSE, OAuth browser
 1. **Operator registration:** a user-managed registry outside the checkout defines endpoint, credential source and exact local-to-server tool bindings. A checkout, model or server result cannot modify that registry or add a server. Registration alone does not grant tool execution.
 2. **Tool grants and call validation:** workflow scope, validated arguments, a live execution owner and either a current user decision or a matching session/project tool grant authorize a call. A grant covers the selected server/tool across arguments, not every tool on the server. A native `read: allow` or a shell grant never authorizes MCP calls. Server claims such as `readOnlyHint`, `idempotentHint` and `destructiveHint` are advisory data, not permission evidence.
 
-Proposed operator registry (new schema, not accepted config today):
+Operator registry (accepted by offline `mcp-inspect`; no server connection):
 
 ```yaml
 # $XDG_CONFIG_HOME/greenlight/mcp.yaml, falling back to ~/.config/greenlight/mcp.yaml
@@ -48,7 +48,7 @@ Bound pagination before materializing a catalog. Resolve only operator-selected 
 
 Freeze the enabled catalog for the run: server registry identity, negotiated version, external name, description, input schema and relevant metadata hashes. Include schemas/descriptions as labelled untrusted capability data in new model requests; do not promote server `instructions`, annotations or output into system instructions. Server `list_changed` notifications mark the catalog stale; refresh before another unsent call and require new approval if the selected server/tool identity changed. Disable an unavailable tool rather than silently remapping it. Frozen provider retries retain their exact prior messages, while actual tool dispatch still checks the current authorized binding.
 
-Proposed action (new syntax, not implemented today):
+Recognized action syntax (pure parsing only; runtime dispatch is blocked):
 
 ```yaml
 action: tool
@@ -128,7 +128,7 @@ Audit records link server registry/catalog identity, effective alias/external na
 3. **MCP-3 — guarded root execution and existing UX.** Bind workflow aliases, once/session/project tool grants, owner/budgets, durable intents, cancellation, uncertainty and exact history/dumps. Test before-send denial/stop/drift, effectful request sent once, duplicate/late results, failures with exact diagnostics, auth redaction, restart crash windows and no auto-resend. Test changed schema-valid arguments using the same grant, grant restart/revocation, project/session separation, deny precedence and invalidation on endpoint/tool-definition change; unrelated catalog changes must not invalidate an unchanged tool grant. Keep read-only/private child and verification/manager scopes unchanged.
 4. **MCP-4 — review and user-selected integration smoke test.** Use a disposable service/account with one query and one visible mutation, plus denial, timeout-after-effect and manual rerun. Inspect history and remote state; do not infer safety from `readOnlyHint`. Persistent project grants are part of MCP-3; revisit global/server-wide grants, children, stdio and broader content only after this baseline.
 
-Completing this design gate does not enable MCP or finish GL-022. Implement MCP-1 next; API summary-quality/default-policy and conditional indexing remain open. Local subprocess support must specify executable trust, startup authorization, credential/environment exposure, workspace/network isolation and process cleanup before implementation. Remote HTTPS was chosen to avoid silently starting a third-party host process, not because remote tools are sandboxed or automatically safe.
+Completing this design gate does not enable MCP execution or finish GL-022. MCP-1 offline contracts are implemented below; implement MCP-2 next; API summary-quality/default-policy and conditional indexing remain open. Local subprocess support must specify executable trust, startup authorization, credential/environment exposure, workspace/network isolation and process cleanup before implementation. Remote HTTPS was chosen to avoid silently starting a third-party host process, not because remote tools are sandboxed or automatically safe.
 
 ## Sources checked
 
@@ -172,3 +172,25 @@ Release-pinned sources:
 - [Permissions, defaults and saved approvals](https://github.com/anomalyco/opencode/blob/v2.5.1/services/site/src/docs/content/permissions.mdx).
 - [MCP tool adapter and permission assertion](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/mcp.ts): `permission.assert` uses the namespaced action, `resources: ["*"]`, and input metadata before calling MCP. Read-only/idempotent hints influence Code Mode repeatability, not this assertion.
 - [Tool-call dispatch and lost-reply handling](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/mcp/index.ts): `callTool` distinguishes lost/interrupted replies from reconnect handling and says the call may already have run.
+
+## MCP-1 delivery — offline contracts and inspection
+
+Implemented on `feat/ollama-local-test-kit`, unmerged, 2026-12-15. Keep the existing project provider settings and optionally add:
+
+```yaml
+mcp:
+  tools:
+    - mcp.issues.lookup
+```
+
+Run `greenlight mcp-inspect` from the project, or `greenlight --root /absolute/project mcp-inspect`. The command validates requested aliases against the user registry at `$XDG_CONFIG_HOME/greenlight/mcp.yaml` or `$HOME/.config/greenlight/mcp.yaml`. These host paths are resolved without loading project dotenv. With no requested aliases, the command returns `disabled` without reading a registry. Otherwise it returns `contracts_only`, `runtime_enabled: false`, explicit bindings, endpoint, credential **environment names** and timeout settings. It never resolves credential values, opens sockets, initializes a server, creates workflow state or changes grants. Missing registry/bindings are errors, never implicit registrations/fallbacks. Registry setup is currently a deliberate user file edit; a mutating registration CLI is not implemented.
+
+The registry loader uses descriptor-anchored regular-file reads, rejects symlinks, and bounds input to 64 KiB, 16 servers and 32 tool bindings per server. Aliases are 1–48 lowercase ASCII bytes, start with a letter, and thereafter permit letters/digits/underscore/hyphen. External tool names are exact nonblank identifiers up to 128 bytes; duplicate aliases/server entries/external bindings are rejected. Only `streamable_http` with HTTPS is accepted, without URL userinfo, query or fragment. URL query strings are intentionally unsupported in this initial contract; credentials belong in environment-backed auth. Auth must be explicit (`none`, `bearer_env`, or `env_headers`), header names are bounded and case-insensitively unique, reserved routing/transport/proxy headers are rejected, and inline secret values/templates are not accepted. Timeout defaults/ceilings match the table above.
+
+Project configuration accepts only a list of up to 16 unique `mcp.SERVER.TOOL` requests. Project URLs, processes, headers and credential declarations are rejected as unknown fields. At this stage any workflow attempting to enable an MCP tool fails before a model request with an actionable `mcp-inspect` diagnostic; child tool profiles remain unchanged. Root tool dispatch also explicitly refuses a parsed MCP action without contacting the server. No tools are advertised to a model solely because the inspector resolved a binding; actual server capabilities remain unknown.
+
+Action arguments must be an object. The parser preserves JSON types, bounds serialized/structural data to 16 KiB and nesting to 64, rejects duplicate keys, nonfinite numbers, YAML-specific tags and over-budget alias expansion, and refuses native fields on MCP calls or arguments on native calls. This is structural validation, **not validation against an actual server input schema**; that remains MCP-2. Native actions omit the new absent field when serialized, preserving existing stored requests. No argument-based grant matching or grant persistence is introduced in MCP-1; the once/session/project server/tool policy above remains the MCP-3 contract.
+
+Dependency decision: keep this configuration-only slice independent of MCP transport/schema runtime crates. Candidate exact versions for MCP-2 are [`rmcp = 3.14.0`](https://crates.io/crates/rmcp/3.14.0) and [`jsonschema = 0.66.1`](https://crates.io/crates/jsonschema/0.66.1). Their published crate manifests were inspected: declared MSRVs are Rust 1.88 and 1.85 respectively, below this project's 1.89 requirement. Select `default-features = false` for both. The SDK's default features include server support/macros; enable only client/Streamable HTTP/explicit TLS features. The schema crate's defaults enable HTTP/file reference retrieval; leave them disabled and reject external references. These are **not added to Cargo.toml/lock yet**: full transitive MSRV, negotiated protocol, bounded SSE, retries/cancellation and offline-reference behavior still need compile/fake-server verification before MCP-2 can be accepted. Published MSRV metadata is not transitive build proof.
+
+The offline tests use deterministic registry/action fixtures and a listening fake endpoint to assert that inspection/dispatch produce zero connections. Protocol-response/SSE fake servers belong to MCP-2, where the protocol client exists. No third-party service, credential or LLM call is used to validate MCP-1.

@@ -18,6 +18,12 @@ pub struct AgentAction {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub activity_title: Option<crate::activity_titles::Title>,
     pub tool: Option<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::mcp::arguments"
+    )]
+    pub arguments: Option<serde_json::Value>,
     pub input: Option<String>,
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -96,6 +102,18 @@ pub fn parse_action(text: &str) -> Result<AgentAction> {
         serde_yaml::from_str(yaml).context("model output must be a single YAML action")?;
     if !["tool", "artifact", "finish", "deviation"].contains(&action.action.as_str()) {
         return Err(ActionNameError::Action(action.action.clone()).into());
+    }
+    if action.action == "tool"
+        && action
+            .tool
+            .as_deref()
+            .is_some_and(|t| t.starts_with("mcp."))
+    {
+        crate::mcp::validate_call(&action)?;
+        return Ok(action);
+    }
+    if action.arguments.is_some() {
+        bail!("arguments applies only to namespaced MCP tool actions");
     }
     let required = |field: Option<&str>, name: &str| -> Result<()> {
         if field.is_none_or(|s| s.trim().is_empty()) {
@@ -677,6 +695,9 @@ impl Tools {
         journal: Option<(&crate::store::Store, &crate::store::Session, &str)>,
     ) -> Result<String> {
         let tool = action.tool.as_deref().context("missing tool")?;
+        if tool.starts_with("mcp.") {
+            bail!("MCP execution is not implemented; no server contacted");
+        }
         match tool {
             "prepare_check" => {
                 let (store, session, step) = journal

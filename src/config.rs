@@ -126,6 +126,8 @@ pub struct Notifications {
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<crate::mcp::Project>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_compaction: Option<crate::context_controller::Config>,
     #[serde(skip)]
     pub(crate) original_provider: Option<ProviderConfig>,
@@ -318,6 +320,9 @@ pub fn load_config(root: &Path) -> Result<Config> {
         )
         .with_context(|| format!("reading {}", path.display()))?;
     let mut cfg: Config = serde_yaml::from_str(&text)?;
+    if let Some(mcp) = &cfg.mcp {
+        mcp.validate()?;
+    }
     validate_provider(&cfg.provider)?;
     if cfg.provider_profiles.len() > 16 {
         bail!("At most 16 named provider profiles are supported");
@@ -754,6 +759,10 @@ pub(crate) fn load_workflow_inner(
         }
         let allowed = ["shell", "read", "write", "web", "check", "prepare_check"];
         for tool in step.tools.as_deref().unwrap_or(&[]) {
+            if tool.starts_with("mcp.") {
+                crate::mcp::tool_name(tool)?;
+                bail!("MCP execution is not implemented yet; use mcp-inspect for offline configuration validation");
+            }
             if !allowed.contains(&tool.as_str()) {
                 bail!("unknown tool {tool} in {name}");
             }
