@@ -6,7 +6,7 @@ Recorded 2026-12-15. **Design only: no MCP server configuration, connection or e
 
 A user explicitly registers a server and selects tools. A workflow lists the exact permitted tool aliases. The agent sees only those tools, their bounded input schemas and normal action syntax. A call opens the existing approval dialog with the destination, tool and arguments. Returned text becomes normal recorded tool evidence. The user should not have to operate protocol sessions, JSON-RPC IDs or transport controls.
 
-Initial scope: remote Streamable HTTP over HTTPS, tools discovery/calls, configured server-specific bearer authentication or explicitly unauthenticated servers, root coding workflows only. Use existing terminal/TUI approval, cancellation, history and conversation dumps. No runtime is enabled by merely loading a project. No implicit tool discovery through an LLM provider. Native read/write/shell/web/check permissions retain their existing meanings.
+Initial scope: remote Streamable HTTP over HTTPS, tools discovery/calls, configured server-specific bearer/API-key-header authentication or explicitly unauthenticated servers, root coding workflows only. Use existing terminal/TUI approval, cancellation, history and conversation dumps. No runtime is enabled by merely loading a project. No implicit tool discovery through an LLM provider. Native read/write/shell/web/check permissions retain their existing meanings.
 
 Initially defer stdio/process launch, local HTTP, legacy HTTP+SSE, OAuth browser login/token refresh, prompts/resources subscriptions, image/audio rendering, sampling, elicitation, server-initiated tools, dynamic roots and nested/child MCP execution. This is a declared interoperability subset, not a claim of full MCP support. Unsupported servers/capabilities get an actionable error. Native read-only child profiles do not acquire external tools.
 
@@ -29,6 +29,10 @@ servers:
       lookup: issue_get
       comment: issue_add_comment
 ```
+
+For header-auth services, `auth.env_headers` may map a reviewed header name to a trusted environment-variable name, for example `CONTEXT7_API_KEY: GREENLIGHT_CONTEXT7_API_KEY`. It is mutually exclusive with `bearer_env`. Only the user registry can define it; project files cannot supply header names/values or env bindings. No inline secrets, arbitrary interpolation templates or overrides for routing/hop-by-hop headers (`Host`, `Connection`, proxy headers, etc.). `auth: none` must be explicit where no credential is needed. A configured missing credential fails rather than falling back to anonymous access.
+
+Operator-only per-server timeout settings distinguish startup, catalog and calls. Proposed defaults are 30 seconds startup, 10 seconds catalog and 120 seconds per tool call; host ceilings are 60, 30 and 600 seconds respectively. Model/project arguments cannot raise them. A hard-coded 30-second tool timeout would make legitimate slow tools unnecessarily produce uncertain outcomes. Approval-wait time is separate from network execution deadlines.
 
 Server aliases and local tool aliases use a restricted ASCII grammar. The server's external tool names remain separate. Model-facing names such as `mcp.issues.lookup` cannot collide with native tools. Project configuration can request only registered aliases; it cannot supply URLs, executable commands, credential sources, header values or server defaults. Workflows enable exact aliases, not `mcp.*`. Denied/unknown aliases fail before any connection. The project's effective root tools must explicitly include the requested MCP alias; a generic MCP enable flag is insufficient.
 
@@ -71,7 +75,7 @@ Show a compact approval summary plus expandable exact arguments, including a cle
 - First slice accepts bounded text results. Unknown/nontext/resource-link blocks are recorded as unsupported metadata; never dereference embedded URLs/URIs, open paths, launch apps or auto-render them. Preserve bounded structured content as data for inspection, not a new tool capability. A result cannot modify approvals, registry, workflow scope or artifact registration.
 - Never accept server requests for model sampling, roots, elicitation or other undeclared capabilities. Reject them with a protocol error through the SDK; no nested model calls, filesystem reads, browser actions or extra approval flows.
 
-Proposed initial hard bounds, to be verified with fake servers before release:
+Proposed host bounds and timeout defaults, to be verified with fake servers before release:
 
 | Resource | Bound |
 | --- | ---: |
@@ -81,7 +85,8 @@ Proposed initial hard bounds, to be verified with fake servers before release:
 | Complete exposed catalog in prepared model input | 64 KiB, also subject to existing conversation limits |
 | One call result wire envelope / accepted text | 256 KiB / 32 KiB |
 | SSE events / one frame | 256 / 32 KiB |
-| Metadata request / tool request | 10 seconds / 30 seconds |
+| Startup / catalog / tool request defaults | 30 seconds / 10 seconds / 120 seconds |
+| Startup / catalog / tool request operator ceilings | 60 seconds / 30 seconds / 600 seconds |
 | Physical MCP calls per session, including branches | 100 |
 | Concurrent MCP tool calls in first slice | 1 |
 
@@ -120,3 +125,37 @@ Primary references read online for this proposal:
 - [Streamable HTTP and stdio transports](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/transports.mdx): JSON/SSE responses, sessions, reconnect and cancellation semantics. The specification recommends supporting stdio where possible; deferral here is a deliberate first-slice restriction.
 - [Lifecycle](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/lifecycle.mdx), [authorization](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/authorization.mdx), [cancellation](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/utilities/cancellation.mdx), and [roots](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/client/roots.mdx).
 - [Official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk): candidate client dependency; exact release, protocol behavior, budgets and MSRV are implementation gates, not assumed properties of an unpinned latest version.
+
+## OpenCode alignment review — 2026-12-15
+
+Compared with released **OpenCode v2.5.1**, published 2026-12-09, using version-pinned official documentation and source. Development HEAD was also inspected, but the claims below are supported by the release. This is a source review, not a penetration test or a claim that either project supplies a sandbox for remote tools.
+
+**Conclusion:** the basic architecture is compatible with the MCP approach used by OpenCode: register a server, discover/schema-bind tools, expose namespaced capabilities, enforce client-side permissions, invoke through a backend adapter, and record returned evidence. It is not feature parity or config-format compatibility. The server protocol, client feature coverage and local trust policy are different questions.
+
+| Area | OpenCode v2.5.1 | Greenlight proposal |
+| --- | --- | --- |
+| Registration | Project or global config; configured servers connect automatically unless disabled | Explicit user-owned registry; projects/workflows enable registered aliases; no project-controlled destination or process launch |
+| Transports | Local stdio and remote Streamable HTTP | HTTPS Streamable HTTP first; stdio and local HTTP require a separate isolation decision |
+| Authentication | OAuth/PKCE discovery and token refresh; server-specific header/env credentials also supported | Bearer or reviewed API-key-header/env credentials initially; no implicit auth fallback; OAuth deferred and therefore many servers initially unsupported |
+| Tool exposure | Namespaced tools; default Code Mode grouping, with direct tool exposure available | Explicit workflow aliases and bounded direct schemas; no added code-execution mode |
+| Permissions | Existing action/resource allow/ask/deny engine, wildcard rules and durable saved project approvals; MCP invocation uses resource `*` with arguments as metadata | Existing approval UI/backend, default ask, exact-argument once/process grants only; durable/broad MCP approval deferred |
+| Defaults | Documented base policy allows `*` unless overridden; specialized agents can restrict tools | No MCP authority inherited from native read/shell or a server annotation |
+| Server instructions | Included in model system instructions when the session can reach server tools | Omitted as system authority; bounded tool descriptions/results remain untrusted data |
+| Timeouts | Separately configurable startup/catalog/execution deadlines | Separately configurable operator deadlines with host caps; changed from the initial single short tool bound |
+| Catalog changes | Refreshes tool registry; supports retained listings/reconnection | Frozen identity for approval, bounded explicit refresh, no persistent catalog cache initially |
+| Lost reply | Explicitly reports possibly executed calls and does not repeat them | Same no-blind-replay principle; additionally records durable intent/unknown state across workflow restart |
+| Recovery | Handles reconnect/session-expiry and protocol-specific definition refresh separately from lost replies | Initial implementation may fail/pause more conservatively; safe metadata recovery must not resend a possibly executed tool call |
+| Additional capabilities | Prompts, resources, instructions, elicitation and other integrations | Tools-only first slice; unsupported callbacks return protocol errors, not hidden model/browser/file activity |
+
+Two concrete proposal corrections came from this review: **support environment-backed API-key headers as well as bearer auth**, and **make operator timeouts configurable by operation class**. A third implementation requirement is to verify the pinned Rust SDK's negotiated versions against current servers: OpenCode supports both legacy and the 2026-07-28 lifecycle. A 2025-11-25 reference document must not be mistaken for universal server compatibility.
+
+Keep the stricter trust/approval/uncertain-outcome boundaries as explicit Greenlight choices. Do not copy OpenCode's default allow policy or treat its Code Mode repeatability annotations as permission evidence. Equally, do not claim OpenCode blindly replays lost tool replies: its released `callTool` implementation specifically prevents that. Transport reconnect, safe metadata retry and effectful-call replay are not interchangeable.
+
+The global-only registry and exact-argument process grant introduce real convenience costs: per-project server definitions are not directly portable, and changing a query's arguments can require another approval. These are first-slice restrictions, not MCP requirements. Revisit project manifests with an explicit user trust/import step and operator-approved argument-scoped grants after observing actual use; no silent trust-on-load or broad auto-grant is proposed here. OAuth/stdio process support should be prioritized from the first user-selected service, rather than implemented speculatively alongside all other capabilities.
+
+Release-pinned sources:
+
+- [MCP configuration, transports, auth, instructions and capabilities](https://github.com/anomalyco/opencode/blob/v2.5.1/services/site/src/docs/content/mcp-servers.mdx).
+- [Permissions, defaults and saved approvals](https://github.com/anomalyco/opencode/blob/v2.5.1/services/site/src/docs/content/permissions.mdx).
+- [MCP tool adapter and permission assertion](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/tool/mcp.ts): `permission.assert` uses the namespaced action, `resources: ["*"]`, and input metadata before calling MCP. Read-only/idempotent hints influence Code Mode repeatability, not this assertion.
+- [Tool-call dispatch and lost-reply handling](https://github.com/anomalyco/opencode/blob/v2.5.1/packages/core/src/mcp/index.ts): `callTool` distinguishes lost/interrupted replies from reconnect handling and says the call may already have run.

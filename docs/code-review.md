@@ -1,5 +1,10 @@
 # Code review
 
+## MCP proposal comparison with OpenCode v2.5.1 — 2026-12-15
+
+Reviewed released MCP/permission documentation and the tool adapter/dispatch source. The proposal follows the same core discovery/schema/namespace/permission architecture but deliberately differs on registry trust, default approval and initial transport/capability coverage. OpenCode also avoids blind replay of lost tool replies; reconnect recovery is a separate concern. Corrected the proposed auth scope to include trusted environment-backed API-key headers and separated configurable operator timeouts from host caps. Added release-pinned evidence, interoperability limits and explicit UX costs of exact-argument grants/global registration. This is a documentation review, not implemented MCP runtime support or a security audit.
+
+
 ## GL-022 MCP design gate — 2026-12-15
 
 Recorded a tools-only remote HTTPS first-slice proposal with user-managed server trust, exact workflow aliases, untrusted catalogs/hints, schema validation and scoped per-call decisions. Native read grants cannot authorize external authority; remote effects cannot enter native Edits/revert. Recovery treats possibly sent requests as uncertain rather than replaying them, including the intent/send crash window. The adapter stays backend-owned and reuses current approval/history surfaces. Catalog/transport/result/time/budget bounds and credential redaction are explicit acceptance gates. No Rust/dependency/config/runtime changes or live MCP/model execution were made; implementation begins with MCP-1 pure contracts.
