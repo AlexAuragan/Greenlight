@@ -1,8 +1,13 @@
 # Code review
 
+## MCP grant scope revised by user decision — 2026-12-15
+
+The MCP proposal now grants a selected server/tool across schema-valid arguments, with once, workflow-session and persistent project choices. Reusable grants do not contain argument digests; individual pending decisions, audit records and recovery intents still preserve exact arguments. Session/project grants follow private persistence, isolation, revocation and explicit-deny precedence; endpoint/selected-tool definition changes invalidate them, unrelated catalog changes do not. This replaces the earlier exact-argument/process-only restriction without expanding workflow tool scope or permitting uncertain-call replay. Updated delivery acceptance and the OpenCode comparison consistently. Documentation only; MCP runtime remains unimplemented.
+
+
 ## MCP proposal comparison with OpenCode v2.5.1 — 2026-12-15
 
-Reviewed released MCP/permission documentation and the tool adapter/dispatch source. The proposal follows the same core discovery/schema/namespace/permission architecture but deliberately differs on registry trust, default approval and initial transport/capability coverage. OpenCode also avoids blind replay of lost tool replies; reconnect recovery is a separate concern. Corrected the proposed auth scope to include trusted environment-backed API-key headers and separated configurable operator timeouts from host caps. Added release-pinned evidence, interoperability limits and explicit UX costs of exact-argument grants/global registration. This is a documentation review, not implemented MCP runtime support or a security audit.
+Reviewed released MCP/permission documentation and the tool adapter/dispatch source. The proposal follows the same core discovery/schema/namespace/permission architecture but deliberately differs on registry trust, default approval and initial transport/capability coverage. OpenCode also avoids blind replay of lost tool replies; reconnect recovery is a separate concern. Corrected the proposed auth scope to include trusted environment-backed API-key headers and separated configurable operator timeouts from host caps. Added release-pinned evidence, interoperability limits and the then-proposed UX costs of exact-argument grants/global registration; the argument restriction was subsequently removed by user decision. This is a documentation review, not implemented MCP runtime support or a security audit.
 
 
 ## GL-022 MCP design gate — 2026-12-15

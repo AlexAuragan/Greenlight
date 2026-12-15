@@ -201,3 +201,8 @@ Create approval contexts only from the owning Store and active workflow attempt,
 ## GL-021 accepted bounded orchestration — 2026-12-11
 
 Merged the declared child runtime, scoped approvals/questions/guidance, durable continuation and private inline writers with CLI/TUI guarded imports into `master`. The [completion record](63-gl021-completion-plan.md) closes packages A–G against tested audit/writer examples and lifecycle/import acceptance. Preserve one parent project owner, constrained child adapters and explicit user selection of live imports. Dynamic graphs, reusable/nested writers, automatic merging and batch rollback are optional future expansions, not implied capabilities. Broader sandbox resources, UX profiling and approval provenance stay GL-023/025/026. Final review corrected a misleading no-child-tests completion claim; command results and verification remain separate evidence.
+
+
+## 2026-12-15 — MCP grants cover server/tool pairs across arguments
+
+User decision: do not whitelist each argument variation. The planned MCP choices are allow once, allow this tool for the workflow session, always allow this tool for the project, and deny. Session/project grants apply to one registered server/tool across schema-valid arguments; arguments remain visible and recorded. Destination/tool-definition changes require renewed review. Workflow scope, explicit denies, project/session separation and uncertain-outcome recovery remain enforced. This supersedes the earlier exact-argument/process-grant proposal; it does not enable MCP execution. See [the revised contract](75-mcp-capability-and-permission-design.md#permissions-and-effects).
