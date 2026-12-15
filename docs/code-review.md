@@ -1,5 +1,10 @@
 # Code review
 
+## GL-022 MCP design gate — 2026-12-15
+
+Recorded a tools-only remote HTTPS first-slice proposal with user-managed server trust, exact workflow aliases, untrusted catalogs/hints, schema validation and scoped per-call decisions. Native read grants cannot authorize external authority; remote effects cannot enter native Edits/revert. Recovery treats possibly sent requests as uncertain rather than replaying them, including the intent/send crash window. The adapter stays backend-owned and reuses current approval/history surfaces. Catalog/transport/result/time/budget bounds and credential redaction are explicit acceptance gates. No Rust/dependency/config/runtime changes or live MCP/model execution were made; implementation begins with MCP-1 pure contracts.
+
+
 ## GL-022 bounded native content search — 2026-12-14
 
 A distinct native-read query mode performs literal case-sensitive search without shell/regex/index dependencies. Shared query validation rejects ambiguous input/range modes; search reuses discovery exclusions, canonical project checks and descriptor-anchored files. Traversal counts excluded/unreadable entries, file attempts reserve bytes even on errors, and explicit limits/cancellation bound the work. Matching lines retain exact bytes and captured file hashes. Output pruning and unreadable/oversized/long-line omissions mark incompleteness; non-text exclusions have separate counters. Optional query receipt fields preserve historical serialization when absent. Existing root/read-agent profiles and read permissions remain authoritative; no new model call or provider behavior is introduced.

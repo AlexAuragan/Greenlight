@@ -1,12 +1,12 @@
 # Remaining work
 
-Updated 2026-12-14. This is the canonical open backlog; completed work is recorded in Git, the [decision log](docs/16-decision-log.md) and [runtime documentation](docs/README.md). IDs remain stable when priorities change. New findings use new IDs, rather than renumbering existing references.
+Updated 2026-12-15. This is the canonical open backlog; completed work is recorded in Git, the [decision log](docs/16-decision-log.md) and [runtime documentation](docs/README.md). IDs remain stable when priorities change. New findings use new IDs, rather than renumbering existing references.
 
 P0/P1 feature work, installer, TUI redesign and recovery improvements merged into master on 2026-11-19. This does not mean no defects remain. Implement one feature at a time, preserve audit evidence and distinguish model claims from recorded verification.
 
 ## Next: API-first provider and context work
 
-- [ ] **GL-022** — Provider flexibility, context compaction, bounded code retrieval/indexing and opt-in MCP tool integrations. First bounded slice: local Ollama OpenAI transport with explicit keyless authentication, optional reasoning effort and a prepared manual test project implemented on `feat/ollama-local-test-kit`, pending merge. Named provider selection/routing and observation-only context measurements are implemented on that branch; compaction/retrieval/MCP remain open.
+- [ ] **GL-022** — API-first provider routing, opt-in context compaction, bounded code retrieval/indexing and MCP integrations. Provider/model routing, context measurements, opt-in compaction controllers, file excerpts and literal search are implemented on `feat/ollama-local-test-kit`, pending merge. API summary-quality/default-policy acceptance, conditional indexing and MCP execution remain open. Local Ollama support/harness remains optional; further local tuning is deferred.
   - **Local-model protocol compatibility:** [review of the supplied qwen3.5:9b trace](docs/68-local-model-protocol-review.md).
     - [x] Child-scoped repair diagnostics implemented on `feat/ollama-local-test-kit`, unmerged (2026-12-12). Model-facing tool/action names and syntax examples follow the active read-only, private-writer or tool-free profile. Original parser errors and rejected output remain recorded; parsing/permissions are unchanged.
     - [x] Current-stage/output contract implemented on `feat/ollama-local-test-kit`, unmerged (2026-12-12). The local definition output is canonical in the packet and repair feedback; host export mappings/provenance stay separate. Legacy accepted aliases remain supported.
@@ -37,10 +37,14 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
     - [x] First bounded code-retrieval slice: optional native-read line ranges with exact UTF-8 bytes, requested/actual ranges, file SHA-256, 500-line/24KB excerpt bounds and existing project/read/file limits. Full reads and directory discovery remain compatible. [Contract and remaining work](docs/74-bounded-code-retrieval.md).
     - [x] Add bounded literal project-content search through native `read` + `query`, with shared project/read scope, traversal/read/output limits, exact matching lines/source hashes, explicit skipped/unreadable/truncated evidence and retained query receipts. No shell, index, cache or embedding dependency.
     - [ ] Assess indexing only if measured retrieval needs justify it; require freshness/invalidation and permission tests before enabling a cache. Excerpts/literal search establish the initial retrieval baseline, not a completed indexing feature.
-    - [ ] Design and implement opt-in MCP tool integrations separately, preserving enabled-tool profiles, permissions, audit evidence and resource budgets.
+    - [x] MCP capability/permission design gate documented: [trust layers, remote HTTPS first slice, exact-argument approval, bounded catalogs/results, uncertainty and delivery sequence](docs/75-mcp-capability-and-permission-design.md). No runtime/config support is enabled by this proposal.
+    - [ ] MCP-1: trusted user registry versus project alias requests, pure namespaced action/contracts, dependency/MSRV decision and deterministic fake-server fixtures; no connection/process launch on project load.
+    - [ ] MCP-2: bounded lifecycle/catalog client, schema/identity validation and fixed-origin transport/auth; no effectful tool dispatch yet.
+    - [ ] MCP-3: guarded root dispatch with scoped approvals, durable intents/uncertain outcomes, cancellation and shared CLI/TUI audit evidence; no automatic effectful retries.
+    - [ ] MCP-4: review and user-selected disposable integration smoke test before broader servers/transports/grants. Local subprocess isolation and child MCP remain deferred.
 
 
-**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction quality/default-policy acceptance stays open for API models, with no automatic model selection or fallback. **Next delivery:** a separate MCP capability/permission design gate; indexing stays conditional on measured need. GL-038 still precedes large UI experiments.
+**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction quality/default-policy acceptance stays open for API models, with no automatic model selection or fallback. **Next delivery:** MCP-1 trust/configuration and pure contracts from the completed design gate; indexing stays conditional on measured need. GL-038 still precedes large UI experiments.
 
 ## Before further UI experiments
 

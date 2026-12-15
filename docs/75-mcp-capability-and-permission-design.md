@@ -1,0 +1,122 @@
+# Opt-in MCP tools — GL-022 design gate
+
+Recorded 2026-12-15. **Design only: no MCP server configuration, connection or execution is implemented by this document.** API-first model use does not determine MCP transport. The initial recommendation is a bounded remote HTTPS tools client; local subprocess servers require a separate isolation decision. Compaction quality/default-policy acceptance and optional indexing remain independent.
+
+## User experience and scope
+
+A user explicitly registers a server and selects tools. A workflow lists the exact permitted tool aliases. The agent sees only those tools, their bounded input schemas and normal action syntax. A call opens the existing approval dialog with the destination, tool and arguments. Returned text becomes normal recorded tool evidence. The user should not have to operate protocol sessions, JSON-RPC IDs or transport controls.
+
+Initial scope: remote Streamable HTTP over HTTPS, tools discovery/calls, configured server-specific bearer authentication or explicitly unauthenticated servers, root coding workflows only. Use existing terminal/TUI approval, cancellation, history and conversation dumps. No runtime is enabled by merely loading a project. No implicit tool discovery through an LLM provider. Native read/write/shell/web/check permissions retain their existing meanings.
+
+Initially defer stdio/process launch, local HTTP, legacy HTTP+SSE, OAuth browser login/token refresh, prompts/resources subscriptions, image/audio rendering, sampling, elicitation, server-initiated tools, dynamic roots and nested/child MCP execution. This is a declared interoperability subset, not a claim of full MCP support. Unsupported servers/capabilities get an actionable error. Native read-only child profiles do not acquire external tools.
+
+## Trust has two separate layers
+
+1. **Operator registration:** a user-managed registry outside the checkout defines endpoint, credential source and exact local-to-server tool bindings. A checkout, model or server result cannot modify that registry or add a server. Registration alone does not grant tool execution.
+2. **Per-call authorization:** workflow scope, validated arguments, a live execution owner and human approval authorize one particular call. A native `read: allow` or a shell grant never authorizes MCP calls. Server claims such as `readOnlyHint`, `idempotentHint` and `destructiveHint` are advisory data, not permission evidence.
+
+Proposed operator registry (new schema, not accepted config today):
+
+```yaml
+# $XDG_CONFIG_HOME/greenlight/mcp.yaml, falling back to ~/.config/greenlight/mcp.yaml
+servers:
+  issues:
+    transport: streamable_http
+    url: https://issues.example.com/mcp
+    auth:
+      bearer_env: GREENLIGHT_ISSUES_MCP_TOKEN
+    tools:
+      lookup: issue_get
+      comment: issue_add_comment
+```
+
+Server aliases and local tool aliases use a restricted ASCII grammar. The server's external tool names remain separate. Model-facing names such as `mcp.issues.lookup` cannot collide with native tools. Project configuration can request only registered aliases; it cannot supply URLs, executable commands, credential sources, header values or server defaults. Workflows enable exact aliases, not `mcp.*`. Denied/unknown aliases fail before any connection. The project's effective root tools must explicitly include the requested MCP alias; a generic MCP enable flag is insufficient.
+
+The registry is security-sensitive: anchored bounded loading, regular file only, no symlink substitution, bounded server/tool counts, invalid/unknown fields rejected. Registration must be an explicit user command, separate from project initialization and workflow opening. No `npx`, package installation or server startup as a registration side effect. A registry edit changes its fingerprint and invalidates matching in-memory grants and unsent prepared calls. Project/grant directories remain excluded from retrieval.
+
+## Discovery and model requests
+
+After explicit registration and project/workflow enablement, connect only to that registered endpoint. Negotiate the declared protocol version and tool capability; initialize and complete the lifecycle before listing tools. Do not fetch arbitrary URLs suggested by server metadata or perform OAuth discovery in the first slice. Use a pinned, MSRV-compatible Rust MCP client rather than inventing a partial SSE parser inside the native web tool.
+
+Reference protocol: 2025-11-25 Streamable HTTP/tools. The implementation gate must select and record the precise SDK release and tested protocol-version set. Unsupported negotiated versions fail explicitly; a server upgrade must not silently activate newer features. Preserve Rust 1.89 support unless a separate dependency decision is made. The current SDK README describes newer lifecycle options too; using its latest defaults without checking them is not sufficient.
+
+Bound pagination before materializing a catalog. Resolve only operator-selected bindings; reject duplicate/ambiguous names, missing tools and unsupported schemas. Validate tool schemas with a compatible JSON Schema implementation (2020-12 as required by the chosen protocol), without network/external reference resolution or unbounded recursion. Do not hand-roll a permissive validator. Reject unsupported schema features clearly instead of accepting arbitrary arguments.
+
+Freeze the enabled catalog for the run: server registry identity, negotiated version, external name, description, input schema and relevant metadata hashes. Include schemas/descriptions as labelled untrusted capability data in new model requests; do not promote server `instructions`, annotations or output into system instructions. Server `list_changed` notifications mark the catalog stale; refresh before another unsent call and require new approval if identity changed. Disable an unavailable tool rather than silently remapping it. Frozen provider retries retain their exact prior messages, while actual tool dispatch still checks the current authorized binding.
+
+Proposed action (new syntax, not implemented today):
+
+```yaml
+action: tool
+tool: mcp.issues.lookup
+arguments:
+  issue_key: GL-022
+```
+
+`arguments` must be a JSON-compatible object matching the frozen input schema. Bound nesting to 64 levels before recursive validation/canonicalization; reject nonfinite numbers, YAML-specific values, duplicate keys and reference/alias expansion that exceeds the input budget. Existing native fields (`input`, `path`, `query`, line ranges, artifact fields) are invalid on an MCP action; arguments are invalid on native actions. The parser recognizes only the reserved MCP namespace syntactically; configuration, workflow scope and registry lookup provide execution authority. Parsing never connects to a server. No fuzzy tool matching or model-selected URL/transport.
+
+## Permissions and effects
+
+Initial choices: **Allow once**, **Allow this exact request while this process runs**, **Deny**. All MCP tools default to asking, including tools advertised as read-only. Reuse the current tool approval mode and liveness routing; do not show unsupported persistent/project/global choices. Closing a TUI dialog with Esc leaves the call waiting under the existing modal behavior. A decision targets its unique pending request, not the current selection.
+
+A process grant binds project identity, server/registry and catalog fingerprints, exact tool alias/external name and canonical validated arguments digest. Canonicalization must preserve JSON value types/arrays and reject duplicate keys; normalize object ordering only. Revalidate owner, workflow/branch/attempt, catalog, credential binding and stop state immediately before sending. A changed destination, arguments, schema or auth binding does not reuse an old grant. Persistent grants and broad argument-independent tool approval are deferred.
+
+Show a compact approval summary plus expandable exact arguments, including a clear statement that data will leave Greenlight and the server acts with its own authority. MCP has no native guarantee that a tool stays inside the project, even when its schema contains a path. Remote changes do not enter native Edits/revert or inherit native-write verification. A roots list is not a filesystem sandbox. Do not label a remote tool as project-confined based on annotations or path parameters. User-requested reruns retain the existing explicit-user authorization behavior rather than adding a second tool approval; scope/schema/owner checks still apply and the action remains visibly user-triggered.
+
+## Transport, credentials and result handling
+
+- Fixed registered HTTPS origin/path, TLS verification, no URL userinfo/fragments or model-selected URLs. No redirects carrying auth to another endpoint. Proxy behavior and custom CA handling must be explicit and consistent with existing networking; never disable verification to make a server work.
+- Auth is server-specific and attached only at the registered endpoint. No forwarding the model provider's API key, automatic token passthrough, project-provided env references or arbitrary header templates. Resolve the trusted credential environment before loading checkout-controlled dotenv data; a project `.env` must not supply or override a registered server credential. Auth/session headers are not model input, approval content, error dumps or exported traces. Redact known configured credential values from captured diagnostics and label that redaction; never persist an unredacted copy merely to claim exact evidence. Ordinary arguments/results remain sensitive project history; do not promise to detect every secret a server might return.
+- Streamable HTTP responses can be JSON or SSE. Bound bytes, events, pagination, time and pending requests. Treat HTTP success, JSON-RPC errors and MCP `isError` tool results distinctly. `isError: true` is returned tool evidence, not proof nothing happened remotely.
+- First slice accepts bounded text results. Unknown/nontext/resource-link blocks are recorded as unsupported metadata; never dereference embedded URLs/URIs, open paths, launch apps or auto-render them. Preserve bounded structured content as data for inspection, not a new tool capability. A result cannot modify approvals, registry, workflow scope or artifact registration.
+- Never accept server requests for model sampling, roots, elicitation or other undeclared capabilities. Reject them with a protocol error through the SDK; no nested model calls, filesystem reads, browser actions or extra approval flows.
+
+Proposed initial hard bounds, to be verified with fake servers before release:
+
+| Resource | Bound |
+| --- | ---: |
+| Catalog discovery | 8 pages, 128 tools, 256 KiB combined wire/catalog bytes |
+| Enabled tools per workflow | 16 |
+| One schema / argument object | 16 KiB each |
+| Complete exposed catalog in prepared model input | 64 KiB, also subject to existing conversation limits |
+| One call result wire envelope / accepted text | 256 KiB / 32 KiB |
+| SSE events / one frame | 256 / 32 KiB |
+| Metadata request / tool request | 10 seconds / 30 seconds |
+| Physical MCP calls per session, including branches | 100 |
+| Concurrent MCP tool calls in first slice | 1 |
+
+Limits cannot be raised by model arguments or server messages. Too-large catalogs/schemas fail with a narrower-enable-list diagnostic rather than silently dropping constraints. Raw oversized output is not materialized as unbounded history. Retain a bounded diagnostic with declared capture limits and exact captured bytes, labelled incomplete. Wire/discovery failures cannot establish tool success. MCP dispatch counts are a separate session budget from LLM calls/tokens: record both honestly, including unknown remote service cost. A tool calling its own paid service does not become zero-cost because Greenlight received no usage report.
+
+## Retries, cancellation and recovery
+
+Transport libraries must not automatically retry `tools/call` POSTs, including 429/5xx/timeouts. A declared idempotency hint is not enough. JSON-RPC IDs correlate responses; they are not exactly-once execution keys. Provider retries must never redispatch an earlier MCP call.
+
+Persist an intent under the execution owner before sending, containing immutable server/tool/catalog/arguments identity and correlation ID. Record the dispatch boundary and bounded response/error before making another agent request. The state machine distinguishes `not_sent`, `denied`, `dispatched`, `result_received`, `tool_error`, and `outcome_unknown`. There is an unavoidable crash window around network send: a persisted intent lacking a definitive response is **possibly sent**, not safe to replay. Duplicate/late responses must not settle a different intent or overwrite a recorded result.
+
+A disconnect, timeout, malformed/oversized response or process crash after possible send leaves an uncertain remote outcome. Pause and show the actual diagnostic rather than asking the model to improvise another solution or retry automatically. Explicit user recovery can acknowledge a checked outcome, stop, or rerun the recorded call with duplicate-effect risk made visible. A normal returned tool error remains visible to the agent; it is not automatically retried either. The existing user rerun path must gain an MCP-specific adapter before it can dispatch external effects.
+
+Killing the running agent cancels local work and sends bounded MCP cancellation when available. It cannot promise rollback or remote cancellation. Keep uncertain intents visible after restart. A new process reinitializes and verifies its catalog; it never restores an old process grant or blindly reuses a saved transport session. No persistent background subscription or reconnect loop in the first slice. If the chosen SDK cannot disable effectful resends, it is not suitable for this slice.
+
+## Backend boundary and implementation shape
+
+One backend-owned MCP client/registry adapter should handle trust resolution, catalog validation, fixed-origin transport and typed bounded results. The engine retains workflow scope, owner/budget, approval and dispatch-intent authority. The model parser stays pure. UI code receives the existing pending approval/action/diagnostic data and sends request-ID-scoped decisions; it does not talk to MCP or decide policy. This is an adapter behind the existing tool execution boundary, not a second scheduler or generic plugin framework. GL-038's frontend/backend work remains separate.
+
+Audit records link server registry/catalog identity, effective alias/external name, validated arguments/digest, session/branch/step/attempt, approval scope/decision, intent/request/response IDs, timestamps, status, cancellation, captured errors/results and bounds. Auth/session headers and credentials stay out of these records. The conversation dump exposes exact captured calls/results and uncertainty; compact activity shows a normal external tool call. No remote mutation is represented as a native source edit or a passing verification check. CLI/TUI use the same backend methods.
+
+## Delivery sequence and acceptance
+
+1. **MCP-1 — trust/configuration and pure contracts.** User registry versus project alias requests, namespaced action/schema, default-off validation, dependency/MSRV choice and deterministic local fake-server fixtures. No connection or tool execution from project load. Reject server declarations/credentials/commands in checkout config and unsupported child profiles. Document supported transport/version/auth subset.
+2. **MCP-2 — bounded lifecycle/catalog client.** Initialize/list/schema validation, catalog identity, fixed-origin auth/TLS and HTTP/SSE bounds. Test paginated/duplicate/missing tools, catalog drift, redirects, callback requests, unsupported auth/version and oversized schemas/results. Discovery requires registered/explicitly enabled servers, never a project URL. No actual third-party credentials or model calls in tests.
+3. **MCP-3 — guarded root execution and existing UX.** Bind workflow aliases, approvals/process grants, owner/budgets, durable intents, cancellation, uncertainty and exact history/dumps. Test before-send denial/stop/drift, effectful request sent once, duplicate/late results, failures with exact diagnostics, auth redaction, restart crash windows and no auto-resend. Keep read-only/private child and verification/manager scopes unchanged.
+4. **MCP-4 — review and user-selected integration smoke test.** Use a disposable service/account with one query and one visible mutation, plus denial, timeout-after-effect and manual rerun. Inspect history and remote state; do not infer safety from `readOnlyHint`. Revisit persistent grants, children, stdio and broader content only after this baseline.
+
+Completing this design gate does not enable MCP or finish GL-022. Implement MCP-1 next; API summary-quality/default-policy and conditional indexing remain open. Local subprocess support must specify executable trust, startup authorization, credential/environment exposure, workspace/network isolation and process cleanup before implementation. Remote HTTPS was chosen to avoid silently starting a third-party host process, not because remote tools are sandboxed or automatically safe.
+
+## Sources checked
+
+Primary references read online for this proposal:
+
+- [MCP tools, 2025-11-25](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/server/tools.mdx): discovery, schemas, tool errors, annotations and human visibility.
+- [Streamable HTTP and stdio transports](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/transports.mdx): JSON/SSE responses, sessions, reconnect and cancellation semantics. The specification recommends supporting stdio where possible; deferral here is a deliberate first-slice restriction.
+- [Lifecycle](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/lifecycle.mdx), [authorization](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/authorization.mdx), [cancellation](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/basic/utilities/cancellation.mdx), and [roots](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2025-11-25/client/roots.mdx).
+- [Official Rust SDK](https://github.com/modelcontextprotocol/rust-sdk): candidate client dependency; exact release, protocol behavior, budgets and MSRV are implementation gates, not assumed properties of an unpinned latest version.
