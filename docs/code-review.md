@@ -1,5 +1,12 @@
 # Code review
 
+## MCP-2 bounded metadata discovery — 2026-12-15
+
+One backend adapter keeps registry trust separate from the SDK lifecycle and existing engine authority. A fixed-endpoint reqwest adapter reuses rustls and rejects redirects, proxies, retries, subscriptions and effectful methods. Shared wire/event/request budgets apply before decoding; SDK JSON-RPC and the SSE parser handle protocol framing. Explicit protocol negotiation, offline schema compilation, selected-definition hashes and catalog-change rejection bound what discovery can expose. Unsupported callback handlers return errors rather than granting incidental host capabilities. Known auth/session values are redacted from captured output; original bounded transport diagnostics survive generic SDK channel errors.
+
+No engine dispatch, provider context, grants, state store or tool execution is added. `mcp-discover` bypasses project dotenv, preflights all bindings/credentials, and cancels local tasks on completion/error/deadline. Remote DELETE cleanup and GET subscriptions are intentionally unsupported. Tests inject HTTP only inside private fixtures; production registry URLs still require HTTPS. Pinned dependencies compile on Rust 1.89. Future MCP-3 grants remain server/tool scoped across arguments and must integrate owner checks, durable intents and uncertain outcomes before dispatch is enabled.
+
+
 ## MCP-1 offline contracts and inspection — 2026-12-15
 
 One offline module separates user-owned registry bindings from project alias requests. Anchored bounded loads and strict typed configuration reject duplicate/unsafe registrations; credential references remain names, never resolved values. `mcp-inspect` bypasses project dotenv and constructs no Engine/store/client transport. Namespaced action parsing preserves bounded JSON argument types and rejects duplicate/deep/tagged/nonfinite values and mixed native fields. Workflow enablement and tool dispatch explicitly fail while execution is unimplemented. Existing native actions omit the absent arguments field; no provider/model behavior or tool grant state is added. Candidate SDK/schema release manifests meet the declared MSRV, with transitive compilation and transport semantics deferred to MCP-2 before adding dependencies. Tests assert zero connections against a fake endpoint; session/project tool grants across arguments remain the MCP-3 policy.

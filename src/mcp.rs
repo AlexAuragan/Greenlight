@@ -10,6 +10,10 @@ use std::{
     fmt,
     path::{Path, PathBuf},
 };
+#[path = "mcp_discovery.rs"]
+mod discovery;
+pub(crate) use discovery::discover;
+
 const REGISTRY_BYTES: u64 = 64 * 1024;
 const ARGUMENT_BYTES: usize = 16 * 1024;
 

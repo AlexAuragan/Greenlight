@@ -94,6 +94,8 @@ When execution blocks, use `history`, inspect artifacts and then `resume --instr
 
 Declared inline child writers can retain proposals in separate private copies. CLI/TUI review and explicit per-file imports use confirmed proposal heads, competing-proposal selection and the native edit journal; workflow completion never imports automatically. See [child workspace/import controls](docs/65-child-execution-contract.md#guarded-live-imports-and-competing-proposals). Open **More → [w] Workspaces**, or select a writer in Reviewers and open Workspaces to prepare its copy.
 
+Registered MCP metadata can be inspected with `greenlight mcp-inspect` (offline) or `greenlight mcp-discover` (explicit HTTPS discovery). Tool execution and workflow enablement remain disabled. See the [MCP configuration and supported subset](docs/75-mcp-capability-and-permission-design.md#mcp-2-delivery--explicit-metadata-discovery).
+
 ## Design summary
 
 - YAML frontmatter, YAML agent action protocol, Markdown prompt bodies. **Agent output fields and semantics:** [docs/13-agent-action-protocol.md](docs/13-agent-action-protocol.md) (current parser is the enforcement authority).
@@ -118,7 +120,7 @@ Current evidence: [validation](docs/06-validation.md). Repeatable checks: [smoke
 
 ## Caveats (read before use)
 
-This MVP has deliberately limited capabilities: no cross-platform shell sandbox, no full Git checkpoint/restore, no parallel/subworkflow execution, no remote Discord decisions, no MCP, no provider-specific reasoning parameters, no adaptive context compaction, and no atomic multi-file edits. The YAML protocol is a best-effort model instruction validated by the runtime, not a guarantee that every model responds correctly. Bubblewrap does not provide resource quotas, comprehensive project-source secret scanning or immunity from kernel vulnerabilities.
+This MVP has deliberately limited capabilities: no cross-platform shell sandbox, no full Git checkpoint/restore, no parallel/subworkflow execution, no remote Discord decisions, no MCP tool execution, no provider-specific reasoning parameters, no adaptive context compaction, and no atomic multi-file edits. The YAML protocol is a best-effort model instruction validated by the runtime, not a guarantee that every model responds correctly. Bubblewrap does not provide resource quotas, comprehensive project-source secret scanning or immunity from kernel vulnerabilities.
 
 The OpenAI-compatible DeepInfra HTTP API requires **JSON transport**; only the prompts, workflow files and *model-generated structured actions* use YAML. The action interface requests YAML mappings; its parser also accepts YAML’s JSON-compatible mapping syntax.
 

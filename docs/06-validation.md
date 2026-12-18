@@ -1,5 +1,12 @@
 # Validation
 
+## MCP-2 bounded metadata discovery — 2026-12-15
+
+**913 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. A built-CLI smoke verifies help, disabled discovery with malformed project dotenv, and no registry/state requirement. The locked production dependency graph and discovery code also compile with actual **Rust 1.89.0**. Eight added tests cover JSON/SSE/paginated catalogs, missing/duplicate/drifting tools, unsupported versions/capabilities, callback rejection, auth error redaction, redirect refusal, deadlines, no effectful POST/retry, wire/frame/event/tool/schema bounds, offline HTTP/file-reference rejection and disabled discovery without project state. The original offline inspector and all historical engine/provider/context tests remain green.
+
+Protocol fixtures inject loopback HTTP into a private test client; production registration still requires HTTPS and verified rustls. No live third-party HTTPS/MCP service, real credential, model call or tool execution was used. GET subscriptions and remote DELETE cleanup are unsupported; local tasks are canceled. Workflow enablement and once/session/project server/tool grants across arguments remain MCP-3. See the [implemented discovery subset](75-mcp-capability-and-permission-design.md#mcp-2-delivery--explicit-metadata-discovery).
+
+
 ## MCP-1 offline trust and action contracts — 2026-12-15
 
 **905 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Eight new tests cover explicit alias resolution and name-only credential metadata, duplicate/unsafe registrations, HTTPS/header/timeout/anchored-file bounds, project-only alias requests, typed argument/native serialization compatibility, duplicate/deep/tagged/nonfinite/oversized argument rejection, zero fake-endpoint connections during offline inspection/refused dispatch, and blocked workflow/child enablement. Existing context/history/provider tests pass with absent MCP/argument fields omitted. This slice does not resolve credentials, connect servers, execute tools or grant permission. SDK/schema candidates were checked against published manifests only; transitive build/transport/schema validation remains MCP-2. A built-CLI smoke resolved aliases with an unset credential and malformed project dotenv, created no project state, and rejected an unregistered alias without fallback.

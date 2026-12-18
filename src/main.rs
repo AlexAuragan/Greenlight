@@ -117,6 +117,8 @@ fn build_version() -> &'static str {
 enum Commands {
     /// Validate requested MCP aliases against the user registry without connecting or loading project dotenv
     McpInspect,
+    /// Explicitly discover registered MCP tool catalogs; no execution or model calls
+    McpDiscover,
     /// Initialize project-local settings and bundled workflows without overwriting files
     Init,
     /// Validate a workflow and referenced step files
@@ -499,10 +501,14 @@ async fn main() -> Result<()> {
     }
     let cwd = std::env::current_dir()?;
     let root = project::resolve_root(cli.root.as_deref(), &cwd, matches!(command, Commands::Init))?;
-    if !matches!(command, Commands::McpInspect) {
+    if !matches!(command, Commands::McpInspect | Commands::McpDiscover) {
         project::load_environment(&root)?;
     }
     match command {
+        Commands::McpDiscover => println!(
+            "{}",
+            serde_json::to_string_pretty(&mcp::discover(&root).await?)?
+        ),
         Commands::McpInspect => {
             println!("{}", serde_json::to_string_pretty(&mcp::inspect(&root)?)?)
         }
