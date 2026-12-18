@@ -4,10 +4,6 @@ Updated 2026-12-15. This is the canonical open backlog; completed work is record
 
 P0/P1 feature work, installer, TUI redesign and recovery improvements merged into master on 2026-11-19. This does not mean no defects remain. Implement one feature at a time, preserve audit evidence and distinguish model claims from recorded verification.
 
-## Host-permission correctness
-
-- [ ] **GL-040** — Pin native global-approval paths to inherited host settings before project dotenv loading. If `XDG_CONFIG_HOME` is absent from the inherited environment, checkout dotenv can currently supply it before `ApprovalStore::open`; fix the native grant trust boundary and add subprocess coverage. MCP registry/auth already use an inherited snapshot and MCP global grants are rejected. [Lookup site](src/approvals.rs). Resolve before merge/further host-permission work.
-
 ## Next: API-first provider and context work
 
 - [ ] **GL-022** — API-first provider routing, opt-in context compaction, bounded code retrieval/indexing and MCP integrations. Provider/model routing, context measurements, opt-in compaction controllers, file excerpts, literal search and guarded root MCP calls are implemented on `feat/ollama-local-test-kit`, pending merge. API summary-quality/default-policy acceptance, conditional indexing and MCP recovery/integration acceptance remain open. Local Ollama support/harness remains optional; further local tuning is deferred.
@@ -51,7 +47,7 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
     - [ ] MCP-4: review and user-selected disposable integration smoke test before broader servers/transports/grants. Local subprocess isolation and child MCP remain deferred.
 
 
-**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction quality/default-policy acceptance stays open for API models, with no automatic model selection or fallback. **Next delivery:** GL-040 host approval-path correctness, then MCP-3c explicit user reruns, recovery presentation and end-to-end evidence; indexing stays conditional on measured need. GL-038 still precedes large UI experiments.
+**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction quality/default-policy acceptance stays open for API models, with no automatic model selection or fallback. **Next delivery:** MCP-3c explicit user reruns, recovery presentation and end-to-end evidence; indexing stays conditional on measured need. GL-038 still precedes large UI experiments.
 
 ## Before further UI experiments
 
@@ -60,6 +56,7 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
 
 ## Accepted for now: ready for review/merge
 
+- [x] **GL-040** — Global native-approval lookup now captures inherited host paths before checkout dotenv, never fills a missing host location from a project and rejects relative host paths. Legitimate host grants and project/session scope remain intact. Real-CLI subprocess regressions and missing-host persistence tests are implemented on `feat/ollama-local-test-kit`, unmerged. [Host approval contract](docs/08-persistent-approvals.md).
 - [x] **GL-037** — Child interaction and workflow UI pass accepted as good enough for now by the user on 2026-12-12. Implemented on `feat/ollama-local-test-kit`, **not merged**. Includes Inbox, named agents and grouped activity/cards, readable questions/replies, direct chats, consistent banners/tab/focus state, copying/export and exact conversation details. [Design/delivery record](docs/67-child-workspace-ux-plan.md). Future chat-first work and the architectural boundary are tracked separately as GL-039/GL-038 rather than keeping this UI pass indefinitely open. Merge remains a separate action.
 
 ## Supervised workflows and review

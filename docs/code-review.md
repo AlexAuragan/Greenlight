@@ -1,12 +1,19 @@
 # Code review
 
+## GL-040 inherited global approval paths — 2026-12-15
+
+Global approval-path selection now uses a startup `OnceLock<Option<PathBuf>>`, captured before project dotenv loading. Absolute inherited XDG settings retain precedence over absolute inherited HOME; absence is captured too, so another project or repeated initialization cannot fill it from checkout data. `ApprovalStore::open` no longer consults mutable environment settings. An embedding that skipped capture has no ambient global authority. No permission matching, grant-file format, storage lock, project/session scope or MCP auth behavior changes.
+
+Real CLI subprocess tests cover both dotenv locations, inherited XDG/HOME, missing and relative host settings, legitimate global/project grants across projects and malformed host files without checkout fallback. An isolated unit subprocess verifies repeated capture stays absent, global persistence fails and session/project persistence still works after dotenv changes. Tests do not mutate the parent environment, contact providers or execute agent commands. Existing host grant files need no migration; changing the host location requires exporting it before launch and restarting.
+
+
 ## MCP-3b guarded root dispatch — 2026-12-15
 
 The existing Tools boundary owns live context, approval/grant scope and durable intent transitions. A frozen runtime adapter owns the SDK connection, selected schema/binding, request permit and bounded result normalization. It reuses the discovery lifecycle rather than adding another client/scheduler. CLI startup captures inherited host configuration before dotenv; runtime lookups do not consult checkout-modified environment values. Engine context advertises only explicit root aliases and closes connections at step exit.
 
 Fake integration calls exposed SDK-added progress metadata and the high-level helper's follow-up-round behavior. Dispatch now uses the single-request Peer API and consumes an exact-arguments transport permit once, allowing only bounded correlation metadata. Backend checks run before approval and again before dispatch; pending authorization cannot cross the send boundary. Returned tool errors remain evidence, while lost replies retain bounded diagnostics, record uncertainty and block another model request. Host grants remain server/tool scoped across arguments. No child/manager/verification authority expands.
 
-A separate existing finding remains: native global-approval lookup reads the process environment after project dotenv can fill an unset `XDG_CONFIG_HOME`/`HOME`. MCP registry/auth are snapshot-based and global MCP grants are rejected, but the native lookup needs its own host-path fix/subprocess regression; tracked as GL-040 in TODO and at the lookup site, to resolve before merge.
+This review found that checkout dotenv could fill an unset native global-approval path. GL-040, recorded above, resolves that lookup and adds actual CLI subprocess regressions. MCP registry/auth remain snapshot-based and global MCP grants remain unsupported.
 
 Explicit-user MCP reruns and clearer recovery UX remain MCP-3c. Live TLS/service compatibility and actual remote-effect inspection remain MCP-4; loopback HTTP injection is private to tests.
 

@@ -477,6 +477,7 @@ enum Commands {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    approvals::capture_environment();
     mcp::capture_environment();
     let cli = Cli::parse();
     let command = cli.command.unwrap_or(Commands::Tui { session: None });

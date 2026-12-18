@@ -8,7 +8,27 @@ use std::{
     collections::BTreeSet,
     env, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
+
+static GLOBAL_CONFIG_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Capture host authority before any checkout dotenv is loaded. A missing or
+/// nonabsolute host location stays unavailable; later project data cannot fill it.
+pub(crate) fn capture_environment() {
+    GLOBAL_CONFIG_PATH.get_or_init(|| {
+        if let Some(value) = env::var_os("XDG_CONFIG_HOME") {
+            let path = PathBuf::from(value);
+            if path.is_absolute() {
+                return Some(path.join("greenlight/approvals.yaml"));
+            }
+        }
+        env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute())
+            .map(|home| home.join(".config/greenlight/approvals.yaml"))
+    });
+}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -47,23 +67,9 @@ impl ApprovalStore {
     }
     pub fn open(root: &Path) -> Result<Self> {
         let project_path = crate::paths::state_directory(root)?.join("approvals.yaml");
-        let global_path = Self::global_config_path();
+        // An embedding that skipped startup capture cannot use ambient globals.
+        let global_path = GLOBAL_CONFIG_PATH.get().cloned().flatten();
         Self::from_paths(project_path, global_path)
-    }
-
-    fn global_config_path() -> Option<PathBuf> {
-        // TODO(GL-040): pin native global-approval lookup to inherited host
-        // settings before project dotenv can fill an unset XDG_CONFIG_HOME/HOME.
-        // MCP grants never use the global scope; MCP registry/auth use a snapshot.
-        if let Some(value) = env::var_os("XDG_CONFIG_HOME") {
-            let path = PathBuf::from(value);
-            if path.is_absolute() {
-                return Some(path.join("greenlight/approvals.yaml"));
-            }
-        }
-        env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|home| home.join(".config/greenlight/approvals.yaml"))
     }
 
     fn from_paths(project_path: PathBuf, global_path: Option<PathBuf>) -> Result<Self> {
@@ -231,7 +237,7 @@ impl ApprovalStore {
             Scope::Global => self
                 .global_path
                 .as_ref()
-                .context("global approvals unavailable: set HOME or an absolute XDG_CONFIG_HOME")?,
+                .context("global approvals unavailable: restart Greenlight with an absolute HOME or XDG_CONFIG_HOME exported")?,
         };
         // Lock the stable sibling and merge fresh disk contents, including during revocation.
         let parent = path.parent().context("invalid approvals path")?;
@@ -275,7 +281,10 @@ impl ApprovalStore {
                 path.display(),
                 serde_yaml::to_string(&self.global)?
             ),
-            None => "Global: unavailable (set HOME or XDG_CONFIG_HOME)\n".into(),
+            None => {
+                "Global: unavailable (restart with an absolute HOME or XDG_CONFIG_HOME exported)\n"
+                    .into()
+            }
         };
         Ok(format!(
             "{session}Project ({}):\n{}\n{}",
@@ -289,6 +298,70 @@ impl ApprovalStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_host_paths_stay_unavailable_after_dotenv_and_repeated_capture() {
+        const ROOT: &str = "GREENLIGHT_TEST_HOST_APPROVAL_ROOT";
+        if let Some(root) = env::var_os(ROOT) {
+            let root = PathBuf::from(root);
+            capture_environment();
+            crate::project::load_environment(&root).unwrap();
+            assert!(env::var_os("XDG_CONFIG_HOME").is_some());
+            assert!(env::var_os("HOME").is_some());
+            capture_environment(); // Absence at startup is a captured value too.
+            let mut store = ApprovalStore::open(&root).unwrap();
+            assert!(store.global_path.is_none());
+            assert!(store.matched_scope("write", "source.rs").is_none());
+            assert!(store.grant(Scope::Global, "write", "").is_err());
+            store
+                .grant(Scope::Project, "shell", "project-command")
+                .unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            store.bind_session(&id).unwrap();
+            store
+                .grant(Scope::Session, "shell", "session-command")
+                .unwrap();
+            let mut reopened = ApprovalStore::open(&root).unwrap();
+            reopened.bind_session(&id).unwrap();
+            assert!(reopened.global_path.is_none());
+            assert!(matches!(
+                reopened.matched_scope("shell", "project-command"),
+                Some(Scope::Project)
+            ));
+            assert!(matches!(
+                reopened.matched_scope("shell", "session-command"),
+                Some(Scope::Session)
+            ));
+            assert_eq!(
+                fs::read_to_string(root.join("decoy-config/greenlight/approvals.yaml")).unwrap(),
+                "write: true\n"
+            );
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let decoy = root.path().join("decoy-config");
+        fs::create_dir_all(decoy.join("greenlight")).unwrap();
+        fs::write(decoy.join("greenlight/approvals.yaml"), "write: true\n").unwrap();
+        fs::write(
+            root.path().join(".env"),
+            format!(
+                "XDG_CONFIG_HOME={}\nHOME={}\n",
+                decoy.display(),
+                root.path().join("decoy-home").display()
+            ),
+        )
+        .unwrap();
+        let result = std::process::Command::new(env::current_exe().unwrap())
+            .args(["--exact", "approvals::tests::missing_host_paths_stay_unavailable_after_dotenv_and_repeated_capture"])
+            .env(ROOT, root.path()).env_remove("HOME").env_remove("XDG_CONFIG_HOME")
+            .output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
 
     #[test]
     fn approvals_persist_and_are_scoped() {

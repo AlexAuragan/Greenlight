@@ -1,12 +1,21 @@
 # Validation
 
+## GL-040 inherited approval-file locations — 2026-12-15
+
+**933 ordinary tests pass**: 930 unit tests and three real-CLI integration tests; seventeen opt-in unit cases ignored (`--test-threads=1`). Strict all-target Clippy, formatting, locked offline build and actual Rust 1.89.0 all-target compilation pass.
+
+The CLI regressions launch the built application with isolated HOME/XDG settings and both checkout dotenv locations. They verify inherited XDG/HOME precedence, missing/relative host settings without checkout fallback, legitimate global/project grants across projects and invalid host grants failing explicitly. A unit subprocess confirms absence survives repeated capture after dotenv loading, global persistence remains unavailable, and project/session persistence still works. Parent test environments are unchanged. No provider traffic, real host-grant writes or agent command execution is needed.
+
+Existing grant-file formats/locks and MCP host credential capture are unchanged. No grant migration is performed. GL-040 is complete on the feature branch; MCP-3c recovery/reruns remain next.
+
+
 ## MCP-3b guarded root calls — 2026-12-15
 
 **929 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); the run includes **32 MCP-focused tests**. Strict all-target Clippy, formatting, locked offline build and actual Rust 1.89.0 compilation pass. Built-CLI smoke checks cover offline root workflow validation, malformed dotenv bypass for MCP inspection/recovery, grant revocation and explicit outcome acknowledgement without a model call or native edit. Eight added tests cover live root tool-boundary calls with TUI request-ID decisions, session/project grants across changed arguments, JSON/SSE replies, deny/schema/workflow/binding/catalog changes, stop before dispatch and in flight, tool errors versus disconnected/oversized/timed-out replies, single-use exact transport permits, host credential/path maps, valid approval choices and tool deadlines longer than metadata deadlines. Root workflow parsing is accepted while executable/imported child MCP profiles remain rejected.
 
 The fixtures exercise the actual SDK/transport through private injected loopback HTTP connections. No real third-party HTTPS/MCP service, credential, model call or remote mutation was used. The production endpoint still requires HTTPS. Tests exposed SDK-generated progress metadata and its high-level follow-up helper; the adapter now accepts only bounded correlation metadata and uses the one-request Peer API. The final regression also verifies the inherited discovery timeout cannot truncate an operator's tool deadline.
 
-MCP-3c explicit-user reruns/recovery presentation and MCP-4 user-selected live compatibility/remote-effect checks remain open. An existing native global-approval path issue is recorded as **GL-040**, to fix before merge; MCP registry/auth use the host snapshot and MCP global grants are unsupported.
+MCP-3c explicit-user reruns/recovery presentation and MCP-4 user-selected live compatibility/remote-effect checks remain open. The native global-approval path issue found here is resolved by **GL-040** above; MCP registry/auth use the host snapshot and MCP global grants are unsupported.
 
 
 ## MCP-3a grants and durable call-ledger foundation — 2026-12-15
