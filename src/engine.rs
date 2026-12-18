@@ -419,6 +419,7 @@ impl Engine {
                 self.execute_step(&s, &workflow, &step, override_prompt, &resolved_model)
                     .await
             };
+            self.tools.mcp = None;
             continuing = false;
             // Record even failed/blocked attempts, so an external edit cannot
             // disappear from the observed step's workspace history.
@@ -1549,6 +1550,16 @@ impl Engine {
         let tools = step.tools.as_deref().unwrap_or(&default_tools);
         context.push('\n');
         context.push_str(&crate::agent_protocol::tool_help(tools));
+        self.tools.mcp = None;
+        if tools.iter().any(|name| name.starts_with("mcp.")) {
+            let stop = self.tools.stop.clone();
+            let runtime = tokio::select! {
+                result = crate::mcp::Runtime::prepare(&self.root, tools) => result?,
+                _ = async { while !stop.load(std::sync::atomic::Ordering::SeqCst) { tokio::time::sleep(std::time::Duration::from_millis(25)).await; } } => bail!("MCP capability discovery stopped by user"),
+            };
+            context.push_str(&runtime.help()?);
+            self.tools.mcp = Some(runtime);
+        }
         context.push_str(crate::verification_workspace::capabilities());
         if tools
             .iter()
@@ -1823,6 +1834,7 @@ impl Engine {
                         // An uncertain write must stop execution, not become
                         // a retryable tool error in the model conversation.
                         self.store.ensure_no_pending_writes()?;
+                        self.store.ensure_no_pending_mcp()?;
                         result
                     } else {
                         Err(anyhow!(

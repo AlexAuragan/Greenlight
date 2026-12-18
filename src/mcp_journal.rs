@@ -47,7 +47,7 @@ impl State {
             (self, next),
             (
                 Self::Prepared,
-                Self::NotSent | Self::Denied | Self::Dispatched
+                Self::Prepared | Self::NotSent | Self::Denied | Self::Dispatched
             ) | (
                 Self::Dispatched,
                 Self::ResultReceived | Self::ToolError | Self::OutcomeUnknown
@@ -58,6 +58,7 @@ impl State {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Authorization {
+    Pending,
     Once,
     Session,
     Project,
@@ -116,14 +117,7 @@ impl Store {
         }
         Ok(session)
     }
-    // MCP-3 transport wiring will consume these two operations; they never send requests.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "MCP-3 durable boundary lands before effectful transport dispatch"
-        )
-    )]
+    // Ledger operations never send requests; transport consumes a committed dispatch marker.
     pub(crate) fn prepare_mcp_call(
         &self,
         context: &ApprovalContext,
@@ -170,13 +164,30 @@ impl Store {
         tx.commit()?;
         Ok(intent)
     }
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "MCP-3 durable boundary lands before effectful transport dispatch"
-        )
-    )]
+    pub(crate) fn authorize_mcp_call(
+        &self,
+        context: &ApprovalContext,
+        id: &str,
+        authorization: Authorization,
+    ) -> Result<()> {
+        let session = self.mcp_owner(context)?;
+        if matches!(authorization, Authorization::Pending) {
+            bail!("MCP authorization is still pending");
+        }
+        self.update_mcp_intent(id, State::Prepared, None, |intent| {
+            if intent.session != session.id
+                || intent.branch != session.active_branch
+                || intent.step != context.origin().step
+                || intent.attempt != context.origin().attempt
+                || !matches!(intent.authorization, Authorization::Pending)
+            {
+                bail!("MCP approval does not match pending intent");
+            }
+            intent.authorization = authorization;
+            Ok(())
+        })?;
+        Ok(())
+    }
     pub(crate) fn transition_mcp_call(
         &self,
         context: &ApprovalContext,
@@ -193,8 +204,11 @@ impl Store {
             {
                 bail!("MCP result does not belong to this execution attempt");
             }
-            if next == State::Acknowledged {
+            if matches!(next, State::Acknowledged | State::Prepared) {
                 bail!("MCP acknowledgement requires explicit user recovery");
+            }
+            if next == State::Dispatched && matches!(intent.authorization, Authorization::Pending) {
+                bail!("MCP approval is still pending");
             }
             Ok(())
         })
@@ -204,7 +218,7 @@ impl Store {
         id: &str,
         next: State,
         evidence: Option<Value>,
-        check: impl FnOnce(&Intent) -> Result<()>,
+        check: impl FnOnce(&mut Intent) -> Result<()>,
     ) -> Result<Intent> {
         uuid::Uuid::parse_str(id).context("Invalid MCP intent ID")?;
         if let Some(value) = &evidence {
@@ -221,7 +235,7 @@ impl Store {
             .optional()?
             .context("MCP intent not found")?;
         let mut intent: Intent = serde_json::from_str(&old)?;
-        check(&intent)?;
+        check(&mut intent)?;
         if !intent.state.allows(next) {
             bail!(
                 "MCP state transition rejected: {:?} -> {next:?}; no replay or duplicate result",

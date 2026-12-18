@@ -180,6 +180,11 @@ impl Secrets {
         changed
     }
 }
+struct CallPermit {
+    params: Value,
+    budget: Arc<Budget>,
+    request_id: Arc<Mutex<Option<Value>>>,
+}
 #[derive(Clone)]
 struct Client {
     http: reqwest::Client,
@@ -187,12 +192,21 @@ struct Client {
     headers: http::HeaderMap,
     budget: Arc<Budget>,
     secrets: Secrets,
+    call: Arc<Mutex<Option<CallPermit>>>,
 }
 impl Client {
     fn new(server: &Server, budget: Arc<Budget>, secrets: Secrets) -> Result<Self> {
+        Self::new_using(server, budget, secrets, |name| Ok(std::env::var(name)?))
+    }
+    fn new_using(
+        server: &Server,
+        budget: Arc<Budget>,
+        secrets: Secrets,
+        lookup: impl Fn(&str) -> Result<String>,
+    ) -> Result<Self> {
         let mut headers = http::HeaderMap::new();
         let mut add = |name: &str, env: &str, bearer: bool| -> Result<()> {
-            let value = std::env::var(env).with_context(|| {
+            let value = lookup(env).with_context(|| {
                 format!(
                     "MCP credential environment {env} is unset/non-UTF-8; OAuth is not supported"
                 )
@@ -236,7 +250,11 @@ impl Client {
                 .redirect(reqwest::redirect::Policy::none())
                 .retry(reqwest::retry::never())
                 .timeout(Duration::from_millis(
-                    server.timeouts.startup_ms.max(server.timeouts.catalog_ms),
+                    server
+                        .timeouts
+                        .startup_ms
+                        .max(server.timeouts.catalog_ms)
+                        .max(server.timeouts.call_ms),
                 ))
                 .connect_timeout(Duration::from_secs(5))
                 .build()?,
@@ -244,6 +262,7 @@ impl Client {
             headers,
             budget,
             secrets,
+            call: Default::default(),
         })
     }
     async fn post(
@@ -259,7 +278,45 @@ impl Client {
         }
         charge(&self.budget.requests, 1, 256)?;
         let value = serde_json::to_value(&message)?;
-        crate::resource_limits::json_bytes(&value, 16 * 1024)
+        let effectful = value.get("method").and_then(Value::as_str) == Some("tools/call");
+        let budget = if effectful {
+            let permit = self.call.lock().unwrap().take().ok_or_else(|| {
+                io::Error::other(
+                    "MCP discovery refuses non-metadata RPC methods; no call authorization",
+                )
+            })?;
+            let mut actual = value
+                .get("params")
+                .cloned()
+                .ok_or_else(|| io::Error::other("Missing MCP call params"))?;
+            // rmcp adds a progress token to every request. It is correlation data,
+            // never extra tool arguments or authority to change the approved call.
+            if let Some(meta) = actual
+                .as_object_mut()
+                .and_then(|object| object.remove("_meta"))
+            {
+                let valid = meta.as_object().is_some_and(|meta| {
+                    meta.len() == 1
+                        && meta
+                            .get("progressToken")
+                            .is_some_and(|token| token.is_string() || token.is_number())
+                });
+                if !valid || crate::resource_limits::json_bytes(&meta, 1024).is_err() {
+                    return Err(io::Error::other("Unexpected MCP call metadata").into());
+                }
+            }
+            if actual != permit.params {
+                return Err(io::Error::other(
+                    "MCP call authorization does not match exact request",
+                )
+                .into());
+            }
+            *permit.request_id.lock().unwrap() = value.get("id").cloned();
+            permit.budget
+        } else {
+            self.budget.clone()
+        };
+        crate::resource_limits::json_bytes(&value, 16 * 1024 + if effectful { 1024 } else { 0 })
             .map_err(|_| io::Error::other("MCP outbound metadata exceeds 16 KiB"))?;
         if let Some(method) = value.get("method").and_then(Value::as_str) {
             if ![
@@ -269,6 +326,7 @@ impl Client {
                 "tools/list",
             ]
             .contains(&method)
+                && !effectful
             {
                 return Err(
                     io::Error::other("MCP discovery refuses non-metadata RPC methods").into(),
@@ -305,7 +363,7 @@ impl Client {
                 .await
                 .map_err(|e| io::Error::other(e.to_string()))?
             {
-                charge(&self.budget.wire, chunk.len(), WIRE_BYTES)?;
+                charge(&budget.wire, chunk.len(), WIRE_BYTES)?;
                 let remaining = 4096 - prefix.len();
                 prefix.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
                 if chunk.len() >= remaining {
@@ -351,15 +409,15 @@ impl Client {
             .trim()
             .to_ascii_lowercase();
         if content_type == "text/event-stream" {
-            let budget = self.budget.clone();
+            let wire_budget = budget.clone();
             let mut frames = FrameBudget::default();
             let bytes = response.bytes_stream().map(move |chunk| {
                 let chunk = chunk.map_err(|e| io::Error::other(e.to_string()))?;
-                charge(&budget.wire, chunk.len(), WIRE_BYTES)?;
+                charge(&wire_budget.wire, chunk.len(), WIRE_BYTES)?;
                 frames.observe(&chunk)?;
                 Ok::<_, io::Error>(chunk)
             });
-            let budget = self.budget.clone();
+            let diagnostics = self.budget.clone();
             let secrets = self.secrets.clone();
             let stream = sse_stream::SseStream::from_bytes_stream(bytes)
                 .map(move |event| {
@@ -376,7 +434,7 @@ impl Client {
                         Ok(event)
                     });
                     if let Err(error) = &checked {
-                        budget.remember(secrets.text(&error.to_string()));
+                        diagnostics.remember(secrets.text(&error.to_string()));
                     }
                     checked
                 })
@@ -392,7 +450,7 @@ impl Client {
             .await
             .map_err(|e| io::Error::other(e.to_string()))?
         {
-            charge(&self.budget.wire, chunk.len(), WIRE_BYTES)?;
+            charge(&budget.wire, chunk.len(), WIRE_BYTES)?;
             body.extend_from_slice(&chunk);
         }
         Ok(StreamableHttpPostResponse::Json(
@@ -440,7 +498,7 @@ impl StreamableHttpClient for Client {
         Err(StreamableHttpError::ServerDoesNotSupportSse)
     }
 }
-fn check_schema(schema: &Value) -> Result<()> {
+fn check_schema(schema: &Value) -> Result<jsonschema::Validator> {
     crate::resource_limits::json_bytes(schema, 16 * 1024)?;
     if schema.get("type").and_then(Value::as_str) != Some("object") {
         bail!("MCP input schema must declare type: object");
@@ -483,8 +541,22 @@ fn check_schema(schema: &Value) -> Result<()> {
         .build(schema)
         .map_err(|_| {
             anyhow::anyhow!("Invalid/unsupported MCP JSON Schema (external retrieval disabled)")
-        })?;
-    Ok(())
+        })
+}
+struct Connection {
+    service: rmcp::service::RunningService<rmcp::RoleClient, Handler>,
+    catalog: Value,
+    client: Client,
+    _cancel: tokio_util::sync::DropGuard,
+    call_ms: u64,
+}
+impl Connection {
+    async fn close(self) -> Result<()> {
+        tokio::time::timeout(Duration::from_secs(2), self.service.cancel())
+            .await
+            .context("MCP client cleanup timed out")??;
+        Ok(())
+    }
 }
 async fn catalog(
     client: Client,
@@ -492,6 +564,17 @@ async fn catalog(
     bindings: &[(String, String)],
     seen: &mut usize,
 ) -> Result<Value> {
+    let connection = connect(client, server, bindings, seen).await?;
+    let result = connection.catalog.clone();
+    connection.close().await?;
+    Ok(result)
+}
+async fn connect(
+    client: Client,
+    server: &Server,
+    bindings: &[(String, String)],
+    seen: &mut usize,
+) -> Result<Connection> {
     let mut config = StreamableHttpClientTransportConfig::with_uri(client.endpoint.clone())
         .max_concurrent_requests(1)
         .reinit_on_expired_session(false)
@@ -596,10 +679,13 @@ async fn catalog(
         "catalog_sha256":format!("{:x}",Sha256::digest(serde_json::to_vec(&tools)?)),
     });
     crate::resource_limits::json_bytes(&result, EXPOSED_BYTES)?;
-    tokio::time::timeout(Duration::from_secs(2), service.cancel())
-        .await
-        .context("MCP client cleanup timed out")??;
-    Ok(result)
+    Ok(Connection {
+        service,
+        catalog: result,
+        client,
+        _cancel,
+        call_ms: server.timeouts.call_ms,
+    })
 }
 pub(crate) async fn discover(root: &Path) -> Result<Value> {
     let cfg = crate::config::load_config(root)?;
@@ -679,3 +765,6 @@ pub(crate) async fn discover(root: &Path) -> Result<Value> {
 #[cfg(test)]
 #[path = "mcp_discovery_tests.rs"]
 mod tests;
+
+#[path = "mcp_runtime.rs"]
+pub(super) mod runtime;

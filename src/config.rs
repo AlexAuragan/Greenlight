@@ -761,7 +761,10 @@ pub(crate) fn load_workflow_inner(
         for tool in step.tools.as_deref().unwrap_or(&[]) {
             if tool.starts_with("mcp.") {
                 crate::mcp::tool_name(tool)?;
-                bail!("MCP execution is not implemented yet; use mcp-inspect for offline configuration validation");
+                if usage != WorkflowUse::Root || step.kind != "agent" {
+                    bail!("MCP tools require a root agent step");
+                }
+                continue;
             }
             if !allowed.contains(&tool.as_str()) {
                 bail!("unknown tool {tool} in {name}");

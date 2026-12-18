@@ -52,6 +52,9 @@ impl ApprovalStore {
     }
 
     fn global_config_path() -> Option<PathBuf> {
+        // TODO(GL-040): pin native global-approval lookup to inherited host
+        // settings before project dotenv can fill an unset XDG_CONFIG_HOME/HOME.
+        // MCP grants never use the global scope; MCP registry/auth use a snapshot.
         if let Some(value) = env::var_os("XDG_CONFIG_HOME") {
             let path = PathBuf::from(value);
             if path.is_absolute() {

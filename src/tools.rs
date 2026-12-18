@@ -1,3 +1,5 @@
+#[path = "mcp_dispatch.rs"]
+mod mcp_dispatch;
 use crate::{
     approval_prompt::{ApprovalMode, ApprovalPrompt, ApprovalReply, PromptDriver},
     approvals::{ApprovalStore, Scope},
@@ -164,6 +166,7 @@ pub struct Tools {
     pub(crate) prompts: PromptDriver,
     prompt_context: Option<String>,
     user_requested: bool,
+    pub(crate) mcp: Option<crate::mcp::Runtime>,
 }
 impl Tools {
     pub fn new(root: PathBuf, policies: Permissions) -> Result<Self> {
@@ -181,6 +184,7 @@ impl Tools {
             prompts: PromptDriver::Terminal,
             prompt_context: None,
             user_requested: false,
+            mcp: None,
         })
     }
     pub fn use_tui(&mut self, requests: Sender<ApprovalPrompt>, answers: Receiver<ApprovalReply>) {
@@ -696,7 +700,9 @@ impl Tools {
     ) -> Result<String> {
         let tool = action.tool.as_deref().context("missing tool")?;
         if tool.starts_with("mcp.") {
-            bail!("MCP execution is not implemented; no server contacted");
+            let (store, session, step) = journal
+                .context("MCP execution requires journaled root ownership; no server contacted")?;
+            return self.call_mcp(action, store, session, step).await;
         }
         match tool {
             "prepare_check" => {
@@ -853,6 +859,7 @@ impl Tools {
             prompts: parent.prompts.scoped(context.clone(), stop),
             prompt_context: None,
             user_requested: false,
+            mcp: None,
         })
     }
 }

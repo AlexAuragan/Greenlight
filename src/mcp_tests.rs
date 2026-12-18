@@ -234,7 +234,7 @@ async fn inspection_and_dispatch_contracts_never_connect_or_create_state() {
         .await
         .unwrap_err()
         .to_string()
-        .contains("not implemented"));
+        .contains("no server contacted"));
     assert!(tools.decisions.is_empty());
     assert_eq!(
         listener.accept().unwrap_err().kind(),
@@ -242,7 +242,7 @@ async fn inspection_and_dispatch_contracts_never_connect_or_create_state() {
     );
 }
 #[test]
-fn workflow_scope_cannot_enable_unimplemented_mcp_or_child_tools() {
+fn root_workflow_can_request_mcp_but_children_cannot() {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir_all(root.path().join("workflows/demo")).unwrap();
     fs::write(
@@ -261,11 +261,13 @@ fn workflow_scope_cannot_enable_unimplemented_mcp_or_child_tools() {
     )
     .unwrap();
     assert!(crate::config::load_config(root.path()).is_ok());
-    assert!(crate::config::load_workflow(root.path(), "demo")
-        .err()
-        .unwrap()
-        .to_string()
-        .contains("not implemented"));
+    assert!(crate::config::load_workflow(root.path(), "demo").is_ok());
+    for usage in [
+        crate::config::WorkflowUse::ExecutableChild,
+        crate::config::WorkflowUse::ReviewImport,
+    ] {
+        assert!(crate::config::load_workflow_inner(root.path(), "demo", &[], usage).is_err());
+    }
     assert!(serde_yaml::from_str::<Project>("tools: [mcp.issues.lookup]\nservers: {}").is_err());
     let child: crate::child_agent::Spec =
         serde_yaml::from_str("tools: [read, mcp.issues.lookup]").unwrap();

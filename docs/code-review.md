@@ -1,5 +1,16 @@
 # Code review
 
+## MCP-3b guarded root dispatch — 2026-12-15
+
+The existing Tools boundary owns live context, approval/grant scope and durable intent transitions. A frozen runtime adapter owns the SDK connection, selected schema/binding, request permit and bounded result normalization. It reuses the discovery lifecycle rather than adding another client/scheduler. CLI startup captures inherited host configuration before dotenv; runtime lookups do not consult checkout-modified environment values. Engine context advertises only explicit root aliases and closes connections at step exit.
+
+Fake integration calls exposed SDK-added progress metadata and the high-level helper's follow-up-round behavior. Dispatch now uses the single-request Peer API and consumes an exact-arguments transport permit once, allowing only bounded correlation metadata. Backend checks run before approval and again before dispatch; pending authorization cannot cross the send boundary. Returned tool errors remain evidence, while lost replies retain bounded diagnostics, record uncertainty and block another model request. Host grants remain server/tool scoped across arguments. No child/manager/verification authority expands.
+
+A separate existing finding remains: native global-approval lookup reads the process environment after project dotenv can fill an unset `XDG_CONFIG_HOME`/`HOME`. MCP registry/auth are snapshot-based and global MCP grants are rejected, but the native lookup needs its own host-path fix/subprocess regression; tracked as GL-040 in TODO and at the lookup site, to resolve before merge.
+
+Explicit-user MCP reruns and clearer recovery UX remain MCP-3c. Live TLS/service compatibility and actual remote-effect inspection remain MCP-4; loopback HTTP injection is private to tests.
+
+
 ## MCP-3a grant and dispatch-ledger foundation — 2026-12-15
 
 The engine retains execution authority; a separate Store ledger supplies atomic durable state and normal history events without talking to transport. A typed MCP grant key excludes arguments and rejects malformed/wildcard/global scopes. The existing permission store now shares its lock/merge/write path for grants and alias revocation, preserving unrelated native entries. Calls reserve a bounded session-wide budget, require a live root/attempt context, and cannot overwrite a definitive outcome or silently replay uncertain work. Explicit recovery uses the project control lock and records a note without asserting server-side success.

@@ -1,5 +1,14 @@
 # Validation
 
+## MCP-3b guarded root calls — 2026-12-15
+
+**929 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); the run includes **32 MCP-focused tests**. Strict all-target Clippy, formatting, locked offline build and actual Rust 1.89.0 compilation pass. Built-CLI smoke checks cover offline root workflow validation, malformed dotenv bypass for MCP inspection/recovery, grant revocation and explicit outcome acknowledgement without a model call or native edit. Eight added tests cover live root tool-boundary calls with TUI request-ID decisions, session/project grants across changed arguments, JSON/SSE replies, deny/schema/workflow/binding/catalog changes, stop before dispatch and in flight, tool errors versus disconnected/oversized/timed-out replies, single-use exact transport permits, host credential/path maps, valid approval choices and tool deadlines longer than metadata deadlines. Root workflow parsing is accepted while executable/imported child MCP profiles remain rejected.
+
+The fixtures exercise the actual SDK/transport through private injected loopback HTTP connections. No real third-party HTTPS/MCP service, credential, model call or remote mutation was used. The production endpoint still requires HTTPS. Tests exposed SDK-generated progress metadata and its high-level follow-up helper; the adapter now accepts only bounded correlation metadata and uses the one-request Peer API. The final regression also verifies the inherited discovery timeout cannot truncate an operator's tool deadline.
+
+MCP-3c explicit-user reruns/recovery presentation and MCP-4 user-selected live compatibility/remote-effect checks remain open. An existing native global-approval path issue is recorded as **GL-040**, to fix before merge; MCP registry/auth use the host snapshot and MCP global grants are unsupported.
+
+
 ## MCP-3a grants and durable call-ledger foundation — 2026-12-15
 
 **921 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`). After a final pending-first inspection-order adjustment, **24 focused MCP tests pass**; strict all-target Clippy, formatting, locked offline build and actual Rust 1.89.0 compilation pass. A built-CLI smoke verifies help, malformed dotenv bypass, revocation preserving native grants, pending inspection and explicit acknowledgement without model calls or native edits. Eight new tests cover argument-independent typed grant identity, session/project isolation and persistence, cross-client revocation, native grant preservation, invalid/global/argument-scoped grant rejection, prepared/dispatched restart recovery, uncertain-outcome blocking, live root/attempt/store authority, atomic event/state rollback, result correlation/duplicate rejection, evidence bounds, session budget across an actual fork and pending-first bounded inspection.

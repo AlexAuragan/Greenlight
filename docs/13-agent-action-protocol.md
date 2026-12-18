@@ -4,6 +4,20 @@
 
 Scope: *one model response describing one action*. This document is **not** the schema for `greenlight.yaml`, `workflows/*/workflow.yaml` or step Markdown frontmatter; those are independent authoring interfaces covered by [`02-workflow-format.md`](02-workflow-format.md) and the strict serde types in `src/config.rs`. The deviation detector's `detected`/`reason` response is likewise a separate internal schema.
 
+## Registered MCP tools
+
+A workflow-enabled registered external tool uses `action: tool`, its exact namespaced alias and an `arguments` object matching the advertised input schema:
+
+```yaml
+action: tool
+tool: mcp.issues.lookup
+arguments:
+  issue_key: GL-022
+```
+
+This alias/argument example is illustrative, not a built-in tool. `arguments` is valid only for namespaced MCP calls; native `input`, `path`, range/query, content/artifact and deviation fields are invalid on these calls. Typed JSON-compatible arguments are bounded to 16 KiB/depth 64 before schema validation. Root project/workflow registration, live ownership, host approval and transport/ledger limits all apply. Server descriptions, annotations and results are untrusted data; remote effects are not native project edits or verification. See [MCP configuration, runtime and remaining work](75-mcp-capability-and-permission-design.md#mcp-3b-delivery--guarded-root-workflow-tools).
+
+
 ## 1. Wire format and validation
 
 - Each coding-agent response describes **one YAML mapping**. The prompt requests a plain mapping or one `yaml` / `yml` fence without surrounding prose. The runtime also recognizes an unlabeled fence. For compatibility, the runtime can extract one unambiguous fenced mapping surrounded by ordinary commentary; it never searches prose for a bare action. The YAML parser also accepts its JSON-compatible mapping syntax, but a `json` fence is not part of the contract.

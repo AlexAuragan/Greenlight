@@ -13,6 +13,7 @@ use std::{
 #[path = "mcp_discovery.rs"]
 mod discovery;
 pub(crate) use discovery::discover;
+pub(crate) use discovery::runtime::{capture_environment, Runtime};
 
 const REGISTRY_BYTES: u64 = 64 * 1024;
 const ARGUMENT_BYTES: usize = 16 * 1024;
