@@ -1,5 +1,12 @@
 # Validation
 
+## MCP-3a grants and durable call-ledger foundation — 2026-12-15
+
+**921 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`). After a final pending-first inspection-order adjustment, **24 focused MCP tests pass**; strict all-target Clippy, formatting, locked offline build and actual Rust 1.89.0 compilation pass. A built-CLI smoke verifies help, malformed dotenv bypass, revocation preserving native grants, pending inspection and explicit acknowledgement without model calls or native edits. Eight new tests cover argument-independent typed grant identity, session/project isolation and persistence, cross-client revocation, native grant preservation, invalid/global/argument-scoped grant rejection, prepared/dispatched restart recovery, uncertain-outcome blocking, live root/attempt/store authority, atomic event/state rollback, result correlation/duplicate rejection, evidence bounds, session budget across an actual fork and pending-first bounded inspection.
+
+The ledger is a backend foundation, not a connected tool executor. Workflow MCP enablement remains rejected and discovery still refuses effectful methods. No third-party service, credential, tool execution or model call was introduced by these tests. MCP-3b/c still need frozen workflow capabilities, trusted credential capture, approvals, dispatch, cancellation and full CLI/TUI execution evidence.
+
+
 ## MCP-2 bounded metadata discovery — 2026-12-15
 
 **913 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. A built-CLI smoke verifies help, disabled discovery with malformed project dotenv, and no registry/state requirement. The locked production dependency graph and discovery code also compile with actual **Rust 1.89.0**. Eight added tests cover JSON/SSE/paginated catalogs, missing/duplicate/drifting tools, unsupported versions/capabilities, callback rejection, auth error redaction, redirect refusal, deadlines, no effectful POST/retry, wire/frame/event/tool/schema bounds, offline HTTP/file-reference rejection and disabled discovery without project state. The original offline inspector and all historical engine/provider/context tests remain green.

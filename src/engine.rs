@@ -254,6 +254,7 @@ impl Engine {
         model_override: Option<&str>,
     ) -> Result<()> {
         self.store.ensure_no_pending_writes()?;
+        self.store.ensure_no_pending_mcp()?;
         let mut s = self.store.session(session_id)?;
         self.tools.approvals.bind_session(&s.id)?;
         let mut steps = 0usize;
@@ -906,6 +907,7 @@ impl Engine {
         let interaction = request.interaction;
         use crate::provider_failure::{Failure, Kind};
         for attempt in 1..=5 {
+            self.store.ensure_no_pending_mcp()?;
             if transport
                 .retry_cancel
                 .load(std::sync::atomic::Ordering::SeqCst)

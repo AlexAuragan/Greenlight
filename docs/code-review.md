@@ -1,5 +1,12 @@
 # Code review
 
+## MCP-3a grant and dispatch-ledger foundation — 2026-12-15
+
+The engine retains execution authority; a separate Store ledger supplies atomic durable state and normal history events without talking to transport. A typed MCP grant key excludes arguments and rejects malformed/wildcard/global scopes. The existing permission store now shares its lock/merge/write path for grants and alias revocation, preserving unrelated native entries. Calls reserve a bounded session-wide budget, require a live root/attempt context, and cannot overwrite a definitive outcome or silently replay uncertain work. Explicit recovery uses the project control lock and records a note without asserting server-side success.
+
+The network boundary remains disconnected, with narrowly annotated future entry points. Workflow MCP tools still fail before model dispatch. This is the first MCP-3 increment, not a claim that approval/execution/cancellation are implemented. The next increment must capture credentials before checkout dotenv, refresh saved MCP grants at dispatch, validate the frozen selected schema/binding and check owner/stop immediately before sending. Audit-only record inspection is bounded independently of the project-wide unresolved-call gate.
+
+
 ## MCP-2 bounded metadata discovery — 2026-12-15
 
 One backend adapter keeps registry trust separate from the SDK lifecycle and existing engine authority. A fixed-endpoint reqwest adapter reuses rustls and rejects redirects, proxies, retries, subscriptions and effectful methods. Shared wire/event/request budgets apply before decoding; SDK JSON-RPC and the SSE parser handle protocol framing. Explicit protocol negotiation, offline schema compilation, selected-definition hashes and catalog-change rejection bound what discovery can expose. Unsupported callback handlers return errors rather than granting incidental host capabilities. Known auth/session values are redacted from captured output; original bounded transport diagnostics survive generic SDK channel errors.

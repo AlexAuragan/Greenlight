@@ -110,6 +110,7 @@ impl Store {
         )?;
         let lock = self.lock_idle_session(id)?;
         self.ensure_no_pending_writes()?;
+        self.ensure_no_pending_mcp()?;
         let mut session = self.session(id)?;
         if initial.active_branch != session.active_branch {
             bail!("Session branch changed before execution claim");

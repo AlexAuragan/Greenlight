@@ -41,10 +41,13 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
     - [x] MCP-1: offline trusted registry versus project alias requests, bounded typed namespaced actions and `mcp-inspect`, candidate SDK/schema versions reviewed, deterministic fixtures/fake endpoint proving no connection. No credential lookup, server/process launch, tool grants or execution. Workflow MCP tools remain explicitly blocked.
     - [x] MCP-2: pinned SDK/schema dependencies compile on Rust 1.89; explicit `mcp-discover` implements bounded initialization/catalog discovery, offline schema/identity validation, fixed-endpoint transport/auth and JSON/SSE fake-server fixtures. Metadata only; workflow enablement, grants and tool execution remain MCP-3.
     - [ ] MCP-3: guarded root dispatch with once/session/persistent-project server/tool grants across arguments, durable intents/uncertain outcomes, cancellation and shared CLI/TUI audit evidence; no automatic effectful retries.
+        - [x] MCP-3a: typed tool grant identity/storage and revocation; owner/attempt-bound durable call ledger with atomic audit events, session reservation cap, unresolved-call execution gate, read-only outcome inspection and explicit no-replay recovery. Backend foundation only: transport cannot execute calls yet.
+        - [ ] MCP-3b: freeze/advertise selected catalogs in root contexts, capture trusted credentials before project dotenv, enforce workflow/schema/owner/stop/budget checks, show once/session/project approval choices and dispatch each authorized call once.
+        - [ ] MCP-3c: wire cancellation/unknown outcomes and user reruns into CLI/TUI history/dumps; fake-server and end-to-end approval/recovery tests before enabling workflow tools.
     - [ ] MCP-4: review and user-selected disposable integration smoke test before broader servers/transports/grants. Local subprocess isolation and child MCP remain deferred.
 
 
-**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction quality/default-policy acceptance stays open for API models, with no automatic model selection or fallback. **Next delivery:** MCP-3 guarded root dispatch, once/session/project server/tool grants and durable uncertainty/history; indexing stays conditional on measured need. GL-038 still precedes large UI experiments.
+**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction quality/default-policy acceptance stays open for API models, with no automatic model selection or fallback. **Next delivery:** MCP-3b root catalog/credential/approval/dispatch wiring, then MCP-3c cancellation/recovery and end-to-end evidence; indexing stays conditional on measured need. GL-038 still precedes large UI experiments.
 
 ## Before further UI experiments
 

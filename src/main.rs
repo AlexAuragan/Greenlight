@@ -50,6 +50,7 @@ mod manager_delivery;
 mod manager_inbox;
 mod markdown;
 mod mcp;
+mod mcp_journal;
 mod model_budget;
 mod parallel_review;
 mod paths;
@@ -119,6 +120,20 @@ enum Commands {
     McpInspect,
     /// Explicitly discover registered MCP tool catalogs; no execution or model calls
     McpDiscover,
+    /// Inspect recorded MCP dispatch intents and uncertain remote outcomes
+    McpOutcomes,
+    /// Revoke this tool's saved project grant, or its grant in the selected session
+    McpRevoke {
+        tool: String,
+        #[arg(long)]
+        session: Option<String>,
+    },
+    /// Record explicit recovery without rerunning a remote call or claiming rollback
+    McpAcknowledge {
+        intent: String,
+        #[arg(long)]
+        note: String,
+    },
     /// Initialize project-local settings and bundled workflows without overwriting files
     Init,
     /// Validate a workflow and referenced step files
@@ -501,10 +516,45 @@ async fn main() -> Result<()> {
     }
     let cwd = std::env::current_dir()?;
     let root = project::resolve_root(cli.root.as_deref(), &cwd, matches!(command, Commands::Init))?;
-    if !matches!(command, Commands::McpInspect | Commands::McpDiscover) {
+    if !matches!(
+        command,
+        Commands::McpInspect
+            | Commands::McpDiscover
+            | Commands::McpOutcomes
+            | Commands::McpRevoke { .. }
+            | Commands::McpAcknowledge { .. }
+    ) {
         project::load_environment(&root)?;
     }
     match command {
+        Commands::McpRevoke { tool, session } => {
+            let mut approvals = approvals::ApprovalStore::open(&root)?;
+            let scope = if let Some(id) = session {
+                let selected = store::Store::open(&root)?.session(&id)?;
+                approvals.bind_session(&selected.id)?;
+                approvals::Scope::Session
+            } else {
+                approvals::Scope::Project
+            };
+            approvals.revoke_mcp(scope, &tool)?;
+            println!(
+                "Saved {scope:?} grant revoked for {tool}; other scopes and tools are unchanged."
+            );
+        }
+        Commands::McpOutcomes => {
+            let store = store::Store::open(&root)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &serde_json::json!({"records":store.mcp_intents()?,"limit":100,"order":"unresolved first, then newest; older records remain in conversation history","note":"Dispatched without a definitive response is uncertain, even if a send may not have reached the server. No automatic replay."})
+                )?
+            );
+        }
+        Commands::McpAcknowledge { intent, note } => {
+            let store = store::Store::open(&root)?;
+            store.acknowledge_mcp(&intent, &note)?;
+            println!("Recovery recorded. No remote call was rerun; this does not establish remote success or rollback.");
+        }
         Commands::McpDiscover => println!(
             "{}",
             serde_json::to_string_pretty(&mcp::discover(&root).await?)?
