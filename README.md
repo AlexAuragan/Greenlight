@@ -8,7 +8,7 @@ This is an **experimental harness**, not a production-ready agent. DeepInfra is 
 
 - Rust 1.89 or newer, Cargo, Git and a C compiler
 - Linux, Bubblewrap at `/usr/bin/bwrap`, and enabled unprivileged user namespaces
-- DeepInfra API key
+- Credentials for the configured API provider; explicitly keyless local Ollama needs no API key
 - Optionally, a Brave Search API key for web searches
 - Git is recommended for checkpoints. Greenlight can **explicitly restore recorded native writes**, but it does not automatically restore arbitrary project files, Git state, or external effects
 
@@ -22,7 +22,7 @@ cd Greenlight
 bash install.sh
 ```
 
-During review, switch to `feat/install-and-project-layout` and pass `--ref feat/install-and-project-layout` to the installer. After merge, `master` is the default. The installer remembers your selected ref and binary location; rerunning it fetches and builds upgrades. Use `--ref master` to switch back after merge. Add the printed binary directory to PATH if needed.
+The installer defaults to `master` and remembers your selected ref and binary location; rerunning it fetches and builds upgrades. If you previously installed a review branch, pass `--ref master` to return to the merged version. Add the printed binary directory to PATH if needed.
 
 Then, in any project:
 
