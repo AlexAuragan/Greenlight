@@ -1,6 +1,6 @@
 # MCP-4 review and live acceptance
 
-Status: **MCP-4 controlled Playwright integration acceptance passed**, including verified HTTPS and both supported authentication modes. The target is a disposable self-hosted browser service; no external account is needed. Review baseline: `0ea8560` on `feat/ollama-local-test-kit`. Changes remain on the feature branch, unmerged. This establishes the tested subset, not compatibility with every hosted MCP service.
+Status: **MCP-4 controlled Playwright integration acceptance passed**, including verified HTTPS and both supported authentication modes. The target is a disposable self-hosted browser service; no external account is needed. Review baseline: `0ea8560` on `feat/ollama-local-test-kit`. Changes are merged into `master`. This establishes the tested subset, not compatibility with every hosted MCP service.
 
 ## Verified HTTPS and authentication result
 

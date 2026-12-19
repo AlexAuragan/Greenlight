@@ -1,6 +1,6 @@
 # GL-022 provider selection and context scope
 
-Recorded 2026-12-12 after the child protocol-reliability slice. Named project-level provider selection is implemented on the unmerged feature branch as of 2026-12-13. This plan bounds the remaining work instead of combining provider routing, compaction, retrieval and MCP into one change.
+Recorded 2026-12-12 after the child protocol-reliability slice. Named project-level selection and role/workflow/child routing are now merged into `master`; API compaction-quality/default-policy acceptance remains open. This plan bounds the remaining work instead of combining provider routing, compaction, retrieval and MCP into one change.
 
 ## Current boundary and prerequisite fix
 

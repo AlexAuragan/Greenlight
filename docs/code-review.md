@@ -1,5 +1,13 @@
 # Code review
 
+## Feature-branch integration review and merge
+
+Reviewed the aggregate changes through `e489b8d` against `master`, using the incremental reviews below and a final pass over provider selection/credential capture, pinned continuation routing, opt-in compaction publication, bounded project reads/search, MCP ownership/approvals/uncertainty and identity-based Inbox reply routing. No additional code blocker was found. Fixed the stale installer review-branch instructions, clarified keyless provider requirements and indexed provider routing/MCP acceptance documentation.
+
+Final checks pass: 936 unit and four real-CLI integration tests (940 ordinary tests; eighteen opt-in cases ignored), strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation. The previously captured HTTP/HTTPS bearer/HTTPS header browser runs remain the live integration evidence; this final pass did not repeat paid inference or broaden that evidence to arbitrary hosted services.
+
+The feature branch is merged into `master`, including GL-037, GL-040 and the implemented GL-022 slices. GL-022 remains open for explicitly selected API summarization-quality/default-policy evaluation; indexing is conditional on measured need. GL-038 frontend/backend decoupling remains a prerequisite for GL-039 chat-first UI work. Compaction stays opt-in at depth one, local-model tuning stays deferred, and the controlled MCP acceptance does not imply OAuth/stdio/child or universal hosted-server support. Earlier dated delivery notes retain their historical branch status.
+
 ## MCP-4 HTTPS/auth acceptance
 
 The existing HTTP builder is extracted without changing settings, so the real-browser TLS test uses the same verification, redirect/retry/proxy policy and deadlines as production. Test-only CA trust is applied privately; there is no production insecure-TLS flag, private-CA registration or system trust modification. The runner creates a one-day leaf/CA pair, deletes private key files after listener setup and checks an ephemeral bearer or API-key-header credential before forwarding to the real local MCP service. Credentials are removed before the internal upstream hop and never saved in fixture state/evidence.

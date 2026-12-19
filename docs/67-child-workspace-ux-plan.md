@@ -4,13 +4,13 @@
 
 ## Acceptance update — 2026-12-12
 
-The user accepts the current pass as good enough for now. GL-037 is ready for review/merge; `feat/ollama-local-test-kit` remains unmerged. Further changes to the primary interaction model are a separate [chat-first and application-boundary brief](69-chat-first-ui-boundary.md), tracked as GL-039 after the GL-038 decoupling prerequisite. Earlier pending-acceptance notes below describe intermediate checkpoints, not the current backlog status.
+The user accepts the current pass as good enough for now. The accepted GL-037 pass is merged into `master` after the feature-branch integration review. Further changes to the primary interaction model are a separate [chat-first and application-boundary brief](69-chat-first-ui-boundary.md), tracked as GL-039 after the GL-038 decoupling prerequisite. Earlier pending-acceptance notes below describe intermediate checkpoints, not the current backlog status.
 
 ## Delivery status
 
-Implemented on `feat/ollama-local-test-kit`, unmerged: dedicated **[4] Inbox**, current-session/project scope, identity-based request counts and direct scoped actions; default recorded-stage/child activity grouping with expandable supporting records; typed evidence and exact raw access; Assistant/You question/reply messages with captured prior exchanges; explicit code copying and private text-file fallback; uniform resting buttons and initial Inspect evidence focus; compact navigation and child-only workflow labels. **[a] Answer question** remains the direct current-session shortcut. Esc preserves drafts and unresolved requests.
+Merged into `master`: dedicated **[4] Inbox**, current-session/project scope, identity-based request counts and direct scoped actions; default recorded-stage/child activity grouping with expandable supporting records; typed evidence and exact raw access; Assistant/You question/reply messages with captured prior exchanges; explicit code copying and private text-file fallback; uniform resting buttons and initial Inspect evidence focus; compact navigation and child-only workflow labels. **[a] Answer question** remains the direct current-session shortcut. Esc preserves drafts and unresolved requests.
 
-Project Inbox loads up to 128 sessions and says when truncated. Live decisions owned by another process are explicitly unavailable with unknown count; their authorizations cannot be recreated from saved history. Conversation previews retain at most nine exchanges/64 KiB, with an omission notice and full dump access. Legacy/partial history is labelled and never supplies inferred progress. User acceptance testing and merge remain pending; this package does not add a scheduler or automatic tool retries.
+Project Inbox loads up to 128 sessions and says when truncated. Live decisions owned by another process are explicitly unavailable with unknown count; their authorizations cannot be recreated from saved history. Conversation previews retain at most nine exchanges/64 KiB, with an omission notice and full dump access. Legacy/partial history is labelled and never supplies inferred progress. The pass is accepted and merged; this package does not add a scheduler or automatic tool retries.
 
 ## Manual feedback follow-up — 2026-12-12
 

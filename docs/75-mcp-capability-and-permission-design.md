@@ -1,6 +1,6 @@
 # Opt-in MCP tools — GL-022 design gate
 
-Recorded 2026-12-15. **MCP-1 offline contracts and MCP-2 explicit metadata discovery/schema validation are implemented on the feature branch. MCP-3a/b add grant persistence, the durable call ledger, frozen root capabilities and guarded dispatch through CLI/TUI approvals. MCP-3c adds explicit-user reruns and readable recovery. MCP-4 review and controlled Playwright HTTPS/auth integration acceptance are complete; arbitrary hosted-service compatibility is not implied.** API-first model use does not determine MCP transport. The initial recommendation is a bounded remote HTTPS tools client; local subprocess servers require a separate isolation decision. Compaction quality/default-policy acceptance and optional indexing remain independent.
+Recorded 2026-12-15. **MCP-1 offline contracts and MCP-2 explicit metadata discovery/schema validation are implemented in `master`. MCP-3a/b add grant persistence, the durable call ledger, frozen root capabilities and guarded dispatch through CLI/TUI approvals. MCP-3c adds explicit-user reruns and readable recovery. MCP-4 review and controlled Playwright HTTPS/auth integration acceptance are complete; arbitrary hosted-service compatibility is not implied.** API-first model use does not determine MCP transport. The initial recommendation is a bounded remote HTTPS tools client; local subprocess servers require a separate isolation decision. Compaction quality/default-policy acceptance and optional indexing remain independent.
 
 ## User experience and scope
 
