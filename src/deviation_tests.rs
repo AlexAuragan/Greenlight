@@ -1153,6 +1153,7 @@ async fn saved_retry_after_survives_worker_cancellation_and_owner_recovery() {
             raw_usage: None,
             response_id: None,
             response_model: None,
+            finish_reason: None,
         });
     h.run().await;
     let s = h.engine.store.session(&h.session).unwrap();

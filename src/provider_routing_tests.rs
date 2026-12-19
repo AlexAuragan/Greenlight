@@ -481,6 +481,7 @@ async fn context_measurements_use_selected_capacity_and_exact_traced_messages() 
         raw_usage: Some(json!({"prompt_tokens":99999,"completion_tokens":1})),
         response_id: None,
         response_model: None,
+        finish_reason: None,
     });
     assert_eq!(finished.counts.input.value, Some(99999));
     assert_eq!(

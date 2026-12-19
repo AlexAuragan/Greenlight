@@ -323,6 +323,8 @@ pub struct Call {
     pub model: String,
     pub response_id: Option<String>,
     pub response_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub finish_reason: Option<String>,
     pub status: String,
     pub counts: Counts,
     pub metadata: ModelMetadata,
@@ -365,6 +367,7 @@ impl Call {
             model: model.into(),
             response_id: None,
             response_model: None,
+            finish_reason: None,
             status: "started-or-interrupted".into(),
             counts,
             metadata,
@@ -380,6 +383,7 @@ impl Call {
         .into();
         self.response_id = response.response_id.clone();
         self.response_model = response.response_model.clone();
+        self.finish_reason = response.finish_reason.clone();
         self.counts.finish(&self.model, &self.metadata, response);
         if self
             .response_model
@@ -817,10 +821,35 @@ mod tests {
             raw_usage: Some(raw),
             response_id: Some("response-fixture".into()),
             response_model: None,
+            finish_reason: None,
         }
     }
     fn usage() -> Value {
         json!({"prompt_tokens":100,"prompt_tokens_details":{"cached_tokens":40},"completion_tokens":20,"completion_tokens_details":{"reasoning_tokens":5}})
+    }
+
+    #[test]
+    fn finish_reason_roundtrips_and_older_accounting_remains_readable() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let session = store.create("demo", "goal", "work").unwrap();
+        let mut record = call(&session);
+        let mut reply = response(usage());
+        reply.finish_reason = Some("length".into());
+        record.finish(&reply);
+        let mut value = serde_json::to_value(&record).unwrap();
+        assert_eq!(
+            serde_json::from_value::<Call>(value.clone())
+                .unwrap()
+                .finish_reason
+                .as_deref(),
+            Some("length")
+        );
+        value.as_object_mut().unwrap().remove("finish_reason");
+        assert!(serde_json::from_value::<Call>(value)
+            .unwrap()
+            .finish_reason
+            .is_none());
     }
 
     #[test]
@@ -850,6 +879,7 @@ mod tests {
             raw_usage: None,
             response_id: None,
             response_model: None,
+            finish_reason: None,
         });
         assert!(record
             .counts

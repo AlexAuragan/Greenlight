@@ -50,6 +50,7 @@ struct Stream {
     id: Option<String>,
     model: Option<String>,
     finished: bool,
+    finish_reason: Option<String>,
     done: bool,
     saw_content: bool,
     failure: Option<Failure>,
@@ -143,6 +144,7 @@ impl Stream {
             }
             if !choice["finish_reason"].is_null() {
                 self.finished = true;
+                self.finish_reason = choice["finish_reason"].as_str().map(str::to_owned);
             }
         }
         Ok(())
@@ -164,6 +166,7 @@ impl Stream {
             raw_usage: self.usage,
             response_id: self.id,
             response_model: self.model,
+            finish_reason: self.finish_reason,
         }
     }
 }
@@ -237,12 +240,31 @@ mod tests {
         stream.feed(b"data: [DONE]\n\n", &preview).unwrap();
         let result = stream.completion(None);
         assert!(result.failure.is_none());
+        assert_eq!(result.finish_reason.as_deref(), Some("stop"));
         assert_eq!(result.content.unwrap(), "café👩‍💻");
         assert_eq!(
             result.raw_usage.unwrap()["prompt_tokens_details"]["cached_tokens"],
             4
         );
     }
+    #[test]
+    fn terminal_reason_is_retained_without_usage_or_invented_for_interruption() {
+        for reason in ["length", "content_filter", "future_reason"] {
+            let preview = Preview::default();
+            let mut stream = Stream::default();
+            stream.feed(event(serde_json::json!({"choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]})).as_bytes(), &preview).unwrap();
+            stream.feed(event(serde_json::json!({"choices":[{"index":0,"delta":{},"finish_reason":reason}]})).as_bytes(), &preview).unwrap();
+            stream.feed(b"data: [DONE]\n\n", &preview).unwrap();
+            let completion = stream.completion(None);
+            assert_eq!(completion.finish_reason.as_deref(), Some(reason));
+            assert!(completion.raw_usage.is_none());
+            assert_eq!(completion.content.unwrap(), "partial");
+        }
+        let completion = Stream::default().completion(None);
+        assert!(completion.failure.is_some());
+        assert!(completion.finish_reason.is_none());
+    }
+
     #[test]
     fn truncated_or_error_stream_never_returns_an_executable_action_or_retries() {
         for body in [

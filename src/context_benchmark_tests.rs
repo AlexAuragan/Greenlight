@@ -8,6 +8,7 @@ fn memory(messages: &[Value]) -> bool {
         .starts_with("Create a bounded memory")
         || messages[0]["content"] == crate::context_evidence::BULLET_SYSTEM
         || messages[0]["content"] == crate::context_evidence::SOURCE_BULLET_SYSTEM
+        || messages[0]["content"] == crate::context_evidence::GROUPED_SOURCE_SYSTEM
 }
 fn respond(messages: &[Value]) -> std::result::Result<String, String> {
     if let Some(reply) = crate::context_evidence::scripted_extracts(messages) {

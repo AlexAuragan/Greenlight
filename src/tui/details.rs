@@ -197,6 +197,10 @@ fn usage_text(report: &Report) -> String {
 fn request_text(call: &Call) -> String {
     let mut text = format!("Request details · recorded dispatch\n\nRequested model: {}\nReturned model: {}\nStatus: {}\nPurpose: {}\nStep: {}\nStarted: {}\n\nInput: {}\nCached input (subset): {}\nOutput: {}\nCache creation (subset): {}\nReasoning tokens: {}\n\n",call.model,call.response_model.as_deref().unwrap_or("Not recorded"),call.status,call.purpose,call.step,call.started_at_utc,count(&call.counts.input),count(&call.counts.cached_input),count(&call.counts.output),count(&call.counts.cache_creation),call.counts.reasoning.map(|n|n.to_string()).unwrap_or_else(||"Not recorded".into()));
     text.push_str(&format!(
+        "Provider finish reason: {}\n\n",
+        call.finish_reason.as_deref().unwrap_or("Not recorded")
+    ));
+    text.push_str(&format!(
         "Provider: {} · profile: {}\n\n",
         call.provider,
         call.provider_profile.as_deref().unwrap_or("Not recorded")

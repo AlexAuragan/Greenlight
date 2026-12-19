@@ -109,7 +109,7 @@ pub fn record_response(
     let message = text
         .map(|text| save_message(store, &json!({"role":"assistant","content":text})))
         .transpose()?;
-    store.event(s,Some(&call.step),"model.response",&json!({"schema_version":1,"call_id":call.id,"purpose":call.purpose,"status":call.status,"elapsed_ms":elapsed_ms,"message":message}).to_string())?;
+    store.event(s,Some(&call.step),"model.response",&json!({"schema_version":1,"call_id":call.id,"purpose":call.purpose,"status":call.status,"finish_reason":call.finish_reason,"elapsed_ms":elapsed_ms,"message":message}).to_string())?;
     Ok(())
 }
 

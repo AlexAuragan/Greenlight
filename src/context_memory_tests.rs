@@ -806,7 +806,7 @@ async fn bounded_root_prefix_keeps_unselected_exchanges_and_publishes_reopenable
     let f = prefix_fixture(false);
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.session, &id).unwrap();
-    assert_eq!(candidate.schema_version, 11);
+    assert_eq!(candidate.schema_version, 13);
     let selection = candidate.selection.as_ref().unwrap();
     let plan = f
         .engine
@@ -979,7 +979,11 @@ pub(crate) async fn historical_candidate(
         },
         citations: vec![plan.messages[plan.candidates[0].end - 1].clone()],
     };
-    let progress = matches!(contract, Contract::Grounded | Contract::Bullets).then(|| {
+    let progress = matches!(
+        contract,
+        Contract::Grounded | Contract::Bullets | Contract::SourceBullets
+    )
+    .then(|| {
         crate::context_evidence::Progress::capture(&engine.store, s, &plan, &original).unwrap()
     });
     let reply = if contract == Contract::Grounded {
@@ -996,7 +1000,7 @@ pub(crate) async fn historical_candidate(
             }],
         })
         .unwrap()
-    } else if contract == Contract::Bullets {
+    } else if matches!(contract, Contract::Bullets | Contract::SourceBullets) {
         "* preserved historical tool evidence".into()
     } else {
         serde_json::to_string(&legacy).unwrap()
@@ -1014,7 +1018,7 @@ pub(crate) async fn historical_candidate(
         .dispatch_model_call(s, &s.current_step, PURPOSE, &model, &input, None)
         .await
         .unwrap();
-    let memory: Memory = if contract == Contract::Bullets {
+    let memory: Memory = if matches!(contract, Contract::Bullets | Contract::SourceBullets) {
         Memory::Bullets(crate::context_evidence::Bullets::parse(&raw).unwrap())
     } else {
         serde_json::from_str(&raw).unwrap()
@@ -1060,7 +1064,9 @@ pub(crate) async fn historical_candidate(
     });
     let candidate = Candidate {
         progress,
-        prompt_version: if contract == Contract::Bullets {
+        prompt_version: if contract == Contract::SourceBullets {
+            Some(5)
+        } else if contract == Contract::Bullets {
             Some(4)
         } else if contract == Contract::Grounded {
             Some(3)
@@ -1072,7 +1078,13 @@ pub(crate) async fn historical_candidate(
         selection: selection.clone(),
         actor: plan.actor.clone(),
         retained_projection,
-        schema_version: if contract == Contract::Bullets {
+        schema_version: if contract == Contract::SourceBullets {
+            if plan.actor.is_some() {
+                12
+            } else {
+                11
+            }
+        } else if contract == Contract::Bullets {
             if plan.actor.is_some() {
                 10
             } else {
@@ -1270,8 +1282,8 @@ async fn current_projection_separates_host_progress_from_extracts_and_detects_ta
     let f = Fixture::new();
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.session, &id).unwrap();
-    assert_eq!(candidate.schema_version, 11);
-    assert_eq!(candidate.prompt_version, Some(5));
+    assert_eq!(candidate.schema_version, 13);
+    assert_eq!(candidate.prompt_version, Some(6));
     let Memory::Bullets(_) = candidate.memory else {
         panic!("Bullet extracts expected")
     };
@@ -1499,39 +1511,38 @@ fn source_only_prompt_cannot_receive_goal_only_facts_or_future_actions() {
         .store
         .context_plan(&f.session, Some(f.plan_event))
         .unwrap();
-    let first = memory_messages(
+    for contract in [Contract::SourceBullets, Contract::GroupedSource] {
+        let first = memory_messages(
         &plan,
         &f.original,
         "GOAL-ONLY-938: read missing-later.txt, then register final-report.md and claim success",
-        Contract::SourceBullets,
+        contract,
     )
     .unwrap();
-    let second = memory_messages(
-        &plan,
-        &f.original,
-        "A completely different task with different future outcomes",
-        Contract::SourceBullets,
-    )
-    .unwrap();
-    assert_eq!(
-        first, second,
-        "Task changes must not change source-only model input"
-    );
-    assert_eq!(
-        first[0]["content"],
-        crate::context_evidence::SOURCE_BULLET_SYSTEM
-    );
-    let body = first[1]["content"].as_str().unwrap();
-    for omitted in [
-        "GOAL-ONLY-938",
-        "missing-later.txt",
-        "final-report.md",
-        "action: tool",
-    ] {
-        assert!(!body.contains(omitted));
-    }
-    for span in &plan.candidates {
-        assert!(body.contains(f.original[span.end - 1]["content"].as_str().unwrap()));
+        let second = memory_messages(
+            &plan,
+            &f.original,
+            "A completely different task with different future outcomes",
+            contract,
+        )
+        .unwrap();
+        assert_eq!(
+            first, second,
+            "Task changes must not change source-only model input"
+        );
+        assert_eq!(first[0]["content"], contract.system());
+        let body = first[1]["content"].as_str().unwrap();
+        for omitted in [
+            "GOAL-ONLY-938",
+            "missing-later.txt",
+            "final-report.md",
+            "action: tool",
+        ] {
+            assert!(!body.contains(omitted));
+        }
+        for span in &plan.candidates {
+            assert!(body.contains(f.original[span.end - 1]["content"].as_str().unwrap()));
+        }
     }
 }
 
@@ -1541,7 +1552,7 @@ async fn provider_reported_output_cap_keeps_original_context_and_exact_response(
         let f = Fixture::new();
         let cap = u64::from(f.engine.provider.cfg.max_tokens);
         let body = "* supported partial source fact";
-        let completion = crate::provider::Completion::parse(200,&json!({"choices":[{"message":{"content":body},"finish_reason":if reaches_cap {"length"} else {"stop"}}],"usage":{"prompt_tokens":200,"completion_tokens":if reaches_cap {cap} else {cap-1}}}).to_string()).unwrap();
+        let completion = crate::provider::Completion::parse(200,&json!({"choices":[{"message":{"content":body},"finish_reason":"stop"}],"usage":{"prompt_tokens":200,"completion_tokens":if reaches_cap {cap} else {cap-1}}}).to_string()).unwrap();
         f.script.lock().unwrap().completions.push_back(completion);
         let result = f
             .engine
@@ -1567,6 +1578,54 @@ async fn provider_reported_output_cap_keeps_original_context_and_exact_response(
                 .context_memory(&f.session, &result.unwrap())
                 .is_ok());
         }
+        assert_eq!(
+            f.engine
+                .store
+                .pending_continuation(&f.session, false)
+                .unwrap()
+                .unwrap()
+                .id,
+            f.source.id
+        );
+    }
+}
+
+#[tokio::test]
+async fn incomplete_provider_finish_reasons_retain_response_and_original_context() {
+    for reason in ["length", "content_filter", "tool_calls", "future_reason"] {
+        let f = Fixture::new();
+        let body = "* supported partial source fact";
+        let completion = crate::provider::Completion::parse(
+            200,
+            &json!({
+                "choices":[{"message":{"content":body},"finish_reason":reason}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        f.script.lock().unwrap().completions.push_back(completion);
+        let error = f
+            .engine
+            .generate_context_memory(&f.session.id, f.plan_event)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("finish reason"));
+        let calls = f
+            .engine
+            .store
+            .usage_report(&f.session, crate::usage::Scope::Branch)
+            .unwrap()
+            .calls;
+        assert_eq!(calls.last().unwrap().finish_reason.as_deref(), Some(reason));
+        let history = f.engine.store.history(&f.session).unwrap();
+        assert!(!history.iter().any(|e| e.2 == "context.memory"));
+        let reply = history.iter().find(|e| e.2 == "model.response").unwrap();
+        let value: Value = serde_json::from_str(&reply.3).unwrap();
+        assert_eq!(value["finish_reason"], reason);
+        let exact =
+            conversation_dump::load_message(&f.engine.store, value["message"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(exact["content"], body);
         assert_eq!(
             f.engine
                 .store
@@ -1643,4 +1702,49 @@ fn host_receipts_distinguish_content_search_from_full_reads() {
         .unwrap()
         .get("query")
         .is_none());
+}
+
+#[tokio::test]
+async fn grouped_summary_refuses_excess_bullets_without_changing_original_context() {
+    let f = Fixture::new();
+    let body = (0..17)
+        .map(|i| format!("* observed item {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    f.script.lock().unwrap().responses.push_front(Ok(body));
+    let error = f
+        .engine
+        .generate_context_memory(&f.session.id, f.plan_event)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("16 bullet points"));
+    assert_eq!(
+        f.engine
+            .store
+            .pending_continuation(&f.session, false)
+            .unwrap()
+            .unwrap()
+            .id,
+        f.source.id
+    );
+}
+
+#[tokio::test]
+async fn historical_source_only_prompt_still_verifies_publishes_and_reopens() {
+    let mut f = Fixture::new();
+    let id =
+        historical_candidate(&f.engine, &f.session, f.plan_event, Contract::SourceBullets).await;
+    let old = f.engine.store.context_memory(&f.session, &id).unwrap();
+    assert_eq!(old.schema_version, 11);
+    assert_eq!(old.prompt_version, Some(5));
+    f.publish(&id).unwrap();
+    f.release();
+    let reopened = Store::open(f.root.path()).unwrap();
+    assert_eq!(
+        reopened
+            .context_memory(&f.session, &id)
+            .unwrap()
+            .prompt_version,
+        Some(5)
+    );
 }

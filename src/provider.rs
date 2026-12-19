@@ -78,6 +78,7 @@ pub struct Completion {
     pub raw_usage: Option<Value>,
     pub response_id: Option<String>,
     pub response_model: Option<String>,
+    pub finish_reason: Option<String>,
 }
 impl Completion {
     pub(crate) fn parse(status: u16, body: &str) -> Result<Self> {
@@ -121,6 +122,7 @@ impl Completion {
             raw_usage: v.get("usage").cloned(),
             response_id: v["id"].as_str().map(str::to_owned),
             response_model: v["model"].as_str().map(str::to_owned),
+            finish_reason: v["choices"][0]["finish_reason"].as_str().map(str::to_owned),
         })
     }
 }
@@ -301,6 +303,7 @@ impl Provider {
                 raw_usage: usage,
                 response_id: None,
                 response_model: None,
+                finish_reason: None,
             });
         }
         let mut data = json!({"model":model,"messages":messages,"max_tokens":self.cfg.max_tokens,"stream":self.live.is_some()});
@@ -1024,5 +1027,26 @@ mod routed_http_tests {
         assert!(calls.iter().all(|call| call.model == "same-model"));
         std::env::remove_var(default_key);
         std::env::remove_var(remote_key);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn completion_retains_reported_finish_reason_without_guessing_absent_values() {
+    for reason in [
+        serde_json::Value::Null,
+        json!("stop"),
+        json!("length"),
+        json!("content_filter"),
+        json!("future_reason"),
+    ] {
+        let completion = Completion::parse(
+            200,
+            &json!({"choices":[{"message":{"content":"partial"},"finish_reason":reason}]})
+                .to_string(),
+        )
+        .unwrap();
+        assert_eq!(completion.finish_reason.as_deref(), reason.as_str());
+        assert_eq!(completion.content.unwrap(), "partial");
     }
 }
