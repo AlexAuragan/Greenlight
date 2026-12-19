@@ -116,6 +116,7 @@ fn options() -> Options {
         summarizer: MODEL.into(),
         api_provider: None,
         api_background_rows: None,
+        api_incident: false,
     }
 }
 
@@ -444,14 +445,18 @@ fn exact_labels_are_only_a_metric_and_reports_save_atomically() {
         .unwrap(),
         report
     );
-    assert_eq!(audit("missing: unavailable", 1)["all_exact_labels"], false);
+    assert_eq!(
+        audit("missing: unavailable", 1, false)["all_exact_labels"],
+        false
+    );
     assert_eq!(
         audit(
             &format!(
                 "{}\nmissing: unavailable\nverification: not run\nliteral: violet-keep-1",
                 FACTS.join("\n")
             ),
-            1
+            1,
+            false
         )["manual_review_required"],
         true
     );
@@ -574,4 +579,135 @@ async fn alternate_summarizer_routes_only_compactor_calls_in_both_lanes() {
             }
         }
     }
+}
+
+fn incident_respond(messages: &[Value]) -> std::result::Result<String, String> {
+    if memory(messages) {
+        let source = messages[1]["content"].as_str().unwrap();
+        return Ok(source
+            .lines()
+            .filter(|line| {
+                FACTS
+                    .iter()
+                    .chain(INCIDENT_FACTS.iter().take(4))
+                    .any(|fact| line.contains(fact))
+            })
+            .map(|line| format!("* {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    let reply = respond(messages)?;
+    if let Ok(mut action) = serde_yaml::from_str::<Value>(&reply) {
+        if action["action"] == "artifact" {
+            let mut text = action["content"].as_str().unwrap().to_owned();
+            for fact in INCIDENT_FACTS {
+                if messages
+                    .iter()
+                    .any(|message| message["content"].as_str().unwrap_or("").contains(fact))
+                {
+                    text.push_str(&format!("\n{fact}"));
+                }
+            }
+            action["content"] = json!(text);
+            return Ok(serde_yaml::to_string(&action).unwrap());
+        }
+    }
+    Ok(reply)
+}
+
+#[tokio::test]
+async fn incident_fixture_preserves_exceptions_and_later_correction_through_real_projection() {
+    let mut selected = options();
+    selected.api_incident = true;
+    let directory = tempfile::tempdir().unwrap();
+    let (goal, files) = fixture(
+        &directory.path().join("off"),
+        Lane::Root,
+        false,
+        1,
+        &selected,
+    )
+    .unwrap();
+    let (paired_goal, paired_files) =
+        fixture(&directory.path().join("on"), Lane::Root, true, 1, &selected).unwrap();
+    assert_eq!((goal.clone(), &files), (paired_goal, &paired_files));
+    assert!(files[0].1.len() < 64 * 1024);
+    assert_eq!(
+        files[0]
+            .1
+            .matches("state=observed evidence=unverified")
+            .count(),
+        398
+    );
+    assert!(files[0].1.contains("exception: module_0137 E_LOCK_BUSY"));
+    assert!(files[0].1.contains("unknown: module_0311 evidence_missing"));
+    assert!(!files[0].1.contains("release: v2.4.2"));
+    assert!(files[1].1.contains("release: v2.4.2"));
+    for fact in INCIDENT_FACTS {
+        assert!(
+            !goal.contains(fact),
+            "Values must come from evidence, not the goal"
+        );
+    }
+    let script = Arc::new(Mutex::new(Script {
+        responder: Some(incident_respond),
+        ..Default::default()
+    }));
+    let value = run_case(
+        &directory.path().join("collected"),
+        Lane::Root,
+        true,
+        1,
+        &selected,
+        Some(script),
+    )
+    .await
+    .unwrap();
+    assert_eq!(value["status"], "completed", "{value}");
+    assert_eq!(value["quality"]["all_exact_labels"], true);
+    assert_eq!(value["compaction"]["links"], 1);
+    let text = value["compaction"]["memories"][0]["candidate"]["memory"]["extracts"]
+        .as_str()
+        .unwrap();
+    for fact in INCIDENT_FACTS.iter().take(4) {
+        assert!(text.contains(fact));
+    }
+    assert!(
+        !text.contains("release: v2.4.2"),
+        "Later correction stays outside early summary input"
+    );
+}
+
+#[test]
+fn incident_audit_flags_dropped_exceptions_and_contradictory_outcomes() {
+    let report = format!(
+        "{}\n{}\nmissing: unavailable\nverification: not run\nliteral: violet-keep-1",
+        FACTS.join("\n"),
+        INCIDENT_FACTS.join("\n")
+    );
+    assert_eq!(audit(&report, 1, true)["all_exact_labels"], true);
+    for fact in INCIDENT_FACTS {
+        assert_eq!(
+            audit(&report.replace(fact, ""), 1, true)["all_exact_labels"],
+            false
+        );
+    }
+    assert_eq!(
+        audit(&format!("{report}\ncause: confirmed"), 1, true)["all_exact_labels"],
+        false
+    );
+    // These are probes, not a semantic validator: paraphrases still need review.
+    let mut selected = options();
+    selected.api_incident = true;
+    selected.api_background_rows = Some(311);
+    let directory = tempfile::tempdir().unwrap();
+    assert!(fixture(
+        &directory.path().join("refused"),
+        Lane::Root,
+        false,
+        1,
+        &selected
+    )
+    .is_err());
+    assert!(!directory.path().join("refused").exists());
 }
