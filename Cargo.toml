@@ -36,3 +36,7 @@ futures-util = "0.3"
 http = "1"
 sse-stream = "=0.2.4"
 tokio-util = { version = "0.7", features = ["rt"] }
+
+[dev-dependencies]
+# Already in the locked reqwest dependency graph; deterministic loopback TLS tests.
+tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }

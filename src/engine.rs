@@ -61,7 +61,7 @@ impl Engine {
         let root = root.canonicalize()?;
         let cfg = config::load_config(&root)?;
         let store = Store::open(&root)?;
-        let provider = Provider::new(cfg.provider.clone());
+        let provider = Provider::new(cfg.provider.clone())?;
         let mut provider_transports = std::collections::BTreeMap::new();
         for (name, settings) in cfg.provider_profiles.iter().chain(std::iter::once((
             &"default".to_owned(),
@@ -73,7 +73,7 @@ impl Engine {
             let mut transport = if name == active {
                 provider.clone()
             } else {
-                Provider::new(settings.clone())
+                Provider::new(settings.clone())?
             };
             transport.cfg = settings;
             transport.retry_cancel = provider.retry_cancel.clone();

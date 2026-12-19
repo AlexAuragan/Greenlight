@@ -148,3 +148,5 @@ questions, private proposals, competing imports and expected calculator test res
 See the [full manual walkthrough](examples/gl021/MANUAL-TEST.md).
 
 Experimental root/read-agent context compaction is off by default. Independent `context_compaction.root_trigger_bytes` and `child_trigger_bytes` settings enable bounded preparation at fresh request boundaries, retaining originals, exact retries and existing guards. See the [compaction contract](docs/72-context-measurement-and-compaction.md) and [bounded API evaluations and historical local probes](docs/73-context-compaction-evaluation.md). The [current delivery policy](docs/72-context-measurement-and-compaction.md#current-delivery-policy) keeps compaction opt-in; general source/report fidelity, economics and automatic-trigger acceptance remain open. No default threshold is shipped.
+
+Provider TLS trust can use an inherited absolute `SSL_CERT_FILE` PEM bundle, captured before project dotenv and shared by default/routed providers and pricing. Project dotenv cannot select host trust; restart after changing the bundle. See [host CA configuration](docs/77-provider-host-trust.md).

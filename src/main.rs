@@ -65,6 +65,7 @@ mod provider;
 mod provider_diagnostic;
 mod provider_failure;
 mod provider_routes;
+mod provider_trust;
 mod resource_limits;
 mod restore;
 mod review_workflow;
@@ -489,6 +490,7 @@ enum Commands {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    provider_trust::capture_environment();
     approvals::capture_environment();
     mcp::capture_environment();
     let cli = Cli::parse();

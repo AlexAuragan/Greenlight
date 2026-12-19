@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, io::Read, path::Path, time::Duration};
+use std::{collections::BTreeMap, path::Path, time::Duration};
 
 const SOURCE: &str = "https://api.deepinfra.com/models/list";
 const LIMIT: u64 = 8 * 1024 * 1024;
@@ -101,29 +101,13 @@ fn parse_catalog(raw: &str, now: DateTime<Utc>) -> Result<BTreeMap<String, Prici
 }
 
 async fn fetch(url: &str) -> Result<BTreeMap<String, Pricing>> {
-    let mut builder = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .connect_timeout(Duration::from_secs(5))
-        .redirect(reqwest::redirect::Policy::none());
-    // Rustls' built-in public roots do not include locally configured CAs.
-    // Honor an explicit trust bundle without bypassing certificate validation.
-    if let Some(path) = std::env::var_os("SSL_CERT_FILE") {
-        let file = std::fs::File::open(path).context("Configured TLS CA bundle unavailable")?;
-        let mut pem = Vec::new();
-        file.take(2 * 1024 * 1024 + 1).read_to_end(&mut pem)?;
-        if pem.len() > 2 * 1024 * 1024 {
-            bail!("Configured TLS CA bundle exceeds size limit");
-        }
-        let certificates = reqwest::Certificate::from_pem_bundle(&pem)
-            .context("Configured TLS CA bundle is invalid")?;
-        if certificates.is_empty() {
-            bail!("Configured TLS CA bundle is empty");
-        }
-        for cert in certificates {
-            builder = builder.add_root_certificate(cert);
-        }
-    }
-    let client = builder.build()?;
+    let client = crate::provider_trust::apply(
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none()),
+    )?
+    .build()?;
     let mut response = client
         .get(url)
         .send()
@@ -241,7 +225,7 @@ pub async fn resolve(root: &Path, cfg: &ProviderConfig, model: &str, force: bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{Read, Write};
     const FIXTURE: &str = r#"[{"model_name":"fixture/model","type":"text-generation","pricing":{"type":"tokens","cents_per_input_token":0.0002,"cents_per_output_token":0.001,"rate_per_input_token_cached":0.25,"rate_per_input_token_cache_write":1.25}}]"#;
     fn cfg() -> ProviderConfig {
         serde_yaml::from_str("model: fixture/model\n").unwrap()

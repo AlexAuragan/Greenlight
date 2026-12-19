@@ -60,6 +60,7 @@ Use these documents for current behavior. The [indexed backlog](../TODO.md) trac
 ## Decisions, future work and validation
 
 - [Context measurement and compaction](72-context-measurement-and-compaction.md): typed eligibility, bounded memory/prefix selection, root/read-agent opt-in controllers, exact checkpoint provenance and the current opt-in delivery policy.
+- [Provider host TLS trust](77-provider-host-trust.md): startup-only CA capture, routed/pricing transports, validation and restart requirements.
 - [Compaction evaluation](73-context-compaction-evaluation.md): explicit bounded API on/off collection, historical local Qwen probes, exact traces, qualified metrics and the manual semantic-quality gate.
 
 - [Executable read agents](64-executable-read-agents.md): explicit child profile, native read authority, addressed permissions, saved action conversations and parent artifact return.

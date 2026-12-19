@@ -203,7 +203,7 @@ async fn concurrent_reports_hold_one_project_owner_until_both_requests_finish() 
         std::env::set_var(&env, "fixture-key");
         engine.cfg.provider.base_url = format!("http://{address}/v1");
         engine.cfg.provider.api_key_env = env.clone();
-        engine.provider = crate::provider::Provider::new(engine.cfg.provider.clone());
+        engine.provider = crate::provider::Provider::new(engine.cfg.provider.clone()).unwrap();
         let path = root.path().to_path_buf();
         let cancel = engine.provider.retry_cancel.clone();
         let server_cancel = cancel.clone();
@@ -474,7 +474,7 @@ async fn addressed_stop_cancels_one_http_request_keeps_its_sibling_and_never_rep
         serde_yaml::to_string(&engine.cfg).unwrap(),
     )
     .unwrap();
-    engine.provider = crate::provider::Provider::new(engine.cfg.provider.clone());
+    engine.provider = crate::provider::Provider::new(engine.cfg.provider.clone()).unwrap();
     let path = root.path().to_path_buf();
     let id = s.id.clone();
     let (done, finished) = std::sync::mpsc::channel();

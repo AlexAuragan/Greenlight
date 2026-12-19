@@ -523,6 +523,7 @@ fn validate_provider(provider: &ProviderConfig) -> Result<()> {
 /// Existing variables are never overridden, so shell exports and real
 /// environment settings keep precedence over the file.
 pub fn load_dotenv(path: &Path) -> Result<()> {
+    crate::provider_trust::capture_environment();
     let text = match (|| -> Result<String> {
         let parent = path.parent().context("dotenv lacks parent")?;
         crate::anchored_fs::Dir::open(parent)?.read_string(

@@ -491,7 +491,7 @@ async fn compactor_uses_captured_summary_profile_not_current_coding_transport() 
         .insert("memory".into(), profile.clone());
     f.engine.cfg.provider_roles.summarizer = Some("memory".into());
     f.engine.cfg.model_roles.summarizer = None;
-    let mut transport = crate::provider::Provider::new(profile);
+    let mut transport = crate::provider::Provider::new(profile).unwrap();
     transport.script = Some(f.script.clone());
     f.engine
         .provider_transports

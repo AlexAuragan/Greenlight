@@ -243,7 +243,7 @@ async fn local_auth_failure_is_not_sent_and_pre_cancel_creates_no_request() {
         format!("GREENLIGHT_MISSING_{}", uuid::Uuid::new_v4().simple());
     engine.cfg.provider.base_url = "http://127.0.0.1:9/v1".into();
     engine.cfg.provider.pricing_discovery = false;
-    engine.provider = Provider::new(engine.cfg.provider.clone());
+    engine.provider = Provider::new(engine.cfg.provider.clone()).unwrap();
     let error = engine
         .model_call(&s, "work", "coding", "fixture", &[])
         .await

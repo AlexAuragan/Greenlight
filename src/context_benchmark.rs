@@ -319,31 +319,6 @@ async fn run_case(
                 .connect_timeout(Duration::from_secs(5))
                 .build()?,
         );
-    } else if let Some(path) = std::env::var_os("SSL_CERT_FILE").filter(|_| script.is_none()) {
-        // The opt-in runner never loads checkout dotenv. Honor the inherited
-        // host CA bundle (e.g. the managed Cloud proxy), not an insecure TLS flag.
-        if !Path::new(&path).is_absolute() {
-            bail!("SSL_CERT_FILE must be an absolute host-selected bundle path");
-        }
-        let file = std::fs::File::open(path)?;
-        let mut pem = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(file, 1024 * 1024 + 1), &mut pem)?;
-        if pem.len() > 1024 * 1024 {
-            bail!("Host CA bundle exceeds 1 MiB");
-        }
-        let mut builder = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .timeout(Duration::from_secs(120))
-            .connect_timeout(Duration::from_secs(10));
-        let certificates = reqwest::Certificate::from_pem_bundle(&pem)?;
-        if certificates.is_empty() {
-            bail!("Host CA bundle contains no certificates");
-        }
-        for certificate in certificates {
-            builder = builder.add_root_certificate(certificate);
-        }
-        engine.provider.set_test_client(builder.build()?);
     }
     let live = script.is_none();
     engine.provider.script = script;
@@ -793,6 +768,7 @@ fn api_options() -> Result<Options> {
 #[tokio::test]
 #[ignore = "explicit paid API evaluation: requires model IDs, HTTPS endpoint and inherited credential; defaults to at most 48 model dispatches; explicit repetitions capped at 144"]
 async fn api_compaction_comparison() -> Result<()> {
+    crate::provider_trust::capture_environment();
     let options = api_options()?;
     let provider = options.api_provider.as_ref().unwrap();
     let directory = std::env::var_os("GL_CONTEXT_API_OUTPUT")

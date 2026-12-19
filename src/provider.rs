@@ -2,7 +2,7 @@
 pub mod stream;
 use crate::config::ProviderConfig;
 use crate::provider_failure::{Failure, Kind};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use reqwest::Client;
 use serde_json::{json, Value};
 use std::sync::{atomic::AtomicBool, Arc};
@@ -173,25 +173,25 @@ impl Provider {
     pub(crate) fn set_test_client(&mut self, client: Client) {
         self.client = client;
     }
-    pub fn new(cfg: ProviderConfig) -> Self {
-        // TODO(GL-041): support bounded host CA trust captured before project
-        // dotenv; the current public roots exclude managed proxy/private CAs.
-        Self {
-            client: Client::builder()
-                .timeout(std::time::Duration::from_secs(120))
-                .connect_timeout(std::time::Duration::from_secs(10))
-                .redirect(reqwest::redirect::Policy::none())
-                // The engine owns retries and records each dispatch in the usage ledger.
-                .retry(reqwest::retry::never())
-                .build()
-                .expect("HTTP client configuration is valid"),
+    pub fn new(cfg: ProviderConfig) -> Result<Self> {
+        Ok(Self {
+            client: crate::provider_trust::apply(
+                Client::builder()
+                    .timeout(std::time::Duration::from_secs(120))
+                    .connect_timeout(std::time::Duration::from_secs(10))
+                    .redirect(reqwest::redirect::Policy::none())
+                    // The engine owns retries and records each dispatch in the usage ledger.
+                    .retry(reqwest::retry::never()),
+            )?
+            .build()
+            .context("Cannot configure provider HTTP/TLS client")?,
             credential: crate::credentials::Credential::for_provider(&cfg),
             cfg,
             retry_cancel: Arc::new(AtomicBool::new(false)),
             live: None,
             #[cfg(test)]
             script: None,
-        }
+        })
     }
     fn key(&self) -> Result<&str> {
         if self.cfg.auth == crate::config::ProviderAuth::None {
@@ -492,7 +492,7 @@ mod failure_tests {
             uuid::Uuid::new_v4().simple()
         ))
         .unwrap();
-        let provider = Provider::new(cfg);
+        let provider = Provider::new(cfg).unwrap();
         let error = provider.key().unwrap_err();
         assert_eq!(
             error.downcast_ref::<Failure>().unwrap().kind,
@@ -555,7 +555,7 @@ mod http_tests {
             "model: fixture\nbase_url: http://{address}/v1\napi_key_env: {name}\n"
         ))
         .unwrap();
-        let mut provider = Provider::new(cfg);
+        let mut provider = Provider::new(cfg).unwrap();
         provider.client = Client::builder()
             .no_proxy()
             .timeout(std::time::Duration::from_secs(3))
@@ -697,7 +697,7 @@ mod http_tests {
             let mut cfg = original.cfg.clone();
             cfg.auth = crate::config::ProviderAuth::None;
             cfg.reasoning_effort = Some("none".into());
-            let mut provider = Provider::new(cfg);
+            let mut provider = Provider::new(cfg).unwrap();
             provider.client = original.client.clone();
             assert!(provider.credential.value().is_none());
             assert!(provider.connection_info().text().contains("auth: none"));
@@ -766,7 +766,7 @@ mod stop_tests {
             "model: fixture\nbase_url: http://{address}/v1\napi_key_env: {name}\n"
         ))
         .unwrap();
-        let mut provider = Provider::new(cfg);
+        let mut provider = Provider::new(cfg).unwrap();
         provider.client = Client::builder().no_proxy().build().unwrap();
         let cancel = provider.retry_cancel.clone();
         let trigger = tokio::spawn(async move {
@@ -928,7 +928,7 @@ mod profile_http_tests {
             let root = tempfile::tempdir().unwrap();
             std::fs::write(root.path().join("greenlight.yaml"), format!("provider:\n  model: default-model\n  base_url: http://127.0.0.1:9/v1\n  api_key_env: UNUSED_DEFAULT_KEY\nprovider_profile: selected\nprovider_profiles:\n  selected:\n    model: local-model\n    base_url: {}\n    auth: {}\n    api_key_env: {key}\n", mock.cfg.base_url, if keyless { "none" } else { "bearer" })).unwrap();
             let cfg = crate::config::load_config(root.path()).unwrap();
-            let mut provider = Provider::new(cfg.provider);
+            let mut provider = Provider::new(cfg.provider).unwrap();
             provider.client = Client::builder()
                 .no_proxy()
                 .timeout(std::time::Duration::from_secs(3))

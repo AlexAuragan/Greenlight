@@ -1427,7 +1427,7 @@ mod tests {
         let mut cfg = crate::config::load_config(root.path()).unwrap().provider;
         cfg.api_key_env = name.clone();
         cfg.base_url = "https://user:password@example.test/v1?token=url-secret".into();
-        let provider = crate::provider::Provider::new(cfg.clone());
+        let provider = crate::provider::Provider::new(cfg.clone()).unwrap();
         let live = crate::provider::stream::Preview::default();
         live.lock().unwrap().connection = Some(provider.connection_info());
         // A new model turn preserves the worker's credential metadata.
