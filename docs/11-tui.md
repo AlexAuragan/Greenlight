@@ -347,3 +347,10 @@ Activity’s **Right** drill-down presents boxed agent responses, questions, use
 ### Conversation details
 
 **[D] Conversation details** is a visible button in an agent chat and the grouped agent activity inspector. It reads the captured transcript for that agent and attempt, including the original role-labelled messages, exact prepared inputs for each attributable dispatch, returned model output, tools and repair feedback. This makes repeated outputs and feedback delivery inspectable without another model run. Missing payloads are labelled unavailable; current context is never substituted for a missing historical request. Esc returns to the same draft and scroll position. Copy/export retains the full captured source, even when the bounded UI preview is shorter. **Copy code** remains in the chat's top controls; letters stay literal while typing, so use a click or Tab/Enter to activate buttons.
+
+
+## MCP recovery and repeats
+
+More → **[Y] MCP outcomes** and `/mcp` open a project-wide read-only recovery report. An unresolved MCP call adds the action to the contextual toolbar. Inspect the service and stop/recover any owner before entering `/mcp-ack INTENT_ID what you checked`. Esc closes the report without deciding; acknowledgement records a note and keeps the workflow stopped. It does not prove success or perform a rerun.
+
+Select a correlated MCP activity/request and use **[R] Run tool again** for one explicit user-triggered call, without a second approval or saved grant. Remote effects may repeat. Current scope/schema, original immutable arguments and tool identity must still match. Changed identities and legacy records without an exact request link are refused. Detailed history keeps the source and new call separately. `[U]` retains its existing Edits behavior.

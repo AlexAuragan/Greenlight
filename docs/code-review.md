@@ -1,5 +1,14 @@
 # Code review
 
+## MCP-3c linked reruns and readable recovery — 2026-12-15
+
+The ledger now links each workflow request to its intent atomically; it never infers an old mapping from event order or matching arguments. Exact-body reads retain branch ancestry and byte bounds. Explicit reruns use the existing user provenance/request transaction and a dedicated tool-rerun context bound to the source attempt. The MCP owner check distinguishes that lease from normal workflow execution without relaxing workflow/child checks. Current selected identity/schema/arguments are revalidated, while explicit user calls bypass a redundant approval and never persist a grant. Missing legacy links fail closed.
+
+Backend-owned formatting and pending queries serve CLI and TUI. The pending-state query has a covering state index for polling. Recovery notes remain explicit user assertions; opening/closing the report and acknowledging never dispatch a call. Historical same-step remote effects across session branches are included as bounded evidence in fresh contexts. Unknown calls get ordinary tool-error correlation before pausing; model/provider retry does not execute them again. The new read-only Y shortcut preserves existing Edits U behavior.
+
+MCP-4 remains the live-service interoperability/review gate; all effectful integration fixtures remain injected loopback HTTP, with no paid inference or real account access.
+
+
 ## GL-040 inherited global approval paths — 2026-12-15
 
 Global approval-path selection now uses a startup `OnceLock<Option<PathBuf>>`, captured before project dotenv loading. Absolute inherited XDG settings retain precedence over absolute inherited HOME; absence is captured too, so another project or repeated initialization cannot fill it from checkout data. `ApprovalStore::open` no longer consults mutable environment settings. An embedding that skipped capture has no ambient global authority. No permission matching, grant-file format, storage lock, project/session scope or MCP auth behavior changes.
@@ -15,7 +24,7 @@ Fake integration calls exposed SDK-added progress metadata and the high-level he
 
 This review found that checkout dotenv could fill an unset native global-approval path. GL-040, recorded above, resolves that lookup and adds actual CLI subprocess regressions. MCP registry/auth remain snapshot-based and global MCP grants remain unsupported.
 
-Explicit-user MCP reruns and clearer recovery UX remain MCP-3c. Live TLS/service compatibility and actual remote-effect inspection remain MCP-4; loopback HTTP injection is private to tests.
+Explicit-user MCP reruns and readable recovery are now implemented in MCP-3c above. Live TLS/service compatibility and actual remote-effect inspection remain MCP-4; loopback HTTP injection is private to tests.
 
 
 ## MCP-3a grant and dispatch-ledger foundation — 2026-12-15

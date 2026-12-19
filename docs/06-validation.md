@@ -1,12 +1,21 @@
 # Validation
 
+## MCP-3c explicit reruns and recovery — 2026-12-15
+
+**939 ordinary tests pass**: 935 unit tests plus four real-CLI integration tests; seventeen opt-in unit cases ignored (`--test-threads=1`). After final readable-output ordering/terminal-control escaping, **37 MCP unit tests and the MCP CLI integration test pass**. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Six added tests cover a fresh user-triggered MCP intent without another approval or model request, a closed source step with the current step unchanged, changed identity/arguments refused before effects, explicit acknowledgement after a lost reply before another call, atomic unique request/intent linkage with legacy refusal, and actual TUI key/recovery behavior plus the real CLI text/JSON/acknowledgement/refusal path. The TUI regression verifies status and the original diagnostic are visible at 80×24; closing the report does not acknowledge, and acknowledgement does not start a worker. Untrusted tool text cannot forward raw terminal controls through the readable view.
+
+Effects are simulated by private injected loopback HTTP SDK fixtures. No third-party HTTPS/MCP service, real credential, model inference, new grant or workflow verification is required by the rerun acceptance. Full original/new records remain separate; fresh contexts include bounded remote-effect evidence across session branches. MCP-3 is implemented on the feature branch; review and disposable live compatibility/effect inspection remain MCP-4.
+
+
 ## GL-040 inherited approval-file locations — 2026-12-15
 
 **933 ordinary tests pass**: 930 unit tests and three real-CLI integration tests; seventeen opt-in unit cases ignored (`--test-threads=1`). Strict all-target Clippy, formatting, locked offline build and actual Rust 1.89.0 all-target compilation pass.
 
 The CLI regressions launch the built application with isolated HOME/XDG settings and both checkout dotenv locations. They verify inherited XDG/HOME precedence, missing/relative host settings without checkout fallback, legitimate global/project grants across projects and invalid host grants failing explicitly. A unit subprocess confirms absence survives repeated capture after dotenv loading, global persistence remains unavailable, and project/session persistence still works. Parent test environments are unchanged. No provider traffic, real host-grant writes or agent command execution is needed.
 
-Existing grant-file formats/locks and MCP host credential capture are unchanged. No grant migration is performed. GL-040 is complete on the feature branch; MCP-3c recovery/reruns remain next.
+Existing grant-file formats/locks and MCP host credential capture are unchanged. No grant migration is performed. GL-040 is complete on the feature branch; MCP-3c recovery/reruns are implemented above.
 
 
 ## MCP-3b guarded root calls — 2026-12-15
@@ -15,7 +24,7 @@ Existing grant-file formats/locks and MCP host credential capture are unchanged.
 
 The fixtures exercise the actual SDK/transport through private injected loopback HTTP connections. No real third-party HTTPS/MCP service, credential, model call or remote mutation was used. The production endpoint still requires HTTPS. Tests exposed SDK-generated progress metadata and its high-level follow-up helper; the adapter now accepts only bounded correlation metadata and uses the one-request Peer API. The final regression also verifies the inherited discovery timeout cannot truncate an operator's tool deadline.
 
-MCP-3c explicit-user reruns/recovery presentation and MCP-4 user-selected live compatibility/remote-effect checks remain open. The native global-approval path issue found here is resolved by **GL-040** above; MCP registry/auth use the host snapshot and MCP global grants are unsupported.
+MCP-3c explicit-user reruns/recovery presentation are implemented above. MCP-4 user-selected live compatibility/remote-effect checks remain open. The native global-approval path issue found here is resolved by **GL-040** above; MCP registry/auth use the host snapshot and MCP global grants are unsupported.
 
 
 ## MCP-3a grants and durable call-ledger foundation — 2026-12-15

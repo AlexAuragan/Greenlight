@@ -394,6 +394,7 @@ impl App {
         })
     }
     fn refresh(&mut self, store: &Store) -> Result<()> {
+        self.shell.mcp_pending = store.has_pending_mcp()?;
         self.project = match store.project_status() {
             Ok(project) => project,
             Err(error) => {
@@ -1192,6 +1193,40 @@ impl App {
             );
             self.composer.clear();
             self.detail_scroll = 0;
+            return;
+        }
+        if instruction == "/mcp" {
+            match store.mcp_report() {
+                Ok(report) => {
+                    self.clear_diagnostic();
+                    self.context_detail = Some(report);
+                    self.detail_scroll = 0;
+                    self.composer.clear();
+                }
+                Err(error) => self.raise_diagnostic(format!("MCP outcomes unavailable: {error:#}")),
+            }
+            return;
+        }
+        if let Some(command) = original
+            .strip_prefix("/mcp-ack ")
+            .filter(|_| !original.contains('\n'))
+        {
+            if self.runner.is_some() || self.manager_job.is_some() {
+                self.notice = "Stop execution before acknowledging remote effects.".into();
+                return;
+            }
+            let (id, note) = command
+                .split_once(char::is_whitespace)
+                .unwrap_or((command, ""));
+            match store.acknowledge_mcp(id, note.trim()) {
+                Ok(()) => {
+                    self.composer.clear();
+                    self.context_detail = store.mcp_report().ok();
+                    self.detail_scroll = 0;
+                    self.notice = "Recovery note recorded. No remote call was rerun or verified; workflow stays stopped.".into();
+                }
+                Err(error) => self.raise_diagnostic(format!("MCP recovery refused: {error:#}")),
+            }
             return;
         }
         if instruction == "/recover" {

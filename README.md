@@ -94,7 +94,7 @@ When execution blocks, use `history`, inspect artifacts and then `resume --instr
 
 Declared inline child writers can retain proposals in separate private copies. CLI/TUI review and explicit per-file imports use confirmed proposal heads, competing-proposal selection and the native edit journal; workflow completion never imports automatically. See [child workspace/import controls](docs/65-child-execution-contract.md#guarded-live-imports-and-competing-proposals). Open **More → [w] Workspaces**, or select a writer in Reviewers and open Workspaces to prepare its copy.
 
-Registered MCP metadata can be inspected with `greenlight mcp-inspect` (offline) or `greenlight mcp-discover` (explicit HTTPS discovery). Root agent steps can explicitly enable registered aliases and execute them through once/session/project tool approvals. MCP reruns remain disabled pending the recovery adapter. See the [MCP configuration and supported subset](docs/75-mcp-capability-and-permission-design.md#mcp-2-delivery--explicit-metadata-discovery).
+Registered MCP metadata can be inspected with `greenlight mcp-inspect` (offline) or `greenlight mcp-discover` (explicit HTTPS discovery). Root agent steps can explicitly enable registered aliases and execute them through once/session/project tool approvals. MCP outcomes and recovery notes are available through `[Y] MCP outcomes` or `greenlight mcp-outcomes --text`; explicit reruns preserve the original call and require an unchanged current binding/schema. See the [MCP configuration and supported subset](docs/75-mcp-capability-and-permission-design.md#mcp-2-delivery--explicit-metadata-discovery).
 
 ## Design summary
 

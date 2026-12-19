@@ -1507,6 +1507,7 @@ impl Engine {
                 .saturating_sub(context.len() + 4096),
         );
         context.push_str(&self.store.tool_rerun_context(s, rerun_budget)?);
+        context.push_str(&self.store.mcp_context(s, &step.id, 16_000)?);
         let mut remaining_draft_bytes = 24_000usize.min(
             self.cfg
                 .session
@@ -1828,13 +1829,30 @@ impl Engine {
                     let execution: Result<String> = if tools.iter().any(|t| t == kind) {
                         let result = self
                             .tools
-                            .call_journaled(&action, &self.store, s, &step.id)
+                            .call_journaled(&action, &self.store, s, &step.id, Some(request_event))
                             .await;
                         self.log_permissions(s, step)?;
                         // An uncertain write must stop execution, not become
                         // a retryable tool error in the model conversation.
                         self.store.ensure_no_pending_writes()?;
-                        self.store.ensure_no_pending_mcp()?;
+                        if let Err(pending) = self.store.ensure_no_pending_mcp() {
+                            let error = result
+                                .as_ref()
+                                .err()
+                                .map(|error| format!("{error:#}"))
+                                .unwrap_or_else(|| pending.to_string());
+                            self.store.tool_outcome(
+                                s,
+                                &step.id,
+                                request_event,
+                                kind,
+                                "tool.error",
+                                &format!(
+                                    "MCP outcome is uncertain; remote effects may exist.\n{error}"
+                                ),
+                            )?;
+                            return Err(pending);
+                        }
                         result
                     } else {
                         Err(anyhow!(

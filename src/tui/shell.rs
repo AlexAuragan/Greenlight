@@ -22,6 +22,7 @@ pub(super) struct Shell {
     pub actions_focus: bool,
     pub action_index: usize,
     pub request_epoch: u64,
+    pub mcp_pending: bool,
     pub help_scroll: u16,
     pub help_actions: bool,
     pub help_action_index: usize,
@@ -42,6 +43,7 @@ impl Default for Shell {
             actions_focus: false,
             action_index: 0,
             request_epoch: 0,
+            mcp_pending: false,
             help_scroll: 0,
             help_actions: false,
             help_action_index: 0,
@@ -319,12 +321,18 @@ impl App {
         }
 
         if self.session().is_none() {
-            return vec![Action::New, Action::Sessions, Action::Help];
+            return vec![
+                Action::New,
+                Action::Sessions,
+                Action::McpOutcomes,
+                Action::Help,
+            ];
         }
         let mut actions = vec![
             Action::Inbox,
             Action::Reviewers,
             Action::Workspaces,
+            Action::McpOutcomes,
             Action::RawEvents,
             Action::RawEvidence,
             Action::CopyCode,
@@ -439,6 +447,11 @@ impl App {
         if event.kind == "tool.request" {
             return Some(event.id);
         }
+        if event.kind.starts_with("mcp.") {
+            return serde_json::from_str::<crate::mcp_journal::Intent>(&event.data)
+                .ok()?
+                .request_event;
+        }
         self.activity_cards
             .tools
             .get(&event.id)
@@ -446,6 +459,13 @@ impl App {
     }
     pub(super) fn footer_actions(&self) -> Vec<Action> {
         let mut actions = self.base_footer_actions();
+        if self.shell.mcp_pending
+            && (!self.reading_overlay() || self.diagnostic.is_some())
+            && !self.composer_active()
+            && !self.approval_visible()
+        {
+            actions.insert(0, Action::McpOutcomes);
+        }
         if !self.reading_overlay()
             && !self.composer_active()
             && self.focus == Focus::Detail
@@ -2049,6 +2069,12 @@ impl App {
                     self.select_end(true);
                 }
             }
+            McpOutcomes => {
+                self.clear_diagnostic();
+                self.context_detail = Some(store.mcp_report()?);
+                self.detail_scroll = 0;
+                self.shell.more = false;
+            }
             RerunTool => {
                 if self.runner.is_some() || self.manager_job.is_some() {
                     self.notice = "Stop execution before rerunning a tool.".into();
@@ -2065,6 +2091,7 @@ impl App {
                     return Ok(false);
                 }
                 store.ensure_no_pending_writes()?;
+                store.ensure_no_pending_mcp()?;
                 store.rerun_request(session, request)?;
                 self.runner = Some(tui_actions::rerun(
                     root.to_path_buf(),

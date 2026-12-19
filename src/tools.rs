@@ -166,6 +166,7 @@ pub struct Tools {
     pub(crate) prompts: PromptDriver,
     prompt_context: Option<String>,
     user_requested: bool,
+    mcp_request: Option<i64>,
     pub(crate) mcp: Option<crate::mcp::Runtime>,
 }
 impl Tools {
@@ -184,6 +185,7 @@ impl Tools {
             prompts: PromptDriver::Terminal,
             prompt_context: None,
             user_requested: false,
+            mcp_request: None,
             mcp: None,
         })
     }
@@ -677,8 +679,12 @@ impl Tools {
         store: &crate::store::Store,
         session: &crate::store::Session,
         step: &str,
+        request: Option<i64>,
     ) -> Result<String> {
-        self.call_inner(action, Some((store, session, step))).await
+        self.mcp_request = request;
+        let result = self.call_inner(action, Some((store, session, step))).await;
+        self.mcp_request = None;
+        result
     }
     /// Only for an explicit rerun of an immutable recorded call, never model output.
     pub async fn call_user_requested(
@@ -687,9 +693,12 @@ impl Tools {
         store: &crate::store::Store,
         session: &crate::store::Session,
         step: &str,
+        request: Option<i64>,
     ) -> Result<String> {
         self.user_requested = true;
-        let result = self.call_journaled(action, store, session, step).await;
+        let result = self
+            .call_journaled(action, store, session, step, request)
+            .await;
         self.user_requested = false;
         result
     }
@@ -859,6 +868,7 @@ impl Tools {
             prompts: parent.prompts.scoped(context.clone(), stop),
             prompt_context: None,
             user_requested: false,
+            mcp_request: None,
             mcp: None,
         })
     }
@@ -1267,7 +1277,7 @@ mod tests {
             parse_action("action: tool\ntool: write\npath: file.txt\ncontent: new contents")
                 .unwrap();
         tools
-            .call_journaled(&action, &store, &session, "edit")
+            .call_journaled(&action, &store, &session, "edit", None)
             .await
             .unwrap();
         let changes = store.changes(&session).unwrap();
@@ -1276,7 +1286,7 @@ mod tests {
         assert_eq!(changes[0].after, "new contents");
         store.ensure_no_pending_writes().unwrap();
         tools
-            .call_journaled(&action, &store, &session, "edit")
+            .call_journaled(&action, &store, &session, "edit", None)
             .await
             .unwrap();
         assert_eq!(store.changes(&session).unwrap().len(), 1);
@@ -1284,7 +1294,7 @@ mod tests {
         let denied =
             parse_action("action: tool\ntool: write\npath: file.txt\ncontent: forbidden").unwrap();
         assert!(tools
-            .call_journaled(&denied, &store, &session, "edit")
+            .call_journaled(&denied, &store, &session, "edit", None)
             .await
             .is_err());
         assert_eq!(

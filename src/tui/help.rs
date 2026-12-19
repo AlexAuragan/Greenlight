@@ -72,6 +72,8 @@ Revert/restart: y confirms, n/Esc cancels; Enter is inert.
 Evidence and actions
 Copy exports full selected text. Editor opens a private snapshot while idle.
 [R] Run tool again reruns the selected historical call while idle.
+[Y] MCP outcomes shows pending remote calls and recovery notes.
+/mcp-ack INTENT NOTE records checked effects; never retries or resumes.
 Exact arguments; no extra approval; side effects may repeat. Results are linked in history.
 [4] Inbox lists requests; [a] Answer question opens the next pending conversation.
 Esc postpones with the draft retained; pending counts stay visible. New questions

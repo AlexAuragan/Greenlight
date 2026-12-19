@@ -847,3 +847,70 @@ fn scoped_approval_labels_identify_the_child_and_expiry_blocks_decisions() {
     drop(parent_guard);
     store.finish_execution(&s.id, &owner, None).unwrap();
 }
+
+#[test]
+fn mcp_recovery_is_visible_and_acknowledgement_never_resumes_or_reruns() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let session = store.create("demo", "Remote task", "work").unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let intent = crate::mcp_journal::Intent {
+        id: id.clone(),
+        session: session.id.clone(),
+        branch: session.active_branch.clone(),
+        step: "work".into(),
+        attempt: uuid::Uuid::new_v4().to_string(),
+        tool: crate::mcp_journal::GrantKey {
+            alias: "mcp.issues.lookup".into(),
+            registration_sha256: "a".repeat(64),
+            definition_sha256: "b".repeat(64),
+        },
+        arguments: serde_json::json!({"issue_key":"GL-1"}),
+        arguments_sha256: "c".repeat(64),
+        authorization: crate::mcp_journal::Authorization::Once,
+        state: crate::mcp_journal::State::OutcomeUnknown,
+        evidence: Some(serde_json::json!({"error":"Connection closed after send"})),
+        request_event: None,
+    };
+    store.db.execute("INSERT INTO mcp_intents(id,session,branch,state,payload) VALUES (?1,?2,?3,'outcome_unknown',?4)",rusqlite::params![id,session.id,session.active_branch,serde_json::to_string(&intent).unwrap()]).unwrap();
+    let mut app = App::new(Some(&session.id));
+    app.refresh(&store).unwrap();
+    app.raise_diagnostic("Remote request interrupted".into());
+    assert!(app.footer_actions().contains(&shell::Action::McpOutcomes));
+    key(&mut app, &store, root.path(), KeyCode::Char('Y'));
+    assert!(app.context_detail.as_ref().unwrap().contains("UNCERTAIN"));
+    let rendered = screen(&app);
+    assert!(rendered.contains("UNCERTAIN"));
+    assert!(rendered.contains("Connection closed after send"));
+    assert!(app
+        .context_detail
+        .as_ref()
+        .unwrap()
+        .contains("Connection closed after send"));
+    assert!(store.has_pending_mcp().unwrap());
+    key(&mut app, &store, root.path(), KeyCode::Esc);
+    assert!(store.has_pending_mcp().unwrap());
+    app.composer = format!("/mcp-ack {id} Checked service state; continue without replay");
+    app.submit(root.path(), &store);
+    app.refresh(&store).unwrap();
+    assert!(!store.has_pending_mcp().unwrap());
+    assert!(app.runner.is_none());
+    assert!(!app.shell.mcp_pending);
+    assert_eq!(
+        store.mcp_intents().unwrap()[0].state,
+        crate::mcp_journal::State::Acknowledged
+    );
+    assert_eq!(
+        store
+            .db
+            .query_row("SELECT count(*) FROM model_calls", [], |r| r
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+    assert!(!store
+        .history(&session)
+        .unwrap()
+        .iter()
+        .any(|e| e.2 == "tool.request" || e.2 == "tool.rerun"));
+}

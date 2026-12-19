@@ -18,9 +18,6 @@ impl Tools {
         step: &str,
     ) -> Result<String> {
         crate::mcp::validate_call(action)?;
-        if self.user_requested {
-            bail!("MCP reruns are not enabled yet; no external request sent. Inspect the original outcome before recovery.");
-        }
         let alias = action.tool.as_deref().context("Missing MCP alias")?;
         let arguments = action.arguments.as_ref().context("Missing MCP arguments")?;
         let context =
@@ -43,13 +40,30 @@ impl Tools {
             .context("MCP execution is not prepared; no server contacted")?;
         runtime.revalidate(&self.root, session, alias, arguments)?;
         let key = runtime.key(alias)?;
+        if self.user_requested {
+            if !context.is_tool_rerun() {
+                bail!("MCP rerun requires its own live execution owner");
+            }
+            let source = store.mcp_rerun_origin(
+                session,
+                self.mcp_request
+                    .context("MCP rerun requires a fresh recorded request")?,
+            )?;
+            if source.tool != key || source.arguments != *arguments {
+                bail!("MCP tool identity or recorded arguments changed; old authority cannot be rerun");
+            }
+        }
         let intent = store.prepare_mcp_call(
             &context,
             key.clone(),
             arguments.clone(),
             Authorization::Pending,
+            self.mcp_request,
         )?;
         let decision = (|| -> Result<Option<Authorization>> {
+            if self.user_requested {
+                return Ok(Some(Authorization::UserRerun));
+            }
             let detail = serde_json::to_string(&key)?;
             let answer = match self.approvals.matched_scope("mcp", &detail) {
                 Some(Scope::Session) => return Ok(Some(Authorization::Session)),

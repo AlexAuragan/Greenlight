@@ -1172,6 +1172,9 @@ impl App {
 
         if self.diagnostic.is_some() || self.context_detail.is_some() {
             match key.code {
+                KeyCode::Char('Y') => {
+                    self.activate(shell::Action::McpOutcomes, root, store)?;
+                }
                 KeyCode::Esc => self.close_surface(store)?,
                 KeyCode::Down => self.scroll_detail(1),
                 KeyCode::Up => self.scroll_detail(-1),

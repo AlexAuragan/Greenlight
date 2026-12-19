@@ -70,6 +70,12 @@ impl Context {
     pub(crate) fn expire(&self) {
         self.0.node.active.store(false, Ordering::SeqCst);
     }
+    pub(crate) fn is_tool_rerun(&self) -> bool {
+        self.0
+            .lease
+            .upgrade()
+            .is_some_and(|lease| lease.record.operation == "tool-rerun")
+    }
     pub fn origin(&self) -> &Origin {
         &self.0.origin
     }
@@ -145,6 +151,30 @@ impl Context {
 }
 impl Store {
     pub(crate) fn approval_context(&self, s: &Session, step: &str) -> Result<(Context, Guard)> {
+        self.make_approval_context(s, step, None)
+    }
+    pub(crate) fn mcp_rerun_context(
+        &self,
+        s: &Session,
+        source: &crate::mcp_journal::Intent,
+    ) -> Result<(Context, Guard)> {
+        let verified = self.mcp_rerun_source(
+            s,
+            source
+                .request_event
+                .context("MCP source has no request event")?,
+        )?;
+        if verified.id != source.id {
+            bail!("MCP source changed before rerun");
+        }
+        self.make_approval_context(s, &source.step, Some(source))
+    }
+    fn make_approval_context(
+        &self,
+        s: &Session,
+        step: &str,
+        rerun: Option<&crate::mcp_journal::Intent>,
+    ) -> Result<(Context, Guard)> {
         let lease = self
             .active_project
             .borrow()
@@ -152,13 +182,16 @@ impl Store {
             .context("Approval context requires the owning project lease")?;
         self.check_project(&lease, s)?;
         let current = self.session(&s.id)?;
-        if lease.record.operation != "workflow"
-            || current.current_step != step
-            || current.workflow != s.workflow
-        {
-            bail!("Approval context does not match the running workflow step");
+        if current.workflow != s.workflow {
+            bail!("Approval workflow changed");
         }
-        let (attempt, _) = self.active_attempt(&current, step)?;
+        let attempt = match rerun {
+            Some(source) if lease.record.operation == "tool-rerun" => source.attempt.clone(),
+            None if lease.record.operation == "workflow" && current.current_step == step => {
+                self.active_attempt(&current, step)?.0
+            }
+            _ => bail!("Approval context does not match the execution operation/step"),
+        };
         let node = Arc::new(Node {
             active: AtomicBool::new(true),
             parent: None,

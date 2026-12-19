@@ -121,7 +121,11 @@ enum Commands {
     /// Explicitly discover registered MCP tool catalogs; no execution or model calls
     McpDiscover,
     /// Inspect recorded MCP dispatch intents and uncertain remote outcomes
-    McpOutcomes,
+    McpOutcomes {
+        /// Show readable recovery evidence instead of JSON
+        #[arg(long)]
+        text: bool,
+    },
     /// Revoke this tool's saved project grant, or its grant in the selected session
     McpRevoke {
         tool: String,
@@ -193,6 +197,14 @@ enum Commands {
         goal: String,
         #[arg(long)]
         model: Option<String>,
+    },
+    /// Explicitly repeat an immutable recorded tool call; partial effects may repeat
+    RerunTool {
+        session: String,
+        #[arg(long)]
+        request: i64,
+        #[arg(long)]
+        branch: Option<String>,
     },
     /// Continue a stopped session (user may add instructions)
     Resume {
@@ -522,7 +534,7 @@ async fn main() -> Result<()> {
         command,
         Commands::McpInspect
             | Commands::McpDiscover
-            | Commands::McpOutcomes
+            | Commands::McpOutcomes { .. }
             | Commands::McpRevoke { .. }
             | Commands::McpAcknowledge { .. }
     ) {
@@ -543,14 +555,18 @@ async fn main() -> Result<()> {
                 "Saved {scope:?} grant revoked for {tool}; other scopes and tools are unchanged."
             );
         }
-        Commands::McpOutcomes => {
+        Commands::McpOutcomes { text } => {
             let store = store::Store::open(&root)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(
-                    &serde_json::json!({"records":store.mcp_intents()?,"limit":100,"order":"unresolved first, then newest; older records remain in conversation history","note":"Dispatched without a definitive response is uncertain, even if a send may not have reached the server. No automatic replay."})
-                )?
-            );
+            if text {
+                println!("{}", store.mcp_report()?);
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"records":store.mcp_intents()?,"limit":100,"order":"unresolved first, then newest; older records remain in conversation history","note":"Dispatched without a definitive response is uncertain, even if a send may not have reached the server. No automatic replay."})
+                    )?
+                );
+            }
         }
         Commands::McpAcknowledge { intent, note } => {
             let store = store::Store::open(&root)?;
@@ -859,6 +875,17 @@ async fn main() -> Result<()> {
                 .create(&workflow, &goal, &wf.definition.start)?;
             println!("Session ID: {}", session.id);
             engine.run(&session.id, None, model.as_deref()).await?;
+        }
+        Commands::RerunTool {
+            session,
+            request,
+            branch,
+        } => {
+            let mut engine = engine::Engine::open(&root)?;
+            let branch = branch.unwrap_or(engine.store.session(&session)?.active_branch);
+            println!("Explicit user rerun of request #{request}; partial/remote effects may repeat. No model inference is requested.");
+            engine.rerun_tool(&session, &branch, request).await?;
+            println!("Recorded the new tool outcome. Workflow remains stopped; inspect effects before continuing.");
         }
         Commands::Resume {
             session,

@@ -525,6 +525,11 @@ pub(super) fn readable(
         ));
         return text;
     }
+    if event.kind.starts_with("mcp.") {
+        if let Ok(intent) = serde_json::from_str::<crate::mcp_journal::Intent>(&event.data) {
+            return format!("{text}{}\nOpen [Y] MCP outcomes to inspect recovery instructions and project-wide pending calls.",intent.display());
+        }
+    }
     if event.kind == "manager.result" {
         if let Ok(reply) = serde_json::from_str::<crate::manager::Reply>(&event.data) {
             return format!("{text}{}", reply.display());

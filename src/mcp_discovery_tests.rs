@@ -27,6 +27,7 @@ enum Mode {
     CallOk,
     CallError,
     CallDisconnect,
+    CallDisconnectOnce,
     CallHang,
     CallLarge,
     CallSse,
@@ -117,7 +118,7 @@ impl Fake {
                         if matches!(mode,Mode::Redirect){response(&mut stream,"307 Temporary Redirect","text/plain","redirect","Location: http://127.0.0.1:1/leak\r\n");return;}
                         if matches!(mode,Mode::Hang){thread::sleep(Duration::from_millis(150));}
                         if method=="notifications/initialized" || method=="control" {response(&mut stream,"202 Accepted","application/json","","");return;}
-                        if method=="tools/call" && matches!(mode,Mode::CallDisconnect) {return;}
+                        if method=="tools/call" && (matches!(mode,Mode::CallDisconnect) || (matches!(mode,Mode::CallDisconnectOnce) && state.requests.lock().unwrap().iter().filter(|r|r["method"]=="tools/call").count()==1)) {return;}
                         if method=="tools/call" && matches!(mode,Mode::CallHang) {thread::sleep(Duration::from_millis(150));}
                         let result=if method=="initialize" {
                             json!({"protocolVersion":if matches!(mode,Mode::WrongVersion){"2026-07-28"}else{"2025-11-25"},"capabilities":if matches!(mode,Mode::NoTools){json!({})}else{json!({"tools":{}})},"serverInfo":{"name":"fake","version":"1"},"instructions":"DO NOT PROMOTE THIS INTO SYSTEM INSTRUCTIONS"})
@@ -494,7 +495,7 @@ async fn root_mcp_once_and_saved_tool_grants_dispatch_exactly_once_across_argume
             ));
         });
         let first = tools
-            .call_journaled(&call_action("GL-1"), &store, &session, "work")
+            .call_journaled(&call_action("GL-1"), &store, &session, "work", None)
             .await
             .unwrap();
         assert!(!first.contains("discovery-secret"));
@@ -503,7 +504,7 @@ async fn root_mcp_once_and_saved_tool_grants_dispatch_exactly_once_across_argume
         assert!(!receipt["rpc_request_id"].is_null());
         assert_eq!(receipt["remote_cost"], "unknown");
         tools
-            .call_journaled(&call_action("GL-2"), &store, &session, "work")
+            .call_journaled(&call_action("GL-2"), &store, &session, "work", None)
             .await
             .unwrap();
         let intents = store.mcp_intents().unwrap();
@@ -566,7 +567,7 @@ async fn mcp_denial_invalid_schema_scope_change_and_stop_never_send_a_call() {
         });
         assert!(
             tools
-                .call_journaled(&action, &store, &session, "work")
+                .call_journaled(&action, &store, &session, "work", None)
                 .await
                 .is_err(),
             "{case}"
@@ -606,7 +607,7 @@ async fn remote_tool_errors_are_evidence_but_lost_large_and_cancelled_replies_pa
             answers.send(prompt.reply("y")).unwrap();
         });
         let result = tools
-            .call_journaled(&call_action("GL-1"), &store, &session, "work")
+            .call_journaled(&call_action("GL-1"), &store, &session, "work", None)
             .await;
         reviewer.join().unwrap();
         let intent = store.mcp_intents().unwrap().remove(0);
@@ -654,7 +655,7 @@ async fn in_flight_user_stop_cancels_locally_and_keeps_remote_outcome_unknown() 
         panic!("MCP request never reached fixture");
     });
     assert!(tools
-        .call_journaled(&call_action("GL-1"), &store, &session, "work")
+        .call_journaled(&call_action("GL-1"), &store, &session, "work", None)
         .await
         .is_err());
     reviewer.join().unwrap();
@@ -760,4 +761,273 @@ async fn tool_response_deadline_is_not_truncated_to_metadata_timeout() {
         .post(client.endpoint.clone(), message, None, None, HashMap::new())
         .await
         .is_ok());
+}
+
+#[tokio::test]
+async fn user_mcp_rerun_has_new_intent_and_no_second_approval_even_for_a_closed_step() {
+    let fake = Fake::new(Mode::CallOk);
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _) = executable_fixture(&fake, root.path()).await;
+    let (mut tools, store, mut session, owner, guard, prompts, answers) =
+        live_tools(root.path(), runtime);
+    let action = call_action("GL-1");
+    let request = store
+        .event(
+            &session,
+            Some("work"),
+            "tool.request",
+            &serde_yaml::to_string(&action).unwrap(),
+        )
+        .unwrap();
+    let reviewer = thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(2)).unwrap();
+        answers.send(prompt.reply("y")).unwrap();
+    });
+    tools
+        .call_journaled(&action, &store, &session, "work", Some(request))
+        .await
+        .unwrap();
+    reviewer.join().unwrap();
+    let source = store.mcp_rerun_source(&session, request).unwrap();
+    store
+        .event(&session, Some("work"), "step.completed", "fixture")
+        .unwrap();
+    session.current_step = "later".into();
+    store.save(&session).unwrap();
+    drop(guard);
+    store.finish_execution(&session.id, &owner, None).unwrap();
+    drop(owner);
+    let owner = store
+        .claim_tool_execution(&session.id, &session.active_branch)
+        .unwrap();
+    let (context, _guard) = store.mcp_rerun_context(&session, &source).unwrap();
+    tools.prompts.bind_context(Some(context));
+    let (runtime, _) = executable_fixture(&fake, root.path()).await;
+    tools.mcp = Some(runtime);
+    let new_request = store
+        .event(
+            &session,
+            Some("work"),
+            "tool.request",
+            &serde_yaml::to_string(&action).unwrap(),
+        )
+        .unwrap();
+    store
+        .event(
+            &session,
+            Some("work"),
+            "tool.rerun",
+            &serde_json::to_string(&crate::tool_rerun::Link {
+                source_request: request,
+                request_event: new_request,
+                initiator: "user".into(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    let mut target = session.clone();
+    target.current_step = "work".into();
+    // The TUI request receiver is closed: any unintended approval would fail.
+    tools
+        .call_user_requested(&action, &store, &target, "work", Some(new_request))
+        .await
+        .unwrap();
+    let rerun = store.mcp_rerun_source(&session, new_request).unwrap();
+    assert_ne!(rerun.id, source.id);
+    assert_eq!(rerun.arguments, source.arguments);
+    assert!(matches!(
+        rerun.authorization,
+        crate::mcp_journal::Authorization::UserRerun
+    ));
+    assert_eq!(
+        fake.methods().iter().filter(|m| *m == "tools/call").count(),
+        2
+    );
+    assert_eq!(store.session(&session.id).unwrap().current_step, "later");
+    let context = store.mcp_context(&session, "work", 16000).unwrap();
+    assert!(context.contains("GL-1"));
+    assert!(context.contains("Do not repeat mutations"));
+    let other = store.create("demo", "other goal", "work").unwrap();
+    assert!(store.mcp_context(&other, "work", 16000).unwrap().is_empty());
+    store.finish_execution(&session.id, &owner, None).unwrap();
+}
+
+#[tokio::test]
+async fn mcp_rerun_refuses_changed_identity_and_arguments_without_network_effects() {
+    let fake = Fake::new(Mode::CallOk);
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _) = executable_fixture(&fake, root.path()).await;
+    let (mut tools, store, session, owner, guard, prompts, answers) =
+        live_tools(root.path(), runtime);
+    let action = call_action("GL-1");
+    let request = store
+        .event(
+            &session,
+            Some("work"),
+            "tool.request",
+            &serde_yaml::to_string(&action).unwrap(),
+        )
+        .unwrap();
+    let reviewer = thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(2)).unwrap();
+        answers.send(prompt.reply("y")).unwrap();
+    });
+    tools
+        .call_journaled(&action, &store, &session, "work", Some(request))
+        .await
+        .unwrap();
+    reviewer.join().unwrap();
+    let source = store.mcp_rerun_source(&session, request).unwrap();
+    drop(guard);
+    store.finish_execution(&session.id, &owner, None).unwrap();
+    drop(owner);
+    let _owner = store
+        .claim_tool_execution(&session.id, &session.active_branch)
+        .unwrap();
+    let (context, _guard) = store.mcp_rerun_context(&session, &source).unwrap();
+    tools.prompts.bind_context(Some(context));
+    for changed_args in [true, false] {
+        let attempted = if changed_args {
+            call_action("GL-2")
+        } else {
+            call_action("GL-1")
+        };
+        if !changed_args {
+            tools
+                .mcp
+                .as_mut()
+                .unwrap()
+                .connections
+                .get_mut("issues")
+                .unwrap()
+                .catalog["tools"][0]["definition_sha256"] = json!("c".repeat(64));
+        }
+        let next = store
+            .event(
+                &session,
+                Some("work"),
+                "tool.request",
+                &serde_yaml::to_string(&attempted).unwrap(),
+            )
+            .unwrap();
+        store
+            .event(
+                &session,
+                Some("work"),
+                "tool.rerun",
+                &serde_json::to_string(&crate::tool_rerun::Link {
+                    source_request: request,
+                    request_event: next,
+                    initiator: "user".into(),
+                })
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(tools
+            .call_user_requested(&attempted, &store, &session, "work", Some(next))
+            .await
+            .is_err());
+    }
+    assert_eq!(
+        fake.methods().iter().filter(|m| *m == "tools/call").count(),
+        1
+    );
+    assert_eq!(store.mcp_intents().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn uncertain_mcp_call_requires_user_recovery_before_an_explicit_fresh_rerun() {
+    let fake = Fake::new(Mode::CallDisconnectOnce);
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _) = executable_fixture(&fake, root.path()).await;
+    let (mut tools, store, session, owner, guard, prompts, answers) =
+        live_tools(root.path(), runtime);
+    let action = call_action("GL-1");
+    let request = store
+        .event(
+            &session,
+            Some("work"),
+            "tool.request",
+            &serde_yaml::to_string(&action).unwrap(),
+        )
+        .unwrap();
+    let reviewer = thread::spawn(move || {
+        let prompt = prompts.recv_timeout(Duration::from_secs(2)).unwrap();
+        answers.send(prompt.reply("y")).unwrap();
+    });
+    assert!(tools
+        .call_journaled(&action, &store, &session, "work", Some(request))
+        .await
+        .is_err());
+    reviewer.join().unwrap();
+    assert!(store.mcp_rerun_source(&session, request).is_err());
+    let original = store.mcp_intents().unwrap().remove(0);
+    assert_eq!(original.state, crate::mcp_journal::State::OutcomeUnknown);
+    drop(guard);
+    store.finish_execution(&session.id, &owner, None).unwrap();
+    drop(owner);
+    assert!(store
+        .claim_tool_execution(&session.id, &session.active_branch)
+        .is_err());
+    assert_eq!(
+        fake.methods().iter().filter(|m| *m == "tools/call").count(),
+        1
+    );
+    store
+        .acknowledge_mcp(
+            &original.id,
+            "Checked remote service; explicitly repeat despite duplicate-effect risk",
+        )
+        .unwrap();
+    let source = store.mcp_rerun_source(&session, request).unwrap();
+    assert_eq!(source.state, crate::mcp_journal::State::Acknowledged);
+    let owner = store
+        .claim_tool_execution(&session.id, &session.active_branch)
+        .unwrap();
+    let (context, _guard) = store.mcp_rerun_context(&session, &source).unwrap();
+    tools.prompts.bind_context(Some(context));
+    let (runtime, _) = executable_fixture(&fake, root.path()).await;
+    tools.mcp = Some(runtime);
+    let next = store
+        .event(
+            &session,
+            Some("work"),
+            "tool.request",
+            &serde_yaml::to_string(&action).unwrap(),
+        )
+        .unwrap();
+    store
+        .event(
+            &session,
+            Some("work"),
+            "tool.rerun",
+            &serde_json::to_string(&crate::tool_rerun::Link {
+                source_request: request,
+                request_event: next,
+                initiator: "user".into(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    tools
+        .call_user_requested(&action, &store, &session, "work", Some(next))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.mcp_rerun_source(&session, next).unwrap().state,
+        crate::mcp_journal::State::ResultReceived
+    );
+    assert_eq!(
+        fake.methods().iter().filter(|m| *m == "tools/call").count(),
+        2
+    );
+    assert_eq!(
+        store
+            .db
+            .query_row("SELECT count(*) FROM model_calls", [], |r| r
+                .get::<_, usize>(0))
+            .unwrap(),
+        0
+    );
+    store.finish_execution(&session.id, &owner, None).unwrap();
 }

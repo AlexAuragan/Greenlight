@@ -150,6 +150,10 @@ impl Store {
                ('prepared','not_sent','denied','dispatched','result_received','tool_error','outcome_unknown','acknowledged')),
              payload TEXT NOT NULL);
            CREATE INDEX IF NOT EXISTS mcp_intents_session ON mcp_intents(session);
+           CREATE INDEX IF NOT EXISTS mcp_intents_state ON mcp_intents(state);
+           CREATE TABLE IF NOT EXISTS mcp_request_links (
+             request_event INTEGER PRIMARY KEY REFERENCES events(id),
+             intent TEXT NOT NULL UNIQUE REFERENCES mcp_intents(id));
            CREATE TABLE IF NOT EXISTS execution_owners (
              session TEXT PRIMARY KEY REFERENCES sessions(id), token TEXT NOT NULL,
              pid INTEGER NOT NULL);

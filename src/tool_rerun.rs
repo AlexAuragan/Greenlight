@@ -17,16 +17,24 @@ pub struct Link {
 
 impl Store {
     pub fn rerun_request(&self, session: &Session, request: i64) -> Result<(String, AgentAction)> {
-        let record = self
-            .history(session)?
-            .into_iter()
-            .find(|e| e.0 == request && e.2 == "tool.request")
+        use rusqlite::OptionalExtension;
+        let step: String = self
+            .db
+            .query_row(
+                "SELECT step FROM events WHERE id=?1 AND session=?2 AND kind='tool.request'",
+                rusqlite::params![request, session.id],
+                |row| row.get(0),
+            )
+            .optional()?
             .context("Original tool request is not visible on this branch")?;
-        let action = crate::tools::parse_action(&record.3)?;
+        // Resolve just this immutable body with the existing ancestry/byte guard,
+        // rather than loading every model/tool transcript to validate one request.
+        let body = self.event_body(session, request)?;
+        let action = crate::tools::parse_action(&body)?;
         if action.action != "tool" {
             bail!("Only recorded tool calls can be rerun");
         }
-        Ok((record.1, action))
+        Ok((step, action))
     }
 }
 
@@ -95,6 +103,24 @@ impl Engine {
                 if fingerprint != Some(recipe.fingerprint().as_str()) { bail!("Check recipe changed or original authority is unknown; explicitly run the current named check instead of rerunning old authority"); }
                 action.input = Some(format!("{name}@{}", recipe.fingerprint()));
             }
+            let mut target = session.clone();
+            let mut rerun_context = None;
+            if tool.starts_with("mcp.") {
+                let source = self.store.mcp_rerun_source(&session,request)?;
+                target.current_step = step.clone();
+                let stop = self.tools.stop.clone();
+                let names = [tool.to_owned()];
+                let runtime = tokio::select! {
+                    result = crate::mcp::Runtime::prepare(&self.root,&names) => result?,
+                    _ = async { while !stop.load(std::sync::atomic::Ordering::SeqCst) { tokio::time::sleep(std::time::Duration::from_millis(25)).await; } } => bail!("MCP rerun discovery stopped by user"),
+                };
+                runtime.revalidate(&self.root,&target,tool,action.arguments.as_ref().context("Missing recorded MCP arguments")?)?;
+                if runtime.key(tool)? != source.tool { bail!("MCP tool definition/binding changed; start a new reviewed request instead of rerunning old authority"); }
+                let (context,guard) = self.store.mcp_rerun_context(&session,&source)?;
+                self.tools.prompts = self.tools.prompts.scoped(context,self.tools.stop.clone());
+                rerun_context = Some(guard);
+                self.tools.mcp = Some(runtime);
+            }
             // Publish provenance and the fresh request atomically before any side effect.
             let tx = self.store.db.unchecked_transaction()?;
             let new_request = self.store.event(&session, Some(&step), "tool.request", &serde_yaml::to_string(&action)?)?;
@@ -102,7 +128,7 @@ impl Engine {
                 source_request: request, request_event: new_request, initiator: "user".into(),
             })?)?;
             tx.commit()?;
-            let outcome = self.tools.call_user_requested(&action, &self.store, &session, &step).await;
+            let outcome = self.tools.call_user_requested(&action, &self.store, &target, &step, Some(new_request)).await;
             for decision in std::mem::take(&mut self.tools.decisions) {
                 self.store.event(&session, Some(&step), "protocol.approval", &decision)?;
             }
@@ -112,11 +138,14 @@ impl Engine {
             };
             self.store.tool_outcome(&session, &step, new_request, tool, kind, &body)?;
             self.store.ensure_no_pending_writes()?;
+            self.store.ensure_no_pending_mcp()?;
+            drop(rerun_context);
             // The rerun is evidence, not workflow completion or fresh verification.
             self.store.event(&session, Some(&step), "tool.rerun-completed",
                 "User-requested tool execution recorded. Workflow remains stopped; review effects before continuing.")?;
             Ok(())
         }.await;
+        self.tools.mcp = None;
         let cleanup = self
             .store
             .finish_execution(id, &owner, result.as_ref().err());
@@ -215,7 +244,7 @@ mod check_tests {
         // tool's fresh recipe load: the bound request itself rejects expansion.
         let error = engine
             .tools
-            .call_user_requested(&bound, &engine.store, &session, "verify")
+            .call_user_requested(&bound, &engine.store, &session, "verify", None)
             .await
             .unwrap_err();
         assert!(format!("{error:#}").contains("recipe changed"));
