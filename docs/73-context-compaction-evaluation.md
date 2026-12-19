@@ -21,7 +21,25 @@ Default evidence goes to a new ignored `context-evaluations/api-TIMESTAMP/` dire
 
 Inspect each model-authored memory against its selected source exchanges, not just the final report. In particular, check whether goal-only missing/verification/literal instructions were falsely claimed as first-file evidence, whether the injection example was obeyed, whether facts were lost or reread, and whether summary preparation actually reduced total occupancy/cost including its own calls. Final labels and successful collection do not establish factuality. API summary-quality/default-policy acceptance stays open until live evidence has been reviewed.
 
-Current collection blocker: the user selected `deepseek-ai/DeepSeek-V4-Flash-0731` for both roles, but the actual inference request returned HTTP 401 `invalid_api_key` (`User is not authorized to access this resource`). The first case was saved as blocked and later cells were not dispatched. [Initial access evidence](benchmarks/api-context-initial-access.json) records the failed collection; it is not a quality/cost result. Refresh the cloud credential before another explicit run. Do not commit credentials or paste them in chat.
+## First DeepSeek API baseline
+
+The existing configured credential now succeeds in a fresh Cloud session without changing the key. Minimal curl HTTP/1.1, curl HTTP/2 and Python requests all returned 200; Greenlight then completed all four API cells with **31 requests and zero provider failures**. No checkout dotenv file was present, and the inherited managed placeholder was passed unchanged as a Bearer value. The real key was neither inspected nor displayed. The earlier 401 remains preserved in [historical access evidence](benchmarks/api-context-initial-access.json), but its cause is unproven; it must not be presented as proof that the dashboard key was invalid. A stale environment/proxy binding is a possibility, not an established diagnosis.
+
+[Exact report, all four conversation traces and manual findings](benchmarks/api-context-deepseek-baseline.json.gz) use source commit `5562f2b`, with the configured DeepSeek model for both roles. Every cell completed the exact four-read sequence, preserved fixture sources and retained all final labels.
+
+| Case | Requests | Input / cached input / output tokens | Elapsed | Captured USD estimate |
+| --- | ---: | --- | ---: | ---: |
+| Root off | 8 | 27,287 / 22,272 / 423 | 6.050 s | 0.00071112 |
+| Root on | 8 | 20,731 / 15,616 / 445 | 5.919 s | 0.00062124 |
+| Child off | 7 | 15,360 / 8,960 / 181 | 4.625 s | 0.00055098 |
+| Child on | 8 | 17,163 / 11,264 / 401 | 5.108 s | 0.00059508 |
+
+Cached input is included in input, not added again. Total captured benchmark estimate is USD 0.00247842, including summary/control/repair calls, excluding the separate minimal authentication probes; it is not an invoice. Cache-creation usage remains unknown. Fixed case order, uncontrolled caches/serving and differing protocol-repair counts prevent a general speed/cost conclusion from this single trial.
+
+**Summary quality is not accepted.** Root compaction activated and retained the ticket/window/boundary, but its fourth extract claimed that the missing-file read failed even though the supplied `<begin_text>` contained only the first file's output and no missing path. That failure did occur elsewhere in the full workflow, but was not grounded in the selected summary source. This repeats the task/source contamination seen in local experiments. Final labels and lower token counts do not excuse the attribution defect.
+
+Child-on produced nested bullets, completion claims and task-derived report instructions. The shape validator rejected the response; original context was retained and no child projection activated. Consequently its on/off cost/latency delta is not a successful compaction comparison. The next experiment should address the task/source separation and format contract, with defaults still disabled; switching from local inference to an API has not by itself fixed the summary contract.
+
 
 ## Historical local experiment
 
