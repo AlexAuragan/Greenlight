@@ -1536,6 +1536,50 @@ fn source_only_prompt_cannot_receive_goal_only_facts_or_future_actions() {
 }
 
 #[tokio::test]
+async fn provider_reported_output_cap_keeps_original_context_and_exact_response() {
+    for reaches_cap in [false, true] {
+        let f = Fixture::new();
+        let cap = u64::from(f.engine.provider.cfg.max_tokens);
+        let body = "* supported partial source fact";
+        let completion = crate::provider::Completion::parse(200,&json!({"choices":[{"message":{"content":body},"finish_reason":if reaches_cap {"length"} else {"stop"}}],"usage":{"prompt_tokens":200,"completion_tokens":if reaches_cap {cap} else {cap-1}}}).to_string()).unwrap();
+        f.script.lock().unwrap().completions.push_back(completion);
+        let result = f
+            .engine
+            .generate_context_memory(&f.session.id, f.plan_event)
+            .await;
+        if reaches_cap {
+            assert!(result.unwrap_err().to_string().contains("output-token cap"));
+            let history = f.engine.store.history(&f.session).unwrap();
+            assert!(!history.iter().any(|e| e.2 == "context.memory"));
+            assert!(history.iter().any(|e| e.2 == "context.memory-failed"));
+            let reply = history.iter().find(|e| e.2 == "model.response").unwrap();
+            let value: Value = serde_json::from_str(&reply.3).unwrap();
+            let exact = conversation_dump::load_message(
+                &f.engine.store,
+                value["message"].as_str().unwrap(),
+            )
+            .unwrap();
+            assert_eq!(exact["content"], body);
+        } else {
+            assert!(f
+                .engine
+                .store
+                .context_memory(&f.session, &result.unwrap())
+                .is_ok());
+        }
+        assert_eq!(
+            f.engine
+                .store
+                .pending_continuation(&f.session, false)
+                .unwrap()
+                .unwrap()
+                .id,
+            f.source.id
+        );
+    }
+}
+
+#[tokio::test]
 async fn historical_task_aware_bullets_still_verify_publish_and_reopen() {
     let mut f = Fixture::new();
     let id = historical_candidate(&f.engine, &f.session, f.plan_event, Contract::Bullets).await;

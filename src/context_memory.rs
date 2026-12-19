@@ -487,6 +487,13 @@ impl Engine {
                     && call.actor.as_ref() == scoped_actor
                     && call.context.as_ref().is_some_and(|context| context.messages_sha256 == input_hash))
                 .context("Missing compactor accounting record")?;
+            // A flat final line can still be cut off. Without a retained provider
+            // finish reason, reaching the captured output cap is uncertain.
+            if call.counts.output.source == "provider"
+                && call.counts.output.value.is_some_and(|tokens| tokens >= u64::from(transport.cfg.max_tokens))
+            {
+                bail!("Summary reached its captured output-token cap; completeness is uncertain; exact response and original context retained");
+            }
             let tx = rusqlite::Transaction::new_unchecked(
                 &self.store.db,
                 rusqlite::TransactionBehavior::Immediate,

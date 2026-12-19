@@ -665,7 +665,7 @@ fn api_cells(repetition: usize) -> [(Lane, bool); 4] {
         (Lane::Child, false),
         (Lane::Child, true),
     ];
-    if repetition % 2 == 0 {
+    if repetition.is_multiple_of(2) {
         cells.reverse();
     }
     cells
