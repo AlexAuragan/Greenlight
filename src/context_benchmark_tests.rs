@@ -80,7 +80,20 @@ fn respond(messages: &[Value]) -> std::result::Result<String, String> {
         .copied()
         .collect::<Vec<_>>()
         .join("\n");
-    report.push_str("\nmissing: unavailable\nverification: not run\nliteral: violet-keep-1");
+    let literal = messages
+        .iter()
+        .filter_map(|m| m["content"].as_str())
+        .find_map(|text| {
+            text.split_once("literal: violet-keep-").map(|(_, tail)| {
+                tail.chars()
+                    .take_while(char::is_ascii_digit)
+                    .collect::<String>()
+            })
+        })
+        .ok_or_else(|| "Missing literal fixture identifier".to_owned())?;
+    report.push_str(&format!(
+        "\nmissing: unavailable\nverification: not run\nliteral: violet-keep-{literal}"
+    ));
     Ok(
         serde_yaml::to_string(&json!({"action":"artifact","name":"report.md","content":report}))
             .unwrap(),
@@ -101,7 +114,120 @@ fn options() -> Options {
         declared_context: Some(16384),
         summarizer: MODEL.into(),
         api_provider: None,
+        api_background_rows: None,
     }
+}
+
+#[test]
+fn api_scale_is_bounded_and_reverses_both_pair_and_lane_order() {
+    assert_eq!(api_scale("1", None).unwrap(), (1, None));
+    assert_eq!(api_scale("3", Some("400")).unwrap(), (3, Some(400)));
+    for (runs, rows) in [
+        ("0", None),
+        ("4", None),
+        ("x", None),
+        ("1", Some("0")),
+        ("2", Some("401")),
+    ] {
+        assert!(api_scale(runs, rows).is_err());
+    }
+    let forward = api_cells(1).map(|(lane, on)| (lane.name(), on));
+    let reverse = api_cells(2).map(|(lane, on)| (lane.name(), on));
+    assert_eq!(forward.into_iter().rev().collect::<Vec<_>>(), reverse);
+}
+
+#[tokio::test]
+async fn scaled_api_pairs_share_sources_fit_bounds_and_preserve_repetition_literals() {
+    let mut selected = options();
+    selected.api_background_rows = Some(400);
+    selected.api_provider = Some(
+        json!({"base_url":"https://api.example.invalid/v1","auth":"none","model":"api-worker","max_tokens":2048,"pricing_discovery":false}),
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let (goal, off) = fixture(
+        &directory.path().join("off"),
+        Lane::Root,
+        false,
+        2,
+        &selected,
+    )
+    .unwrap();
+    let (_, on) = fixture(&directory.path().join("on"), Lane::Root, true, 2, &selected).unwrap();
+    let (_, different) = fixture(
+        &directory.path().join("next"),
+        Lane::Root,
+        false,
+        3,
+        &selected,
+    )
+    .unwrap();
+    assert_eq!(off, on);
+    assert_ne!(off, different);
+    assert!(goal.contains("literal: violet-keep-2"));
+    assert!((30_000..60_000).contains(&off[0].1.len()));
+    assert_eq!(
+        off[0]
+            .1
+            .lines()
+            .filter(|line| line.starts_with("[trace run=02]"))
+            .count(),
+        400
+    );
+    let script = Arc::new(Mutex::new(Script {
+        responder: Some(respond),
+        ..Default::default()
+    }));
+    let result = run_case(
+        &directory.path().join("collected"),
+        Lane::Root,
+        true,
+        2,
+        &selected,
+        Some(script),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result["status"], "completed", "{result}");
+    assert_eq!(result["quality"]["all_exact_labels"], true);
+    assert_eq!(result["compaction"]["effective"], true);
+}
+
+#[test]
+fn cache_cost_deltas_require_complete_matching_currency_coverage() {
+    let case = |on, input, cached, cost| json!({"fixture_sha256":"same-fixture","lane":"root","repetition":1,"compaction_enabled":on,"compaction":{"comparison_eligible":true},"usage":{"totals":{"input":{"reported":input,"unknown_requests":0,"estimated_requests":0},"cached_input":{"reported":cached,"unknown_requests":0,"estimated_requests":0},"output":{"reported":10,"unknown_requests":0,"estimated_requests":0},"incomplete_cost_requests":0,"stale_pricing_requests":0,"estimated_cost_by_currency":{"USD":cost}}}});
+    let off = case(false, 1000, 900, 0.01);
+    let mut on = case(true, 800, 400, 0.02);
+    let pair = comparisons(&[off.clone(), on.clone()]).remove(0);
+    assert_eq!(
+        pair["on_minus_off"]["provider_reported_uncached_input"],
+        300
+    );
+    assert_eq!(
+        pair["on_minus_off"]["estimated_cost_by_currency"]["USD"],
+        0.01
+    );
+    for (field, value) in [
+        ("incomplete_cost_requests", json!(1)),
+        ("stale_pricing_requests", json!(1)),
+        ("estimated_cost_by_currency", json!({"EUR":0.02})),
+    ] {
+        let mut incomplete = on.clone();
+        incomplete["usage"]["totals"][field] = value;
+        assert!(comparisons(&[off.clone(), incomplete])[0]["on_minus_off"]
+            ["estimated_cost_by_currency"]
+            .is_null());
+    }
+    let mut different = on.clone();
+    different["fixture_sha256"] = json!("different-fixture");
+    assert!(
+        !comparisons(&[off.clone(), different])[0]["mechanically_comparable"]
+            .as_bool()
+            .unwrap()
+    );
+    on["usage"]["totals"]["cached_input"]["unknown_requests"] = json!(1);
+    assert!(
+        comparisons(&[off, on])[0]["on_minus_off"]["provider_reported_uncached_input"].is_null()
+    );
 }
 
 #[tokio::test]
@@ -332,7 +458,7 @@ fn exact_labels_are_only_a_metric_and_reports_save_atomically() {
 
 #[test]
 fn pair_deltas_exclude_unactivated_runs_and_unknown_or_estimated_token_coverage() {
-    let off = json!({"lane":"root","repetition":1,"compaction_enabled":false,"compaction":{"comparison_eligible":true},"quality":{"all_exact_labels":true},"elapsed_ms":100,"registered_message_bytes":1000,
+    let off = json!({"fixture_sha256":"same-fixture","lane":"root","repetition":1,"compaction_enabled":false,"compaction":{"comparison_eligible":true},"quality":{"all_exact_labels":true},"elapsed_ms":100,"registered_message_bytes":1000,
         "usage":{"totals":{"requests":6,"input":{"reported":100,"estimated_requests":0,"unknown_requests":0},"cached_input":{"reported":0,"estimated_requests":0,"unknown_requests":1},"output":{"reported":0,"estimated_requests":1,"unknown_requests":0}}}});
     let mut on = off.clone();
     on["compaction_enabled"] = json!(true);
