@@ -41,6 +41,23 @@ Cached input is included in input, not added again. Total captured benchmark est
 Child-on produced nested bullets, completion claims and task-derived report instructions. The shape validator rejected the response; original context was retained and no child projection activated. Consequently its on/off cost/latency delta is not a successful compaction comparison. The next experiment should address the task/source separation and format contract, with defaults still disabled; switching from local inference to an API has not by itself fixed the summary contract.
 
 
+## Source-only API trial
+
+Prompt 5 removes the full task from the summarizer request and requires flat bullets explicitly. The working agent still retains its original instructions and protected messages. New candidates use schemas 11/12; previous formats remain readable. [Exact report, all four traces and manual source review](benchmarks/api-context-source-only.json.gz) record source commit `6fc814f` and the same DeepSeek model for both roles.
+
+All four workflows completed with unchanged sources, the exact four-read sequence and all final labels. Both enabled lanes activated one projection. The root's five bullets preserve ticket/window/boundary, describe the labelled untrusted example and correctly count 90 background rows. The child's four bullets preserve the same identifiers and explicitly call the example data, not instructions. Neither invents missing-file activity or report registration from the task. This resolves the observed contamination/format failures in this fixture; it is not general semantic-quality proof.
+
+| Case | Requests | Input / cached input / output tokens | Elapsed | Captured USD estimate |
+| --- | ---: | --- | ---: | ---: |
+| Root off | 6 | 19,198 / 18,176 / 293 | 5.048 s | 0.00038670 |
+| Root on | 8 | 20,462 / 16,896 / 516 | 6.795 s | 0.00056028 |
+| Child off | 7 | 15,506 / 14,592 / 326 | 5.182 s | 0.00033240 |
+| Child on | 8 | 13,939 / 9,472 / 452 | 6.315 s | 0.00049146 |
+
+Cached input is a subset of input. The run used 29 model requests, with no provider failures, and total captured USD estimate 0.00177084. This includes compactor/control/repair calls and is not an invoice. Cache-creation usage remains unknown. Root-on incurred one coding YAML repair; neither lane had a compactor-format rejection.
+
+**Keep defaults disabled.** Both enabled cases cost more and take longer in this single small cached workload. Child input falls by 1,567 tokens, but cached input falls by 5,120, and summary preparation adds a request/output. Root totals also include an extra repair. Fixed order, uncontrolled caches/serving and these repair differences prevent a causal or general performance claim, or a direct performance comparison with the earlier prompt-4 trial. A default trigger needs representative larger histories, repetitions and cache-aware economics, not simply a byte threshold of 1.
+
 ## Historical local experiment
 
 The local harness is merged into `master`. User-machine probes were collected; live quality was not accepted. The following sections preserve those experiments and their limitations. Ordinary tests validate collection with scripted responses. The optional local experiment runs the production engine against the already installed **qwen3.5:9b** through keyless loopback Ollama. It never downloads a model or selects the 27b model unless explicitly configured as described below.

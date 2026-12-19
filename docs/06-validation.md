@@ -1,5 +1,11 @@
 # Validation
 
+## Source-only summaries — prompt 5
+
+**943 ordinary tests pass**: 939 unit and four real-CLI integrations, with nineteen opt-in unit cases ignored. The context-focused run passes 99 tests (two live cases ignored). Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass. Added regressions cover omission of task-only facts/future actions from model input, source-preserving task independence, historical task-aware root/child publication/reopen, host goal metadata tampering and prompt/schema downgrade refusal.
+
+The bounded DeepSeek API repeat passes collection with 29 model requests, zero provider failures, both compaction links activated, exact four-read sequences and all final labels. Manual review finds the root and child extracts supported by their selected first-file text; the previous missing-file/report contamination is absent and both responses satisfy the unchanged flat-bullet validator. [Exact evidence](benchmarks/api-context-source-only.json.gz) and [qualified metrics](73-context-compaction-evaluation.md#source-only-api-trial) retain the single-fixture scope. This is not a general semantic or default-policy acceptance: both enabled cells cost more and take longer, caches are uncontrolled, and root-on includes a coding repair. No automatic/default compaction was enabled.
+
 ## Explicit API compaction collector
 
 The full suite passes **941 ordinary tests** (937 unit plus four real-CLI integrations; nineteen opt-in unit cases ignored). The focused collector suite passes ten tests, including a four-cell scripted API matrix with distinct working/summary model IDs, correct activation and unchanged source/read/trace checks. The API runner is opt-in and bounded to four cells/twelve dispatches per cell, including failures, retries and compactor/control requests. Unknown usage/cost and manual semantic review remain explicit.

@@ -1,5 +1,13 @@
 # Code review
 
+## Source-only summary boundary and compatibility
+
+Prompt 5 supplies only selected terminal tool-output text to the compactor and explicitly requests flat bullet lines. The full task remains with the working agent; host progress/registration remain separately derived. The new source-only contract uses schemas 11/12 and retains the exact historical prompt/input reconstruction for schemas 1–10. Source-only goal metadata is checked against the host session independently of model input, and a version downgrade still fails provenance validation. Existing size/reduction, scope, stop/drift, publication and single-depth guards are unchanged.
+
+The regression checks task-only identifiers/future actions cannot enter the new request: changing the goal leaves the source-only input identical. Historical task-aware root/child candidates still verify, publish and reopen. Scripted fault responders now recognize the versioned system prompt so stop/guidance/fallback cases exercise the compactor path rather than accidentally treating it as worker inference. The flat-bullet validator was not relaxed.
+
+The same-model live API repeat completes all four cases, activates both lanes and yields supported source-only extracts without the previously observed task-derived claims/nested-list rejection. It does not show economic benefit: both enabled cases cost more and take longer in this small cached workload; root-on also needs a coding YAML repair. [Full source/traces and limitations](73-context-compaction-evaluation.md#source-only-api-trial). Defaults stay disabled and broader semantic/cache-aware policy acceptance remains open.
+
 ## Explicit API context-evaluation collector
 
 The opt-in API runner reuses the established synthetic root/read-agent fixtures and controller/export path. API cases use explicit working/summarizer IDs and HTTPS endpoint/credential-variable names, reuse the production engine/auth/request path, preserve proxy/redirect/retry/timeout policy, add an inherited host CA bundle only in the live evaluation adapter, and disable Ollama residency observations. Local cases retain their injected loopback client. Generated API projects have the existing read-only scope, per-session dispatch budget and small output/conversation bounds; no application defaults or runtime compaction policy change.
