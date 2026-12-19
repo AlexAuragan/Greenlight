@@ -60,11 +60,11 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
         - [x] Complete controlled verified-HTTPS/auth acceptance: real TLS with an ephemeral test CA, unknown-CA/wrong-host rejection, missing/incorrect credential 401s, and full effect/recovery runs with bearer and API-key headers. Production trust remains unchanged; arbitrary public SaaS/OAuth/proxy compatibility is not inferred.
 
 
-**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction stays experimental and explicitly opt-in; general quality/automatic-policy acceptance remains a conditional future gate, with no automatic model selection or fallback. **Next delivery: GL-041 production host-CA support**, then GL-038 before large UI experiments. Indexing stays conditional on measured retrieval need; GL-022 is not marked complete.
+**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction stays experimental and explicitly opt-in; general quality/automatic-policy acceptance remains a conditional future gate, with no automatic model selection or fallback. **Next delivery: GL-038 backend/frontend boundary** before large UI experiments; GL-041 host-CA support is implemented below. Indexing stays conditional on measured retrieval need; GL-022 is not marked complete.
 
 ## Provider transport follow-up
 
-- [ ] **GL-041** — Honor explicit host-selected CA bundles in production provider transports, captured before checkout dotenv. The API evaluation adapter supports inherited `SSL_CERT_FILE`, but ordinary Rust provider clients currently use public roots and reject the Cloud proxy CA (`UnknownIssuer`). Define trusted startup capture, bounded bundle loading, fail-closed invalid bundles and TLS/hostname regression checks. Never add an insecure-TLS fallback or let project dotenv replace host trust.
+- [x] **GL-041** — Implemented on the feature branch, not yet merged: freeze inherited absolute `SSL_CERT_FILE` certificates or loading failure before checkout dotenv; share the bounded 1 MiB snapshot across default/routed providers and pricing. Project dotenv cannot fill missing trust, repair an invalid snapshot or replace it. Invalid/nonregular/oversized bundles fail closed; roots survive file changes until restart. Real CLI loopback tests cover default/routed HTTPS, hostname rejection and dotenv isolation; the production CLI also fetches the DeepInfra model catalogue with no inference or private CA adapter. [Contract and verification](docs/77-provider-host-trust.md).
 
 ## Before further UI experiments
 

@@ -1,5 +1,11 @@
 # Validation
 
+## GL-041 production host TLS trust
+
+**958 ordinary tests pass**: 953 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Two focused unit tests cover bounded/regular/absolute PEM loading, host symlinks, FIFO rejection, mixed invalid DER, and isolated startup snapshots across dotenv, recapture and file mutation. The new real-CLI TLS integration covers default and selected named providers, valid host trust, hostname mismatch, root/private project dotenv isolation and invalid/relative host bundles; rejected trust sends no HTTP request. These are ordinary deterministic loopback checks with a public test fixture, no external TLS service or OpenSSL/Python runtime dependency and no installed CA.
+
+The [actual production CLI model-catalog probe](benchmarks/provider-host-ca-catalog.json) succeeds against DeepInfra using inherited host CA trust, without a private test client or inference request. Historical 401 cause remains unproven; no key rotation was required. Provider construction now returns configuration errors, pricing uses the same frozen host roots, and the API compaction collector's private CA adapter is removed. [Contract, limits and focused commands](77-provider-host-trust.md). No model prompt, compaction default or permission change.
+
 ## Incident-style API evaluation
 
 **955 ordinary tests pass**: 951 unit and four real-CLI integrations, with nineteen opt-in cases ignored. The collector-focused suite passes fifteen tests (two live cases ignored). Strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Added coverage runs the real controller/projection with rare failed/missing observations, uncertainty and requested-only rerun preserved, verifies later correction stays outside early summary input, rejects row counts omitting an exception, and flags absent/contradictory outcome labels. Scripted extraction tests plumbing, not live model capability.

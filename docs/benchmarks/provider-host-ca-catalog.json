@@ -1,0 +1,18 @@
+{
+  "operation": "production CLI HTTPS model discovery",
+  "provider": "https://api.deepinfra.com",
+  "inherited_ssl_cert_file_present": true,
+  "success": true,
+  "returned_nonempty_lines": 164,
+  "inference_requests": 0,
+  "project_source_sent": false,
+  "private_ca_adapter": false,
+  "schema": "greenlight.provider-host-ca-probe.v1",
+  "source_commit": "55eaf81",
+  "scope": "Disposable config, real production CLI, configured DeepInfra HTTPS endpoint; no model inference or project source upload",
+  "notes": [
+    "The inherited CA bundle path and certificate material are not published.",
+    "This proves current model-catalog access, not an explanation for the historical 401 or general hosted-service compatibility.",
+    "Loopback default/routed, hostname and dotenv isolation cases are tested separately by ordinary CLI integration tests."
+  ]
+}

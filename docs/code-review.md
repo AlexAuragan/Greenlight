@@ -1,5 +1,11 @@
 # Code review
 
+## GL-041 frozen provider host trust
+
+A small startup snapshot replaces two inconsistent paths: inference ignored `SSL_CERT_FILE`, while pricing reread mutable ambient trust after dotenv. CLI startup and the dotenv boundary capture host roots once; provider/pricing construction only consumes that snapshot. Absent capture uses built-in public roots, not a late environment lookup. The private API-evaluation adapter is removed, so API trials now exercise production TLS setup. Provider construction returns a contextual error instead of panicking on invalid user-supplied roots; named transports propagate the same failure.
+
+The loader requires an absolute regular file and bounds actual reads to 1 MiB, allowing host-selected symlinks but using nonblocking open/type checks to refuse FIFOs. Parsed roots/loading errors are frozen, including when files are deleted/fixed later. Certificate material stays out of configuration and traces. Real CLI TLS subprocesses cover default/routed trust and hostname/dotenv rejection; isolated subprocesses cover recapture and file mutation, and malformed DER fails even alongside valid certificates. The only added direct dependency is test-only tokio-rustls, already present in the lockfile's reqwest graph; no production dependency/version change. Public test fixtures are deliberately loopback-only and never installed into system trust.
+
 ## Incident-style compaction evaluation
 
 The API collector now has an explicit `incident` scenario; default/local audit fixtures remain unchanged. The source mixes ordinary observations with one failed module, one missing-evidence module, an unconfirmed cause and a requested-but-unrecorded rerun. A later source supersedes the provisional release and distinguishes a supplied historical unit result from an unrun integration check. Incident rows are bounded to 312..400 so neither exception can disappear through test configuration. Goals name fields without supplying their values; within-pair source/goal hashes remain equal.
