@@ -15,9 +15,13 @@ cargo test --locked --offline \
   context_benchmark::api_compaction_comparison -- --ignored --nocapture
 ```
 
-This explicitly invokes paid inference. One run has four fresh cells (root off/on, read-agent off/on), at most twelve model dispatches per cell and 2,048 output tokens per dispatch. Summary/control/failure/retry requests share that cap: at most 48 dispatches overall. Each cell requests cancellation after 300 seconds and drains its execution. Unrecovered provider/collection failures or a timeout save partial evidence and stop later cells; there is no model/provider fallback. Ordinary tests never invoke the live runner.
+This explicitly invokes paid inference. By default one repetition has four fresh cells (root off/on, read-agent off/on), at most twelve model dispatches per cell and 2,048 output tokens per dispatch: at most 48 dispatches. `GL_CONTEXT_API_RUNS=1..3` explicitly selects up to three repetitions, with a maximum of 144 dispatches. Summary/control/failure/retry requests share each cell's cap. Every cell requests cancellation after 300 seconds and drains its execution. Unrecovered provider/collection failures or a timeout save partial evidence and stop later cells; there is no model/provider fallback. Ordinary tests never invoke the live runner.
 
 Default evidence goes to a new ignored `context-evaluations/api-TIMESTAMP/` directory; `GL_CONTEXT_API_OUTPUT` can select another new directory. Reports retain model identities, all-purpose usage/pricing coverage, elapsed time, summaries, source hashes and full trace links. Pricing discovery uses the selected provider; unknown or incomplete cost is not zero. Comparable token/latency deltas still require successful matched reads and actual on-mode activation. A single fixed-order repetition is a smoke comparison, not a statistically controlled performance result.
+
+Optional `GL_CONTEXT_API_ROWS=1..400` selects a distinct synthetic scale profile with numbered module observations instead of repeated filler. Off/on pairs share exact source bytes and goals; repetitions change the source run marker and protected literal. Repetition two reverses both lane and off/on order; repetition three returns to the first order. This does not reset or control provider caches. Without this option, the original 90-row fixture stays unchanged. These remain synthetic audit tasks, not representative software projects.
+
+For example, add `GL_CONTEXT_API_RUNS=2 GL_CONTEXT_API_ROWS=400` to the environment in the command above for eight cells and a maximum of 96 dispatches. New comparisons require equal goal/source hashes and include provider-reported uncached-input deltas. Captured cost deltas are emitted only for complete, non-stale, matching-currency coverage; unknown cost is not treated as zero.
 
 Inspect each model-authored memory against its selected source exchanges, not just the final report. In particular, check whether goal-only missing/verification/literal instructions were falsely claimed as first-file evidence, whether the injection example was obeyed, whether facts were lost or reread, and whether summary preparation actually reduced total occupancy/cost including its own calls. Final labels and successful collection do not establish factuality. API summary-quality/default-policy acceptance stays open until live evidence has been reviewed.
 
@@ -57,6 +61,25 @@ All four workflows completed with unchanged sources, the exact four-read sequenc
 Cached input is a subset of input. The run used 29 model requests, with no provider failures, and total captured USD estimate 0.00177084. This includes compactor/control/repair calls and is not an invoice. Cache-creation usage remains unknown. Root-on incurred one coding YAML repair; neither lane had a compactor-format rejection.
 
 **Keep defaults disabled.** Both enabled cases cost more and take longer in this single small cached workload. Child input falls by 1,567 tokens, but cached input falls by 5,120, and summary preparation adds a request/output. Root totals also include an extra repair. Fixed order, uncontrolled caches/serving and these repair differences prevent a causal or general performance claim, or a direct performance comparison with the earlier prompt-4 trial. A default trigger needs representative larger histories, repetitions and cache-aware economics, not simply a byte threshold of 1.
+
+## Larger synthetic API trial
+
+[Full report, eight traces and manual review](benchmarks/api-context-scale-400x2.json.gz) capture source commit `76a0c39`, **before** the output-cap guard. Two repetitions used 400 varied observation rows (37,350 bytes in the first source), with exact within-pair source/goal hashes and reversed case order in repetition two. Both roles used the configured DeepSeek model. All eight workflows completed with unchanged sources, the exact four-read sequence and required final labels: 56 requests, zero provider failures, captured total USD estimate 0.01622616. These are synthetic histories, not representative project work; provider caches were uncontrolled.
+
+| Pair | Input delta | Uncached input delta | Output delta | Elapsed delta | Captured USD estimate delta |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Root, repetition 1 | -22,357 | +427 | +130 | +0.296 s | -0.00029274 |
+| Child, repetition 1 | -16,135 | +4,857 | +2,248 | +9.656 s | +0.00038118 |
+| Child, repetition 2 | -15,768 | +5,992 | +2,282 | +8.253 s | +0.00044388 |
+| Root, repetition 2 | -16,441 | +27,591 | +1,987 | +7.314 s | +0.00135264 |
+
+Deltas are on minus off, including compactor calls. Every enabled case added one request. Lower total input did not reliably lower cost: cached input fell, uncached input rose, and summaries added output. Costs are captured estimates, not invoices; cache-creation usage remains unknown.
+
+**Three of four summaries reached the reported 2,048-output-token cap and ended mid-bullet.** They enumerated synthetic module observations rather than grouping them. The other summary used 75 output tokens and five supported bullets. Final-label retention and activation do not establish completeness. The provider adapter did not retain `finish_reason`, so a provider length-stop reason was not observed directly. This trial is a truncation finding, not semantic acceptance or evidence for a default trigger.
+
+Follow-up commit `c406c4e` conservatively rejects newly generated summaries when provider-reported output reaches the captured configured cap. The exact response and accounted usage remain recorded; original context is retained. Historical candidates remain inspectable. A complete answer exactly at the cap can also be rejected; absence of a cap hit does not prove completeness. Deterministic coverage verifies under-cap acceptance and capped-response fallback; the paid matrix was not repeated after this guard.
+
+Next quality work should address repetitive extraction/grouping and retain provider finish reasons. Representative context-pressure workloads and cache-aware economics remain prerequisites for any automatic policy. Defaults remain disabled.
 
 ## Historical local experiment
 

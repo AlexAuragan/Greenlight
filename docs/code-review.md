@@ -1,5 +1,11 @@
 # Code review
 
+## Scale-trial comparability and conservative summary fallback
+
+API repetitions are explicitly bounded to three and synthetic rows to 400; ordinary tests never dispatch paid requests. Reversed second-repetition order limits a fixed-order bias without claiming cache control. Paired metrics require equal source/goal hashes; cost deltas require complete, non-stale, same-currency coverage. Unknown accounting remains unknown.
+
+The larger live trial found valid flat summaries ending mid-bullet at the configured output cap. Newly generated candidates now refuse provider-reported counts at that cap before publication, preserving exact response/usage and original context. This is intentionally conservative and does not rewrite historical schemas or raise budgets. Finish-reason retention and repetitive grouping remain open; the trial does not justify automatic compaction. Full locked tests, strict Clippy and actual MSRV checks pass. See [trial evidence](73-context-compaction-evaluation.md#larger-synthetic-api-trial).
+
 ## Source-only summary boundary and compatibility
 
 Prompt 5 supplies only selected terminal tool-output text to the compactor and explicitly requests flat bullet lines. The full task remains with the working agent; host progress/registration remain separately derived. The new source-only contract uses schemas 11/12 and retains the exact historical prompt/input reconstruction for schemas 1–10. Source-only goal metadata is checked against the host session independently of model input, and a version downgrade still fails provenance validation. Existing size/reduction, scope, stop/drift, publication and single-depth guards are unchanged.

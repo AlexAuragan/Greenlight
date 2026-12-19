@@ -1,5 +1,11 @@
 # Validation
 
+## API scale evaluation and output-cap fallback
+
+**947 ordinary tests pass**: 943 unit and four real-CLI integrations; nineteen opt-in unit cases ignored. Strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Thirteen focused collector tests cover bounded repetitions/order, identical paired sources, changed repetition markers, and guarded uncached-input/currency cost deltas. A new deterministic provider-output-cap regression checks original checkpoint retention, exact response capture and under-cap acceptance.
+
+The opt-in pre-guard scale matrix completed eight cases/56 requests without provider failures. Three summaries ended mid-bullet at the reported cap despite successful final-label retention. The new guard is tested deterministically; the paid matrix was not repeated after it. [Evidence and limitations](73-context-compaction-evaluation.md#larger-synthetic-api-trial). Defaults stay disabled.
+
 ## Source-only summaries — prompt 5
 
 **943 ordinary tests pass**: 939 unit and four real-CLI integrations, with nineteen opt-in unit cases ignored. The context-focused run passes 99 tests (two live cases ignored). Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass. Added regressions cover omission of task-only facts/future actions from model input, source-preserving task independence, historical task-aware root/child publication/reopen, host goal metadata tampering and prompt/schema downgrade refusal.
