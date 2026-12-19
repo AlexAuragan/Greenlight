@@ -1,5 +1,11 @@
 # Validation
 
+## MCP-4 real Playwright/browser smoke
+
+The opt-in `integration_playwright_disposable_form` test **passes** against pinned Playwright MCP 0.0.88 and Chromium 156.0.8078.79, negotiating 2025-11-25. Independent fixture state records 0 submissions after denial, 1 after allow-once, 2 after deliberately losing the completed next reply, still 2 after acknowledgement/page repair, and 3 after an explicitly linked unchanged user rerun. Six upstream tool calls are accounted for, including navigation, inline snapshot and separate page repair. Assertions verify uncertainty, execution blocking, no automatic retry, no second rerun approval and zero model requests.
+
+**940 ordinary tests pass**: 936 unit tests and four real-CLI integration tests; eighteen opt-in unit cases ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass for the added test. The browser test is ignored by default; ordinary runs require neither npm nor Chromium. [Run instructions](../examples/mcp4/README.md) and [captured evidence](benchmarks/mcp-playwright-loopback-smoke.json.gz) record the scope and versions. The Cloud guest requires an explicit test-runner browser-sandbox override; production MCP HTTPS validation and permissions are unchanged. This private-loopback HTTP smoke does not establish remote TLS/auth interoperability or complete MCP-4.
+
 ## MCP-4 review and queued-send cancellation
 
 **940 ordinary tests pass**: 936 unit tests plus four real-CLI integration tests; seventeen opt-in unit cases ignored (`--test-threads=1`). The focused run passes **38 MCP unit tests and the MCP CLI integration test**. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

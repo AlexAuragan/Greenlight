@@ -1,4 +1,6 @@
 use super::*;
+#[path = "mcp_browser_tests.rs"]
+mod browser;
 use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},

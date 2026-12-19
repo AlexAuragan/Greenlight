@@ -1,5 +1,11 @@
 # Code review
 
+## MCP-4 real browser integration
+
+Added an opt-in real Playwright MCP/Chromium test, pinned npm dependencies and an isolated loopback form/reply-loss runner. No production transport, permissions, model routing or runtime registration paths change. The injected HTTP client remains private to tests, as in the deterministic fixtures. Ordinary Cargo tests neither install npm packages nor start browsers.
+
+The passing run independently counts form submissions and upstream MCP calls across denial, allow-once, a lost reply after effect, acknowledgement, explicit browser-state repair and an unchanged linked user rerun. It asserts zero model dispatches and no second rerun approval. Real interoperability findings are documented rather than worked around in production: navigation yields a file link requiring an explicit inline snapshot tool, and a disconnected browser page may need explicit restoration. [Evidence and remaining HTTPS acceptance](76-mcp-integration-acceptance.md#real-local-playwright-result).
+
 ## MCP-4 execution-boundary review
 
 Reviewed trusted registration/credential capture, bounded discovery and frozen schemas, root workflow scope, grant revalidation, durable dispatch, SDK/HTTP retry prevention, bounded results and explicit recovery against the MCP-3 fixtures. Found a stop/context-expiry window between the durable dispatch check and SDK worker HTTP submission. A one-use permit now carries its live context and stop signal; both SDK dispatch and the final transport send boundary recheck them, and cancellation wins when already ready. The new fake-server regression verifies a queued permit sends no request after Stop or context-lease expiry.

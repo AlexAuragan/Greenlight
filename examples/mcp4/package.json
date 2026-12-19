@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "scripts": { "test": "node run.cjs" },
+  "dependencies": {
+    "@playwright/mcp": "0.0.88"
+  }
+}
