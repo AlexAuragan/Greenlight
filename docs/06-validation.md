@@ -1,5 +1,11 @@
 # Validation
 
+## Grouped extraction and provider finish reasons
+
+**953 ordinary tests pass**: 949 unit and four real-CLI integrations, with nineteen opt-in cases ignored. The context-focused run passes 106 tests (two live cases ignored). Strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Added regressions cover ordinary/streamed termination metadata, absent-usage and interrupted-stream reasons, old accounting deserialization, non-normal summary fallback with exact response/original checkpoint retention, excessive bullet fallback and historical prompt-5 root/child publication/reopen. The provider-reported token-cap test separately verifies fallback even with `stop`.
+
+One explicit same-model DeepSeek API repetition at 400 rows completes all four cases/29 requests, both compaction links activated, with zero provider failures and matching source/read/label checks. Both summaries group the synthetic observations, report `stop`, and use 153/124 output tokens. Manual review flags a child “not followed” behavioral overclaim despite supported count/range and audit facts. [Evidence, cache-aware estimates and limits](73-context-compaction-evaluation.md#grouped-source-api-trial) retain this caveat. This trial does not establish general fidelity or a default policy; automatic compaction stays disabled.
+
 ## API scale evaluation and output-cap fallback
 
 **947 ordinary tests pass**: 943 unit and four real-CLI integrations; nineteen opt-in unit cases ignored. Strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Thirteen focused collector tests cover bounded repetitions/order, identical paired sources, changed repetition markers, and guarded uncached-input/currency cost deltas. A new deterministic provider-output-cap regression checks original checkpoint retention, exact response capture and under-cap acceptance.

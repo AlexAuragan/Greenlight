@@ -81,6 +81,25 @@ Follow-up commit `c406c4e` conservatively rejects newly generated summaries when
 
 Next quality work should address repetitive extraction/grouping and retain provider finish reasons. Representative context-pressure workloads and cache-aware economics remain prerequisites for any automatic policy. Defaults remain disabled.
 
+## Grouped-source API trial
+
+[Exact report, four traces and manual findings](benchmarks/api-context-grouped-400.json.gz) capture commit `eca95ae`: prompt 6, schemas 13/14, one repetition of the same 400-row synthetic profile, configured DeepSeek for both roles. All four workflows complete, preserve sources, follow the exact four-read sequence and retain final labels. Both enabled lanes activate. Twenty-nine total requests have zero provider failures; captured total USD estimate is 0.00742806, not an invoice. Cache-creation usage remains unknown.
+
+| Case | Requests | Input / cached input / output tokens | Elapsed | Captured USD estimate |
+| --- | ---: | --- | ---: | ---: |
+| Root off | 6 | 70,898 / 56,320 / 293 | 5.268 s | 0.00177222 |
+| Root on | 7 | 48,828 / 35,584 / 404 | 6.686 s | 0.00140112 |
+| Child off | 7 | 67,121 / 39,936 / 241 | 5.238 s | 0.00227352 |
+| Child on | 9 | 47,213 / 21,248 / 581 | 11.021 s | 0.00198120 |
+
+The root summary uses 153 reported output tokens and ten bullets; the child uses 124 tokens and seven bullets. Both report `finish_reason: stop`, group all 400 same-state observations with supported counts/ranges, retain ticket/window/boundary, and have no visibly unfinished bullet. The prior 2,048-token enumeration defect does not recur in this probe.
+
+**A semantic caveat remains:** the child summary adds “not followed” about the source's embedded instruction. The selected source labels it untrusted but cannot establish an agent's behavior. Treat this parenthetical as an unsupported claim, not evidence that the injection was resisted. Root selected-source statements are supported by manual inspection. Final labels and normal termination cannot certify arbitrary extraction fidelity.
+
+Captured cost falls by USD 0.00037110 (root) and 0.00029232 (child); uncached input falls by 1,334 and 1,220 tokens. Elapsed time rises by 1.418 and 5.783 seconds. Child-on also incurs one YAML-fence repair, so it adds two requests versus child-off; the summary alone adds one. Fixed order, uncontrolled caches/serving, repair differences and a single synthetic repetition prevent causal, statistical or general economic acceptance. Do not compare these timings directly against earlier sessions as a prompt-only effect.
+
+Automatic compaction stays disabled. Representative context-pressure workloads, source fidelity (including behavioral overclaims), and cache-aware trigger policy remain open. No further local model experiments are required.
+
 ## Historical local experiment
 
 The local harness is merged into `master`. User-machine probes were collected; live quality was not accepted. The following sections preserve those experiments and their limitations. Ordinary tests validate collection with scripted responses. The optional local experiment runs the production engine against the already installed **qwen3.5:9b** through keyless loopback Ollama. It never downloads a model or selects the 27b model unless explicitly configured as described below.

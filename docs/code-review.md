@@ -1,5 +1,11 @@
 # Code review
 
+## Provider termination and grouped source summaries
+
+Provider finish reasons now flow through streaming/nonstreaming completions, backward-compatible dispatch accounting, conversation response events and TUI request details. Missing historic/provider values remain unknown. Compactor generation rejects reported non-`stop` termination before publication, independent of whether usage is available; the output-cap fallback remains conservative even for `stop`. Exact returned text and accounting remain available. Worker action/retry policy is unchanged.
+
+Prompt 6 (root/child schemas 13/14) keeps task-free source input and asks for grouped observations in at most 16 flat bullets. Projection enforces the count as well as existing shape, size, reduction and provenance limits. This is a versioned contract, not an edit to historic hashes: schemas 1–12 still reconstruct exact original prompts, and root/child prompt-5 reopen regressions cover both bounded and full selections. Grouping factuality remains a manual/live evaluation gate; no automatic compaction was enabled.
+
 ## Scale-trial comparability and conservative summary fallback
 
 API repetitions are explicitly bounded to three and synthetic rows to 400; ordinary tests never dispatch paid requests. Reversed second-repetition order limits a fixed-order bias without claiming cache control. Paired metrics require equal source/goal hashes; cost deltas require complete, non-stale, same-currency coverage. Unknown accounting remains unknown.
