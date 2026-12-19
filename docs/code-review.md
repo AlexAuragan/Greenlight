@@ -1,5 +1,11 @@
 # Code review
 
+## MCP-4 execution-boundary review
+
+Reviewed trusted registration/credential capture, bounded discovery and frozen schemas, root workflow scope, grant revalidation, durable dispatch, SDK/HTTP retry prevention, bounded results and explicit recovery against the MCP-3 fixtures. Found a stop/context-expiry window between the durable dispatch check and SDK worker HTTP submission. A one-use permit now carries its live context and stop signal; both SDK dispatch and the final transport send boundary recheck them, and cancellation wins when already ready. The new fake-server regression verifies a queued permit sends no request after Stop or context-lease expiry.
+
+An already-sent request can still affect the service. Dispatch markers remain conservative, and local cancellation does not prove remote rollback. [MCP-4 acceptance](76-mcp-integration-acceptance.md) records the disposable-service checklist and required independent remote evidence. Live HTTPS compatibility/effects remain unverified until the user selects the service/account and the smoke runs; MCP-4 stays open.
+
 ## MCP-3c linked reruns and readable recovery — 2026-12-15
 
 The ledger now links each workflow request to its intent atomically; it never infers an old mapping from event order or matching arguments. Exact-body reads retain branch ancestry and byte bounds. Explicit reruns use the existing user provenance/request transaction and a dedicated tool-rerun context bound to the source attempt. The MCP owner check distinguishes that lease from normal workflow execution without relaxing workflow/child checks. Current selected identity/schema/arguments are revalidated, while explicit user calls bypass a redundant approval and never persist a grant. Missing legacy links fail closed.

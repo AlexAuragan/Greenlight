@@ -1,5 +1,13 @@
 # Validation
 
+## MCP-4 review and queued-send cancellation
+
+**940 ordinary tests pass**: 936 unit tests plus four real-CLI integration tests; seventeen opt-in unit cases ignored (`--test-threads=1`). The focused run passes **38 MCP unit tests and the MCP CLI integration test**. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+The new transport regression queues a one-use call permit, then sets Stop or expires its context lease before sending. Both paths consume the permit and produce zero fake-server requests. Existing in-flight cancellation, uncertainty, no-replay, grant and recovery regressions also pass. This does not establish remote cancellation after a request has been sent.
+
+The [live acceptance checklist](76-mcp-integration-acceptance.md) is prepared. No third-party HTTPS service/account or credential has been selected or exercised; MCP-4 remains open for disposable query/mutation/denial/lost-reply/rerun evidence.
+
 ## MCP-3c explicit reruns and recovery — 2026-12-15
 
 **939 ordinary tests pass**: 935 unit tests plus four real-CLI integration tests; seventeen opt-in unit cases ignored (`--test-threads=1`). After final readable-output ordering/terminal-control escaping, **37 MCP unit tests and the MCP CLI integration test pass**. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

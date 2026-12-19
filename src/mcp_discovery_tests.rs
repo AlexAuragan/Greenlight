@@ -670,9 +670,27 @@ async fn in_flight_user_stop_cancels_locally_and_keeps_remote_outcome_unknown() 
     assert!(tools.mcp.as_ref().unwrap().connections.is_empty());
 }
 
+fn dispatch_context() -> (
+    tempfile::TempDir,
+    crate::store::Store,
+    crate::session_execution::ExecutionOwner,
+    crate::approval_context::Context,
+    crate::approval_context::Guard,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::store::Store::open(root.path()).unwrap();
+    let session = store.create("demo", "transport guard", "work").unwrap();
+    let owner = store.claim_execution(&session.id, None).unwrap();
+    store
+        .begin_attempt(&session, "work", "fixture", "unused")
+        .unwrap();
+    let (context, guard) = store.approval_context(&session, "work").unwrap();
+    (root, store, owner, context, guard)
+}
 #[tokio::test]
 async fn transport_call_permits_are_exact_and_consumed_once_even_without_sdk_retry_guarantees() {
     let fake = Fake::new(Mode::CallOk);
+    let (_root, _store, _owner, context, _guard) = dispatch_context();
     let (_, client) = fake.setup();
     let params = json!({"name":"issue_get","arguments":{"issue_key":"approved"}});
     let message = |params: Value| {
@@ -689,6 +707,8 @@ async fn transport_call_permits_are_exact_and_consumed_once_even_without_sdk_ret
             params: params.clone(),
             budget: Arc::new(Budget::default()),
             request_id: Default::default(),
+            context: context.clone(),
+            stop: Arc::new(AtomicBool::new(false)),
         });
         assert!(client
             .post(
@@ -707,6 +727,8 @@ async fn transport_call_permits_are_exact_and_consumed_once_even_without_sdk_ret
         params: params.clone(),
         budget: Arc::new(Budget::default()),
         request_id: id.clone(),
+        context: context.clone(),
+        stop: Arc::new(AtomicBool::new(false)),
     });
     let mut actual = params.clone();
     actual["_meta"] = json!({"progressToken":3});
@@ -740,6 +762,7 @@ async fn transport_call_permits_are_exact_and_consumed_once_even_without_sdk_ret
 #[tokio::test]
 async fn tool_response_deadline_is_not_truncated_to_metadata_timeout() {
     let fake = Fake::new(Mode::CallHang);
+    let (_root, _store, _owner, context, _guard) = dispatch_context();
     let (mut server, _) = fake.setup();
     server.timeouts.startup_ms = 100;
     server.timeouts.catalog_ms = 100;
@@ -751,6 +774,8 @@ async fn tool_response_deadline_is_not_truncated_to_metadata_timeout() {
         params: params.clone(),
         budget: Arc::new(Budget::default()),
         request_id: Default::default(),
+        context,
+        stop: Arc::new(AtomicBool::new(false)),
     });
     let message = serde_json::from_value::<ClientJsonRpcMessage>(
         json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":params}),
@@ -1030,4 +1055,38 @@ async fn uncertain_mcp_call_requires_user_recovery_before_an_explicit_fresh_reru
         0
     );
     store.finish_execution(&session.id, &owner, None).unwrap();
+}
+
+#[tokio::test]
+async fn queued_mcp_permit_cannot_send_after_stop_or_context_expiry() {
+    for stopped in [true, false] {
+        let fake = Fake::new(Mode::CallOk);
+        let (_, client) = fake.setup();
+        let (_root, _store, _owner, context, guard) = dispatch_context();
+        let stop = Arc::new(AtomicBool::new(false));
+        let params = json!({"name":"issue_get","arguments":{"issue_key":"approved"}});
+        *client.call.lock().unwrap() = Some(CallPermit {
+            params: params.clone(),
+            budget: Arc::new(Budget::default()),
+            request_id: Default::default(),
+            context,
+            stop: stop.clone(),
+        });
+        if stopped {
+            stop.store(true, Ordering::SeqCst);
+        } else {
+            drop(guard);
+        }
+        let message = serde_json::from_value::<ClientJsonRpcMessage>(
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":params}),
+        )
+        .unwrap();
+        let error = client
+            .post(client.endpoint.clone(), message, None, None, HashMap::new())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("before HTTP send"));
+        assert!(client.call.lock().unwrap().is_none());
+        assert!(fake.methods().is_empty());
+    }
 }

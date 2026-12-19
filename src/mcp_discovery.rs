@@ -184,6 +184,8 @@ struct CallPermit {
     params: Value,
     budget: Arc<Budget>,
     request_id: Arc<Mutex<Option<Value>>>,
+    context: crate::approval_context::Context,
+    stop: Arc<AtomicBool>,
 }
 #[derive(Clone)]
 struct Client {
@@ -279,6 +281,7 @@ impl Client {
         charge(&self.budget.requests, 1, 256)?;
         let value = serde_json::to_value(&message)?;
         let effectful = value.get("method").and_then(Value::as_str) == Some("tools/call");
+        let mut call_guard = None;
         let budget = if effectful {
             let permit = self.call.lock().unwrap().take().ok_or_else(|| {
                 io::Error::other(
@@ -312,6 +315,7 @@ impl Client {
                 .into());
             }
             *permit.request_id.lock().unwrap() = value.get("id").cloned();
+            call_guard = Some((permit.context, permit.stop));
             permit.budget
         } else {
             self.budget.clone()
@@ -349,6 +353,17 @@ impl Client {
                 return Err(io::Error::other("Unexpected MCP protocol header").into());
             }
             request = request.header(name, value);
+        }
+        // The SDK may queue a request after the backend's durable boundary.
+        // Recheck the live execution capability immediately before transport send.
+        if let Some((context, stop)) = call_guard {
+            if stop.load(Ordering::SeqCst) || !context.is_live() || context.origin().child.is_some()
+            {
+                return Err(io::Error::other(
+                    "MCP stopped or root context expired before HTTP send",
+                )
+                .into());
+            }
         }
         let mut response = request
             .send()

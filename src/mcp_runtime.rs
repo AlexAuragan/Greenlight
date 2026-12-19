@@ -232,6 +232,9 @@ impl Runtime {
         context: &crate::approval_context::Context,
         stop: &Arc<AtomicBool>,
     ) -> Result<Value> {
+        if stop.load(Ordering::SeqCst) || !context.is_live() || context.origin().child.is_some() {
+            bail!("MCP stopped or root context expired before SDK dispatch");
+        }
         let (server, _) = super::super::tool_name(alias)?;
         let (connection, selected) = self.selected(alias)?;
         let external = selected["definition"]["name"]
@@ -251,6 +254,8 @@ impl Runtime {
             params: exact,
             budget: Arc::new(Budget::default()),
             request_id: request_id.clone(),
+            context: context.clone(),
+            stop: stop.clone(),
         });
         *connection.client.budget.diagnostic.lock().unwrap() = None;
         let cancelled = async {
@@ -262,6 +267,10 @@ impl Runtime {
             }
         };
         let result = tokio::select! {
+            biased;
+            _ = cancelled => Err(anyhow::anyhow!(
+                "MCP call cancelled locally; remote cancellation/rollback is not guaranteed"
+            )),
             response = tokio::time::timeout(
                 Duration::from_millis(timeout), connection.service.peer().call_tool(params)
             ) => match response {
@@ -269,9 +278,6 @@ impl Runtime {
                 Ok(Err(error)) => Err(anyhow::anyhow!("{error:#}")),
                 Err(_) => Err(anyhow::anyhow!("MCP tool call exceeded its captured {timeout} ms deadline; remote outcome is uncertain")),
             },
-            _ = cancelled => Err(anyhow::anyhow!(
-                "MCP call cancelled locally; remote cancellation/rollback is not guaranteed"
-            )),
         };
         connection.client.call.lock().unwrap().take();
         let result = result.and_then(|result| {
