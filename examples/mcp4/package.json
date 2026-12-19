@@ -1,6 +1,10 @@
 {
   "private": true,
-  "scripts": { "test": "node run.cjs" },
+  "scripts": {
+    "test": "node run.cjs",
+    "test:https": "node run.cjs --https",
+    "test:https-header": "node run.cjs --https --header-auth"
+  },
   "dependencies": {
     "@playwright/mcp": "0.0.88"
   }

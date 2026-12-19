@@ -1,5 +1,13 @@
 # Validation
 
+## MCP-4 verified HTTPS and both authentication modes
+
+The opt-in browser integration passes in HTTP, verified HTTPS with bearer auth, and verified HTTPS with API-key-header auth. Both HTTPS runs reject an untrusted CA and wrong hostname before HTTP, return 401 for missing/incorrect credentials, and complete the form/effect/recovery sequence with the correct credential: twelve authenticated lifecycle/catalog/tool POSTs, two rejected authentication probes, six tool calls, one lost reply and three submissions. The explicit user rerun adds no approval or model dispatch. Serialized evidence is checked for the generated token; private key files are removed after listener setup.
+
+**940 ordinary tests pass**: 936 unit and four real-CLI integration tests, with eighteen opt-in unit cases ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+The production HTTP builder is reused without changing its TLS verification, no-proxy/no-redirect/no-retry or timeout settings. Only the private test client adds its disposable CA. The lockfile installs successfully with `npm ci --ignore-scripts --offline`. [Commands and scope](../examples/mcp4/README.md), [captured HTTPS/auth evidence](benchmarks/mcp-playwright-https-auth-smoke.json.gz) and [MCP-4 acceptance](76-mcp-integration-acceptance.md) distinguish this completed controlled service case from arbitrary hosted-service/OAuth/proxy compatibility.
+
 ## MCP-4 real Playwright/browser smoke
 
 The opt-in `integration_playwright_disposable_form` test **passes** against pinned Playwright MCP 0.0.88 and Chromium 156.0.8078.79, negotiating 2025-11-25. Independent fixture state records 0 submissions after denial, 1 after allow-once, 2 after deliberately losing the completed next reply, still 2 after acknowledgement/page repair, and 3 after an explicitly linked unchanged user rerun. Six upstream tool calls are accounted for, including navigation, inline snapshot and separate page repair. Assertions verify uncertainty, execution blocking, no automatic retry, no second rerun approval and zero model requests.

@@ -6,9 +6,19 @@ async fn browser_runtime(root: &Path, base: &str) -> runtime::Runtime {
     assert_eq!(url.scheme(), "http");
     assert_eq!(url.host_str(), Some("127.0.0.1"));
     assert!(url.port().is_some() && url.path() == "/" && url.query().is_none());
-    let endpoint = format!("https://{}/mcp", url.authority());
+    let actual = std::env::var("GL_MCP4_ENDPOINT").unwrap_or_else(|_| format!("{base}/mcp"));
+    let target = reqwest::Url::parse(&actual).unwrap();
+    assert_eq!(target.host_str(), Some("127.0.0.1"));
+    assert_eq!(target.path(), "/mcp");
+    assert!(matches!(target.scheme(), "http" | "https"));
+    let endpoint = format!("https://{}/mcp", target.authority());
+    let auth = match std::env::var("GL_MCP4_AUTH_MODE").as_deref() {
+        Ok("bearer") => "{bearer_env: GL_MCP4_TOKEN}",
+        Ok("header") => "{env_headers: {X-MCP4-Key: GL_MCP4_TOKEN}}",
+        _ => "none",
+    };
     let registry_path = root.join("host-mcp.yaml");
-    let registration = format!("transport: streamable_http\nurl: {endpoint}\nauth: none\ntools: {{lookup: browser_navigate, snapshot: browser_snapshot, submit: browser_click}}\ntimeouts: {{startup_ms: 10000, catalog_ms: 10000, call_ms: 20000}}\n");
+    let registration = format!("transport: streamable_http\nurl: {endpoint}\nauth: {auth}\ntools: {{lookup: browser_navigate, snapshot: browser_snapshot, submit: browser_click}}\ntimeouts: {{startup_ms: 10000, catalog_ms: 10000, call_ms: 20000}}\n");
     std::fs::write(
         &registry_path,
         format!(
@@ -21,9 +31,20 @@ async fn browser_runtime(root: &Path, base: &str) -> runtime::Runtime {
     )
     .unwrap();
     let server: Server = serde_yaml::from_str(&registration).unwrap();
-    let mut client = Client::new(&server, Arc::new(Budget::default()), Secrets::default()).unwrap();
-    // Same private injection as deterministic fixtures; no production HTTP switch.
-    client.endpoint = Arc::from(format!("{base}/mcp"));
+    let secrets = Secrets::default();
+    let mut client = Client::new(&server, Arc::new(Budget::default()), secrets.clone()).unwrap();
+    if target.scheme() == "https" {
+        let pem = std::fs::read(std::env::var("GL_MCP4_CA").unwrap()).unwrap();
+        // Explicit trust for this disposable test CA only. Certificate and
+        // hostname verification remain enabled; production trust is unchanged.
+        client.http = Client::http_builder(&server)
+            .add_root_certificate(reqwest::Certificate::from_pem(&pem).unwrap())
+            .build()
+            .unwrap();
+    } else {
+        // Same private injection as deterministic fixtures; no production HTTP switch.
+        client.endpoint = Arc::from(actual);
+    }
     let mut connection = connect(
         client,
         &server,
@@ -48,7 +69,7 @@ async fn browser_runtime(root: &Path, base: &str) -> runtime::Runtime {
     runtime::Runtime {
         connections: BTreeMap::from([("issues".into(), connection)]),
         registry_path,
-        secrets: Secrets::default(),
+        secrets,
     }
 }
 
@@ -56,6 +77,86 @@ async fn browser_runtime(root: &Path, base: &str) -> runtime::Runtime {
 #[ignore = "requires pinned Playwright MCP and Chromium; run examples/mcp4/run.cjs; no paid model requests"]
 async fn integration_playwright_disposable_form() {
     let base = std::env::var("GL_MCP4_FIXTURE").expect("Run examples/mcp4/run.cjs");
+    let mut tls_checks = json!({"enabled":false});
+    if let Ok(ca_path) = std::env::var("GL_MCP4_CA") {
+        if !ca_path.is_empty() {
+            let endpoint = std::env::var("GL_MCP4_ENDPOINT").unwrap();
+            let target = reqwest::Url::parse(&endpoint).unwrap();
+            assert_eq!(target.scheme(), "https");
+            assert_eq!(target.host_str(), Some("127.0.0.1"));
+            let server: Server = serde_yaml::from_str(&format!(
+                "transport: streamable_http\nurl: {endpoint}\nauth: none\ntools: {{}}\n"
+            ))
+            .unwrap();
+            let untrusted = Client::http_builder(&server)
+                .build()
+                .unwrap()
+                .get(&endpoint)
+                .send()
+                .await
+                .unwrap_err();
+            assert!(
+                format!("{untrusted:?}")
+                    .to_lowercase()
+                    .contains("certificate"),
+                "{untrusted:?}"
+            );
+            let certificate =
+                reqwest::Certificate::from_pem(&std::fs::read(ca_path).unwrap()).unwrap();
+            let wrong_host = Client::http_builder(&server)
+                .add_root_certificate(certificate.clone())
+                .resolve(
+                    "mcp-wrong.invalid",
+                    format!("127.0.0.1:{}", target.port().unwrap())
+                        .parse()
+                        .unwrap(),
+                )
+                .build()
+                .unwrap()
+                .get(format!(
+                    "https://mcp-wrong.invalid:{}/mcp",
+                    target.port().unwrap()
+                ))
+                .send()
+                .await
+                .unwrap_err();
+            assert!(
+                format!("{wrong_host:?}")
+                    .to_lowercase()
+                    .contains("certificate"),
+                "{wrong_host:?}"
+            );
+            let http = Client::http_builder(&server)
+                .add_root_certificate(certificate)
+                .build()
+                .unwrap();
+            assert_eq!(
+                http.post(&endpoint)
+                    .body("{}")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                401
+            );
+            let header = if std::env::var("GL_MCP4_AUTH_MODE").as_deref() == Ok("header") {
+                "X-MCP4-Key"
+            } else {
+                "Authorization"
+            };
+            assert_eq!(
+                http.post(&endpoint)
+                    .header(header, "invalid-test-credential")
+                    .body("{}")
+                    .send()
+                    .await
+                    .unwrap()
+                    .status(),
+                401
+            );
+            tls_checks = json!({"enabled":true,"test_ca_only":true,"untrusted_ca_rejected":true,"wrong_hostname_rejected":true,"missing_credential_status":401,"incorrect_credential_status":401,"auth_mode":std::env::var("GL_MCP4_AUTH_MODE").unwrap()});
+        }
+    }
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("workflows/demo")).unwrap();
     std::fs::write(
@@ -305,6 +406,10 @@ async fn integration_playwright_disposable_form() {
         "{rerun}"
     );
     assert_eq!(after_rerun["submissions"].as_array().unwrap().len(), 3);
+    if tls_checks["enabled"] == true {
+        assert_eq!(after_rerun["auth"]["rejected"], 2);
+        assert!(after_rerun["auth"]["accepted"].as_u64().unwrap() >= 6);
+    }
     assert_eq!(
         store
             .db
@@ -313,12 +418,14 @@ async fn integration_playwright_disposable_form() {
             .unwrap(),
         0
     );
-    let evidence = json!({"scope":"real Playwright MCP over private loopback HTTP; HTTPS/auth unverified","catalog":catalog,"denied":denied,"allowed":after_allowed,"lost_reply":after_lost,"repair":after_repair,"rerun":after_rerun,"rerun_result":serde_json::from_str::<Value>(&rerun).unwrap(),"intents":store.mcp_intents().unwrap()});
-    std::fs::write(
-        std::env::var("GL_MCP4_EVIDENCE").unwrap(),
-        serde_json::to_vec_pretty(&evidence).unwrap(),
-    )
-    .unwrap();
+    let evidence = json!({"scope":if tls_checks["enabled"]==true {"real Playwright MCP over verified loopback HTTPS; test-only CA trust"} else {"real Playwright MCP over private loopback HTTP; HTTPS/auth unverified"},"tls_checks":tls_checks,"catalog":catalog,"denied":denied,"allowed":after_allowed,"lost_reply":after_lost,"repair":after_repair,"rerun":after_rerun,"rerun_result":serde_json::from_str::<Value>(&rerun).unwrap(),"intents":store.mcp_intents().unwrap()});
+    let encoded = serde_json::to_vec_pretty(&evidence).unwrap();
+    if let Ok(token) = std::env::var("GL_MCP4_TOKEN") {
+        if !token.is_empty() {
+            assert!(!String::from_utf8_lossy(&encoded).contains(&token));
+        }
+    }
+    std::fs::write(std::env::var("GL_MCP4_EVIDENCE").unwrap(), encoded).unwrap();
     drop(rerun_guard);
     store.finish_execution(&session.id, &owner, None).unwrap();
     tools.mcp = None;

@@ -197,6 +197,21 @@ struct Client {
     call: Arc<Mutex<Option<CallPermit>>>,
 }
 impl Client {
+    fn http_builder(server: &Server) -> reqwest::ClientBuilder {
+        reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .retry(reqwest::retry::never())
+            .timeout(Duration::from_millis(
+                server
+                    .timeouts
+                    .startup_ms
+                    .max(server.timeouts.catalog_ms)
+                    .max(server.timeouts.call_ms),
+            ))
+            .connect_timeout(Duration::from_secs(5))
+    }
+
     fn new(server: &Server, budget: Arc<Budget>, secrets: Secrets) -> Result<Self> {
         Self::new_using(server, budget, secrets, |name| Ok(std::env::var(name)?))
     }
@@ -247,19 +262,7 @@ impl Client {
             bail!("MCP credential headers exceed 16 KiB");
         }
         Ok(Self {
-            http: reqwest::Client::builder()
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none())
-                .retry(reqwest::retry::never())
-                .timeout(Duration::from_millis(
-                    server
-                        .timeouts
-                        .startup_ms
-                        .max(server.timeouts.catalog_ms)
-                        .max(server.timeouts.call_ms),
-                ))
-                .connect_timeout(Duration::from_secs(5))
-                .build()?,
+            http: Self::http_builder(server).build()?,
             endpoint: Arc::from(server.endpoint()?.as_str()),
             headers,
             budget,

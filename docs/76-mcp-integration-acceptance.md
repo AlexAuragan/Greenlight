@@ -1,6 +1,14 @@
 # MCP-4 review and live acceptance
 
-Status: implementation review, deterministic regressions and **real local browser integration passed**; verified-HTTPS/auth/service-connectivity acceptance pending. Review baseline: `0ea8560` on `feat/ollama-local-test-kit`. This does not close MCP-4 or merge the branch.
+Status: **MCP-4 controlled Playwright integration acceptance passed**, including verified HTTPS and both supported authentication modes. The target is a disposable self-hosted browser service; no external account is needed. Review baseline: `0ea8560` on `feat/ollama-local-test-kit`. Changes remain on the feature branch, unmerged. This establishes the tested subset, not compatibility with every hosted MCP service.
+
+## Verified HTTPS and authentication result
+
+The runner now places the real Playwright MCP service behind an HTTPS front end with a generated one-day test CA/leaf certificate and a random credential. Bearer (`bearer_env`) and API-key-header (`env_headers`) runs both pass the complete browser sequence below. [Captured HTTPS/auth evidence](benchmarks/mcp-playwright-https-auth-smoke.json.gz) includes separate run metadata, the selected catalog, TLS/auth assertions, original/rerun intents and independent remote state.
+
+Each run verifies rejection of an unknown CA and wrong hostname before HTTP, then receives 401 responses for missing and incorrect credentials. Correct credentials complete twelve authenticated MCP POSTs: six lifecycle/catalog messages across two connections and six tool calls. The front end rejects two authentication probes, and the final form count is three, with one deliberately lost reply and no automatic effectful retry. Neither credentials nor private keys are included in committed evidence.
+
+The production HTTP builder is shared with the test and retains verified TLS, no proxy, no redirect, no automatic retry and captured timeouts. Additional CA trust is injected only in the private test client; production has no private-CA configuration or trust-store change. Normal public-CA roots reject the test service, as asserted by the negative check. This validates certificate/hostname enforcement and authenticated service connectivity on the controlled HTTPS target, not a public SaaS account, OAuth, proxy routing or arbitrary remote certificates.
 
 ## Real local Playwright result
 
@@ -19,7 +27,7 @@ The test asserts the lost result records uncertainty, blocks another execution o
 
 Two real compatibility details matter: navigation returns a snapshot file link, so the test requests `browser_snapshot` for inline content without dereferencing a remote path; and reconnecting may close the old page, so the test explicitly restores it in a separate approved action before retrying the unchanged click. Greenlight does not silently reconstruct browser state. The Cloud guest requires the runner's explicit browser-sandbox override; ordinary user runs retain the browser sandbox. Services remain loopback-only and use an isolated profile.
 
-This is a real MCP/browser implementation behind a controlled reply-loss fixture, using the existing **private test-only HTTP injection**. It does not exercise production TLS or auth, a hosted service, actual hosted timeout behavior or TUI rendering. Those remain outside this evidence, and MCP-4 stays open for the verified-HTTPS gate.
+The original run above used private test-only HTTP injection. The additional HTTPS/auth runs repeat the same effect/recovery sequence with verified TLS, as recorded above. A public hosted service, actual hosted timeout behavior and TUI rendering remain outside this evidence.
 
 ## Review result
 
@@ -29,9 +37,11 @@ One concrete gap was found: Stop or context expiry could occur after the backend
 
 This closes that queued-send gap; it cannot guarantee that stopping an already-sent request prevents remote effects. The durable marker precedes network submission, so failures in that window remain conservatively uncertain. No retry or rollback is implied.
 
-## Select the disposable target
+## Service-specific follow-up checklist
 
-The user prefers **browser tools** and has no service/account configured yet. A practical account-free candidate is [Microsoft Playwright MCP](https://github.com/microsoft/playwright-mcp#standalone-mcp-server), operating on a disposable test page with a form and independently inspectable submission count. Its documented standalone endpoint is local HTTP (`/mcp`); Greenlight currently requires HTTPS, so it needs an explicitly configured verified HTTPS front end before this test can run. Starting its usual stdio/local-HTTP configuration does not work with the current client. Select and pin the server release during setup and verify negotiation rather than assuming compatibility from the README.
+The controlled Playwright target above completes MCP-4's disposable-service case. Use the remaining checklist when selecting a different hosted service; it is not evidence that such a service has already been tested.
+
+The user selected **browser tools** without a hosted account. The controlled account-free target is [Microsoft Playwright MCP](https://github.com/microsoft/playwright-mcp#standalone-mcp-server), operating on a disposable test page with a form and independently inspectable submission count. Its documented standalone endpoint is local HTTP (`/mcp`); Greenlight currently requires HTTPS, so the test kit supplies a verified HTTPS front end with private test-only CA trust. Production use requires a certificate accepted by the normal public CA roots. Starting its usual stdio/local-HTTP configuration does not work with the current client. Select and pin the server release during setup and verify negotiation rather than assuming compatibility from the README.
 
 [Browserbase](https://github.com/browserbase/mcp-server-browserbase#shttp-hosted-mcp) also documents a hosted HTTPS MCP endpoint, but requires separate service/account setup and verification of authentication compatibility. No hosted account, hosted browser session, public tunnel or third-party account mutation has been created. Browser navigation/extraction can cover basic interoperability; submitting the disposable form provides the visible mutation. The lost-reply case still needs independently observed submission state and controlled response timing.
 
@@ -115,4 +125,4 @@ TUI equivalents are **Y MCP outcomes**, `/mcp-ack INTENT note`, and **R Run tool
 
 Attach the service/version/auth-mode metadata, tested build commit, unique marker, sanitized catalog, exact arguments, original/new request and intent IDs, independent before/after evidence and cleanup result. Mark each acceptance case passed, failed or unverified. Keep diagnostics bounded/redacted and distinguish HTTP errors, JSON-RPC errors, tool `isError` and transport uncertainty.
 
-MCP-4 closes only after reviewing this live evidence. Until then, fake-server and local browser evidence do not establish authenticated third-party HTTPS compatibility. Broader transports/auth, child MCP and server/global grants remain separate work.
+MCP-4's controlled browser acceptance is complete with the HTTP and verified-HTTPS/auth evidence above. Record separate acceptance for any newly selected hosted service rather than generalizing this result to it. Broader transports/auth, child MCP and server/global grants remain separate work.

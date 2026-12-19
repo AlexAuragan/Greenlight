@@ -1,5 +1,11 @@
 # Code review
 
+## MCP-4 HTTPS/auth acceptance
+
+The existing HTTP builder is extracted without changing settings, so the real-browser TLS test uses the same verification, redirect/retry/proxy policy and deadlines as production. Test-only CA trust is applied privately; there is no production insecure-TLS flag, private-CA registration or system trust modification. The runner creates a one-day leaf/CA pair, deletes private key files after listener setup and checks an ephemeral bearer or API-key-header credential before forwarding to the real local MCP service. Credentials are removed before the internal upstream hop and never saved in fixture state/evidence.
+
+Both authentication variants pass negative CA/hostname/credential checks and the complete effect/uncertainty/recovery sequence. Ordinary HTTP still passes. The controlled target completes the browser integration gate; compatibility with other hosted services, OAuth and proxies remains outside this evidence. Production credential capture/registry scope, permission matching and dispatch semantics are unchanged. [Evidence and limitations](76-mcp-integration-acceptance.md#verified-https-and-authentication-result).
+
 ## MCP-4 real browser integration
 
 Added an opt-in real Playwright MCP/Chromium test, pinned npm dependencies and an isolated loopback form/reply-loss runner. No production transport, permissions, model routing or runtime registration paths change. The injected HTTP client remains private to tests, as in the deterministic fixtures. Ordinary Cargo tests neither install npm packages nor start browsers.
