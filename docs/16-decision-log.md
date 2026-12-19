@@ -1,6 +1,6 @@
 # Greenlight decisions
 
-These are settled product/runtime decisions, consolidated on 2026-11-19. Current behavior is described by [runtime documentation](README.md); unfinished work belongs in the [README roadmap](../README.md#roadmap--todo). Completed planning documents and superseded studies are recoverable from Git rather than duplicated here.
+These are settled product/runtime decisions, consolidated on 2026-11-19. Current behavior is described by [runtime documentation](README.md); unfinished work belongs in the [canonical backlog](../TODO.md). Completed planning documents and superseded studies are recoverable from Git rather than duplicated here.
 
 ## D-001 — The harness owns execution facts and control
 
@@ -206,3 +206,11 @@ Merged the declared child runtime, scoped approvals/questions/guidance, durable 
 ## 2026-12-15 — MCP grants cover server/tool pairs across arguments
 
 User decision: do not whitelist each argument variation. The planned MCP choices are allow once, allow this tool for the workflow session, always allow this tool for the project, and deny. Session/project grants apply to one registered server/tool across schema-valid arguments; arguments remain visible and recorded. Destination/tool-definition changes require renewed review. Workflow scope, explicit denies, project/session separation and uncertain-outcome recovery remain enforced. This supersedes the earlier exact-argument/process-grant proposal; it does not enable MCP execution. See [the revised contract](75-mcp-capability-and-permission-design.md#permissions-and-effects).
+
+## D-020 — Compaction remains an explicit experiment
+
+The bounded API evaluation is sufficient to choose the current delivery policy: **keep root/read-agent compaction off by default and enable it only through explicit independent project settings**. It is not general semantic-quality acceptance. Existing explicit settings remain effective; no migration disables them. Provider/model roles remain user-selected, with no automatic replacement or fallback. See the [policy and reopening criteria](72-context-measurement-and-compaction.md#current-delivery-policy) and [incident evidence](73-context-compaction-evaluation.md#incident-style-api-trial).
+
+A summary is a lossy model interpretation, not execution authority. Exact originals, host receipts, protected instructions, unchanged retries and provenance stay authoritative. Normal provider termination and supported summaries do not ensure every fact survives into the working agent's final answer; the incident probe demonstrated that distinction. Captured token reductions do not imply lower cost after cache changes and compactor output, or compensate for a reporting loss.
+
+Do not make another local model sweep, prompt expansion or repetition of the same synthetic task a prerequisite for unrelated delivery. A future automatic policy requires a separately scoped representative/context-pressure evaluation and explicit acceptance criteria; repeated active compaction requires its own lifecycle design. Indexing remains conditional on measured retrieval need. The next concrete provider fix is GL-041, followed by the GL-038 backend boundary before larger UI work. GL-022 remains open; this decision does not claim general compaction acceptance.

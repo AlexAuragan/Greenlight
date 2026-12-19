@@ -1,6 +1,32 @@
 # GL-022 context measurement and compaction contract
 
-Design recorded 2026-12-13 after provider routing. This document defines the implementation slices. Observation-only measurements and optional configured serving-capacity metadata are implemented on the feature branch as of 2026-12-13; see the [usage reference](18-token-usage-and-pricing.md#prepared-context-measurements-gl-022). Root advisory eligibility/source plans are also implemented; bounded memory candidates and dormant version-15 projection/checkpoint support are implemented too. Root activation now requires an explicit configured threshold and is off by default. Scoped read-agent candidate/checkpoint support is implemented as of 2026-12-14. Read-agent activation now requires an explicit configured threshold and is off by default. Repeat-depth support and a default automatic policy remain pending. No measured token savings are claimed. GL-022 remains open.
+Design recorded 2026-12-13 after provider routing. Observation-only measurements, typed root/read-agent plans, bounded source-only summary candidates, root version-15 and child version-16 projection/checkpoint links, and explicit opt-in controllers are implemented. Current prompt 6 uses root/child candidate schemas 13/14; historical prompts remain reconstructable. Both triggers are off by default. The API trials and their defects are recorded in the [evaluation](73-context-compaction-evaluation.md); they do not establish general quality or economic acceptance. GL-022 remains open.
+
+## Current delivery policy
+
+Keep `context_compaction.root_trigger_bytes` and `child_trigger_bytes` unset unless deliberately opting into experimental compaction. Existing explicit project choices are honored. The current policy decision is complete: no default threshold is being added in this delivery. General semantic acceptance is still open; choosing a disabled default is not evidence that the summaries are reliable. See [D-020](16-decision-log.md#d-020--compaction-remains-an-explicit-experiment).
+
+The supported scope remains a single active compaction depth at fresh root or eligible read-agent boundaries, with separately selected summarizer routing, shared dispatch/cost budgets, immutable original messages and exact saved retries. Other actors and repeated active compaction are not enabled. Failed generation retains original context where safe; a retained original that exceeds an existing limit still blocks explicitly rather than bypassing that limit. Byte triggers are deliberate user settings, not a discovered model context window or a cost optimizer.
+
+The evidence supports separate conclusions:
+
+| Question | Current conclusion |
+| --- | --- |
+| Does the host preserve source/request identity and guarded publication? | Deterministic regressions cover the implemented root/read-agent boundary, historical formats, stop/drift/fallback and exact retry/reopen behavior. This is not a summary-factuality proof. |
+| Can the selected API model create compact source-only extracts? | Yes in the bounded trials; grouping avoids the observed long enumeration. Earlier task contamination, truncation and behavioral overclaims remain recorded. |
+| Does a supported summary ensure a faithful final answer? | No. The incident root summary retained the module/error association; the final report lost the module identifier. Child exact-label failures were formatting differences, not the same semantic loss. |
+| Does fewer input tokens mean lower total cost or latency? | No. Results vary with cached versus uncached input, summary output, repairs and serving. All-purpose accounting is necessary. |
+| Is a default automatic trigger accepted? | No. Synthetic forced-trigger trials do not measure representative work near a known context limit. |
+
+Reopen automatic-policy work only with a bounded evaluation plan that specifies:
+
+1. Representative tasks and approved data/endpoint scope; synthetic fixtures remain the default for external API tests.
+2. An explicit model/serving capacity and operating allowance, with their provenance. Measure per-request peak/remaining occupancy separately for worker and compactor; total session input is a cost/work measure, not context occupancy. Unknown capacity stays unknown.
+3. Source-to-memory **and** memory-to-answer review of identifiers/associations, rare exceptions, negation, uncertainty, late corrections and requested-versus-recorded work. Predeclare acceptable omissions and material failures; preserve raw probes and manually distinguish formatting misses from semantic losses. The off control can fail too.
+4. Balanced repetitions with fixed tasks/models/settings, documented cache/serving conditions and protocol repairs. Include summary/control/retry calls and complete, current, same-currency cost coverage. Unknown usage is not zero; estimated prices are not invoices.
+5. A specific policy acceptance decision against those criteria. Do not select a default from the most favorable pair, add retries to hide failures, or silently relax report/protocol validation. Repeated-depth lifecycle changes remain a separate design gate.
+
+No new paid repetitions or model tuning are required to progress other backlog items. Literal retrieval already works without an index; add one only if a measured freshness-safe need appears. GL-041 is the next concrete provider issue; GL-038 remains the prerequisite for broad UI experiments. This policy changes no runtime defaults or existing user configuration.
 
 ## Purpose and current evidence
 
@@ -14,7 +40,7 @@ The repository currently provides:
 | `Engine::dispatch_prepared_call` | Actual selected transport, accounting, reservations, immutable request trace before HTTP | Context measurements are implemented; projection identity lives in the coding frame/history rather than directly in usage |
 | Root coding and child conversation guards | Serialized-byte bounds, including projected child phase guidance | Bytes are not model tokens; retained state and outgoing context need distinct limits |
 | `conversation_dump` | Content-addressed exact message values and correlated request/response events | Original-to-prepared mapping and local candidate inspection are implemented; activation UX remains pending |
-| Continuation frames and child jobs | Saved messages, retained responses, stage state and input fingerprints | Version-15 root projection identity is supported; child projection state remains pending |
+| Continuation frames and child jobs | Saved messages, retained responses, stage state and input fingerprints | Version-15 root and version-16 child projection identity are implemented; repeated active depth remains unsupported |
 | GL-009 optional summaries | Read-only, bounded project/progress evidence with citations for the user | Not full conversation memory; must remain independent of execution |
 | Session model budgets | All roles, branches, retries and output reservations share existing guards | Explicit compactor generation consumes the same budgets |
 
