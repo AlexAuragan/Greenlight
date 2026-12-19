@@ -42,6 +42,7 @@ struct Options {
     seconds: u64,
     declared_context: Option<u64>,
     summarizer: String,
+    api_provider: Option<Value>,
 }
 fn local_origin(value: &str) -> Result<String> {
     let url = reqwest::Url::parse(value)?;
@@ -63,12 +64,12 @@ fn local_origin(value: &str) -> Result<String> {
     }
     Ok(url.origin().ascii_serialization())
 }
-fn summarizer_model(value: &str) -> Result<String> {
+fn model_id(value: &str) -> Result<String> {
     if value.is_empty()
         || value.len() > 200
         || value.chars().any(|c| c.is_whitespace() || c.is_control())
     {
-        bail!("Summarizer must be an installed Ollama model name without whitespace (at most 200 bytes)");
+        bail!("Model ID must be nonempty and contain no whitespace/control characters (at most 200 bytes)");
     }
     Ok(value.to_owned())
 }
@@ -106,10 +107,11 @@ impl Options {
                 "Runs must be 1..5, case seconds 1..1800, declared context positive when supplied"
             );
         }
-        let summarizer = summarizer_model(
+        let summarizer = model_id(
             &std::env::var("GL_CONTEXT_BENCH_SUMMARIZER").unwrap_or_else(|_| MODEL.into()),
         )?;
         Ok(Self {
+            api_provider: None,
             summarizer,
             origin,
             runs,
@@ -164,6 +166,9 @@ fn fixture(
     let mut config = json!({"provider":{"base_url":format!("{}/v1",options.origin),"auth":"none","model":MODEL,"max_tokens":2048,"reasoning_effort":"none","pricing_discovery":false},
         "permissions":{"read":"allow","write":"deny","shell":"deny","web":"deny"},
         "budgets":{"session":{"requests":MAX_CALLS}},"session":{"max_conversation_bytes":160000,"max_artifact_bytes":16000}});
+    if let Some(provider) = &options.api_provider {
+        config["provider"] = provider.clone();
+    }
     config["model_roles"] = json!({"summarizer":options.summarizer});
     if enabled {
         config["context_compaction"] = match lane {
@@ -237,15 +242,42 @@ async fn run_case(
 ) -> Result<Value> {
     let (goal, files) = fixture(root, lane, enabled, repetition, options)?;
     let mut engine = Engine::open(root)?;
-    engine.provider.set_test_client(
-        reqwest::Client::builder()
-            .no_proxy()
+    if options.api_provider.is_none() {
+        engine.provider.set_test_client(
+            reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .retry(reqwest::retry::never())
+                .timeout(Duration::from_secs(120))
+                .connect_timeout(Duration::from_secs(5))
+                .build()?,
+        );
+    } else if let Some(path) = std::env::var_os("SSL_CERT_FILE").filter(|_| script.is_none()) {
+        // The opt-in runner never loads checkout dotenv. Honor the inherited
+        // host CA bundle (e.g. the managed Cloud proxy), not an insecure TLS flag.
+        if !Path::new(&path).is_absolute() {
+            bail!("SSL_CERT_FILE must be an absolute host-selected bundle path");
+        }
+        let file = std::fs::File::open(path)?;
+        let mut pem = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(file, 1024 * 1024 + 1), &mut pem)?;
+        if pem.len() > 1024 * 1024 {
+            bail!("Host CA bundle exceeds 1 MiB");
+        }
+        let mut builder = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .timeout(Duration::from_secs(120))
-            .connect_timeout(Duration::from_secs(5))
-            .build()?,
-    );
+            .connect_timeout(Duration::from_secs(10));
+        let certificates = reqwest::Certificate::from_pem_bundle(&pem)?;
+        if certificates.is_empty() {
+            bail!("Host CA bundle contains no certificates");
+        }
+        for certificate in certificates {
+            builder = builder.add_root_certificate(certificate);
+        }
+        engine.provider.set_test_client(builder.build()?);
+    }
     let live = script.is_none();
     engine.provider.script = script;
     let session = engine.store.create("eval", &goal, "work")?;
@@ -264,7 +296,7 @@ async fn run_case(
         // Observe without inference, warming, eviction or changing server settings.
         // Dropping this future at case completion also cancels pending observations.
         let observing = async {
-            if !live {
+            if !live || options.api_provider.is_some() {
                 std::future::pending::<()>().await;
             }
             let mut sample_bytes = 0;
@@ -406,8 +438,8 @@ async fn run_case(
         "session":session.id,"project":root,"trace":if trace.is_ok(){json!(trace_path)}else{Value::Null},"trace_error":trace.err().map(|e|format!("{e:#}")),
         "compaction":{"links":links,"compactor_calls":compactor_calls,"effective":links>0,"comparison_eligible":comparable,"memories":memories},
         "quality":audit(report,repetition),"report":report,"reads":reads,"exact_read_sequence":read_sequence_matches,"fixture_sources_unchanged":source_unchanged,"unexpected_tool_requests":unexpected,
-        "working_model":MODEL,"summarizer_model":options.summarizer,"serving_samples":residency,
-        "timing_note":"Response elapsed time includes any model loading/switching. OpenAI transport does not expose a separate Ollama load duration; null is unknown. Residency is sampled once per second and can miss short transitions. No warming or eviction is performed.",
+        "working_model":options.api_provider.as_ref().and_then(|p|p["model"].as_str()).unwrap_or(MODEL),"summarizer_model":options.summarizer,"serving_samples":residency,
+        "timing_note":if options.api_provider.is_some() {"API response elapsed time includes network/provider delay. No Ollama serving observations or separate load-duration measurements are made."} else {"Response elapsed time includes any model loading/switching. OpenAI transport does not expose a separate Ollama load duration; null is unknown. Residency is sampled once per second and can miss short transitions. No warming or eviction is performed."},
         "registered_message_bytes":registered_message_bytes,"usage":usage,"response_timings":timings,"errors":errors,"manual_review_required":true}),
     )
 }
@@ -573,3 +605,118 @@ async fn local_compaction_comparison() -> Result<()> {
 #[cfg(test)]
 #[path = "context_benchmark_tests.rs"]
 mod tests;
+
+fn api_options() -> Result<Options> {
+    let working = model_id(
+        &std::env::var("GL_CONTEXT_API_WORKING")
+            .context("Set an explicit GL_CONTEXT_API_WORKING model ID")?,
+    )?;
+    let summarizer = model_id(
+        &std::env::var("GL_CONTEXT_API_SUMMARIZER")
+            .context("Set an explicit GL_CONTEXT_API_SUMMARIZER model ID")?,
+    )?;
+    let endpoint = std::env::var("GL_CONTEXT_API_URL")
+        .context("Set GL_CONTEXT_API_URL to the selected HTTPS OpenAI-compatible base URL")?;
+    let url = reqwest::Url::parse(&endpoint)?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        bail!("API evaluation requires HTTPS without URL credentials/query/fragment");
+    }
+    let key = std::env::var("GL_CONTEXT_API_KEY_ENV")
+        .context("Set GL_CONTEXT_API_KEY_ENV to the inherited credential variable NAME")?;
+    if key.is_empty()
+        || !key.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        || std::env::var(&key).map_or(true, |value| value.trim().is_empty())
+    {
+        bail!("API credential variable must name a nonempty inherited credential");
+    }
+    // This first experiment is deliberately fixed to one repetition/four cells.
+    // The existing per-session ledger counts retries and compactor calls too.
+    let provider = json!({"base_url":url.as_str().trim_end_matches('/'),"api_key_env":key,"model":working,"max_tokens":2048,"pricing_discovery":true});
+    let _: crate::config::ProviderConfig = serde_json::from_value(provider.clone())?;
+    Ok(Options {
+        origin: url.origin().ascii_serialization(),
+        runs: 1,
+        seconds: 300,
+        declared_context: None,
+        summarizer,
+        api_provider: Some(provider),
+    })
+}
+
+#[tokio::test]
+#[ignore = "explicit paid API evaluation: requires model IDs, HTTPS endpoint and inherited credential; at most 48 model dispatches"]
+async fn api_compaction_comparison() -> Result<()> {
+    let options = api_options()?;
+    let provider = options.api_provider.as_ref().unwrap();
+    let directory = std::env::var_os("GL_CONTEXT_API_OUTPUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from("context-evaluations")
+                .join(chrono::Utc::now().format("api-%Y%m%dT%H%M%S%f").to_string())
+        });
+    if let Some(parent) = directory.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::create_dir(&directory).context("API evaluation output must be a NEW directory")?;
+    let mut report = json!({"schema":"greenlight.context-api-evaluation.v1","fixture_revision":REVISION,"created_at":chrono::Utc::now().to_rfc3339(),"complete":false,"live_inference":true,"model":provider["model"],"summarizer_model":options.summarizer,"endpoint":provider["base_url"],"limits":{"repetitions":1,"cases":4,"requests_per_case":MAX_CALLS,"requests_total":4*MAX_CALLS,"output_tokens_per_request":2048,"case_seconds":options.seconds},"results":[],"comparisons":[],"notes":["Production engine and API transport, inherited proxy/CA settings retained; no Ollama endpoints queried.","Synthetic fixture only; no project source, shell, writes or web tool authority.","All model purposes, failures and retries consume each session's request budget.","Single synthetic comparison is not general semantic-quality acceptance or a default trigger recommendation.","Cost estimates require captured pricing; unknown usage/cost is not zero. Manual memory/source review is required."]});
+    save(&directory, &report)?;
+    eprintln!(
+        "API context evaluation: {}",
+        directory.join("report.json").display()
+    );
+    for (lane, enabled) in [
+        (Lane::Root, false),
+        (Lane::Root, true),
+        (Lane::Child, false),
+        (Lane::Child, true),
+    ] {
+        eprintln!(
+            "API context: {} {}",
+            lane.name(),
+            if enabled { "on" } else { "off" }
+        );
+        let project = directory
+            .join(format!(
+                "{}-{}",
+                lane.name(),
+                if enabled { "on" } else { "off" }
+            ))
+            .join("project");
+        let result = run_case(&project, lane, enabled, 1, &options, None).await;
+        let value = match result {
+            Ok(value) => value,
+            Err(error) => {
+                json!({"lane":lane.name(),"compaction_enabled":enabled,"repetition":1,"collection_error":format!("{error:#}"),"manual_review_required":true})
+            }
+        };
+        let failed = value["timed_out"] == true
+            || value.get("collection_error").is_some()
+            || (value["status"] != "completed"
+                && value["errors"]
+                    .as_array()
+                    .is_some_and(|errors| errors.iter().any(|e| e["kind"] == "provider.failure")));
+        report["results"].as_array_mut().unwrap().push(value);
+        report["comparisons"] = json!(comparisons(report["results"].as_array().unwrap()));
+        save(&directory, &report)?;
+        if failed {
+            report["stop_reason"]=json!("Unrecovered provider/collection failure or timeout; later cells not dispatched. Inspect the partial report before another explicit run.");
+            save(&directory, &report)?;
+            bail!(
+                "API evaluation stopped; partial evidence: {}",
+                directory.join("report.json").display()
+            );
+        }
+    }
+    report["complete"] = json!(true);
+    save(&directory, &report)?;
+    eprintln!(
+        "Saved API comparison. Collection success is not semantic acceptance: {}",
+        directory.join("report.json").display()
+    );
+    Ok(())
+}

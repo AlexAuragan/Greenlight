@@ -60,7 +60,7 @@ Use these documents for current behavior. The [indexed backlog](../TODO.md) trac
 ## Decisions, future work and validation
 
 - [Context measurement and compaction](72-context-measurement-and-compaction.md): typed eligibility, bounded memory/prefix selection, root/read-agent opt-in controllers and exact checkpoint provenance.
-- [Local Qwen compaction evaluation](73-context-compaction-evaluation.md): reproducible on/off cells, exact traces, serving observations, qualified metrics and manual live-quality gate.
+- [Compaction evaluation](73-context-compaction-evaluation.md): explicit bounded API on/off collection, historical local Qwen probes, exact traces, qualified metrics and the manual semantic-quality gate.
 
 - [Executable read agents](64-executable-read-agents.md): explicit child profile, native read authority, addressed permissions, saved action conversations and parent artifact return.
 - [GL-021 completion checklist](63-gl021-completion-plan.md): completed slices, remaining work packages, acceptance criteria and an explicit proposed scope cut.

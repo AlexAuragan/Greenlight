@@ -1,5 +1,13 @@
 # Code review
 
+## Explicit API context-evaluation collector
+
+The opt-in API runner reuses the established synthetic root/read-agent fixtures and controller/export path. API cases use explicit working/summarizer IDs and HTTPS endpoint/credential-variable names, reuse the production engine/auth/request path, preserve proxy/redirect/retry/timeout policy, add an inherited host CA bundle only in the live evaluation adapter, and disable Ollama residency observations. Local cases retain their injected loopback client. Generated API projects have the existing read-only scope, per-session dispatch budget and small output/conversation bounds; no application defaults or runtime compaction policy change.
+
+A scripted four-cell API matrix checks distinct working/summary attribution, actual activation, source/read comparability, exact traces and absence of local serving observations. API collection preserves partial reports and stops later cells on an unrecovered provider/collection failure or timeout. Recovered retries remain counted. Collection completion, valid provenance and exact final labels are not semantic-quality acceptance.
+
+The user selected `deepseek-ai/DeepSeek-V4-Flash-0731` for both roles. The first client attempt exposed missing host CA trust (`UnknownIssuer`); the opt-in runner now honors the inherited `SSL_CERT_FILE` bundle with verification enabled. A subsequent actual inference attempt reached DeepInfra and returned HTTP 401 `invalid_api_key`. Collection stopped after the first case and retained partial diagnostics. No successful inference or quality/cost acceptance is claimed. Provider-wide host CA support is tracked as GL-041.
+
 ## Feature-branch integration review and merge
 
 Reviewed the aggregate changes through `e489b8d` against `master`, using the incremental reviews below and a final pass over provider selection/credential capture, pinned continuation routing, opt-in compaction publication, bounded project reads/search, MCP ownership/approvals/uncertainty and identity-based Inbox reply routing. No additional code blocker was found. Fixed the stale installer review-branch instructions, clarified keyless provider requirements and indexed provider routing/MCP acceptance documentation.

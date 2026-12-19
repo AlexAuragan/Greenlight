@@ -172,6 +172,8 @@ impl Provider {
         self.client = client;
     }
     pub fn new(cfg: ProviderConfig) -> Self {
+        // TODO(GL-041): support bounded host CA trust captured before project
+        // dotenv; the current public roots exclude managed proxy/private CAs.
         Self {
             client: Client::builder()
                 .timeout(std::time::Duration::from_secs(120))

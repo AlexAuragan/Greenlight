@@ -9,3 +9,4 @@
 __pycache__/
 /examples/mcp4/node_modules/
 /examples/mcp4/results/
+/context-evaluations/

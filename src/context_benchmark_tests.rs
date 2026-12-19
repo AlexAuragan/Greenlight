@@ -99,6 +99,50 @@ fn options() -> Options {
         seconds: 10,
         declared_context: Some(16384),
         summarizer: MODEL.into(),
+        api_provider: None,
+    }
+}
+
+#[tokio::test]
+async fn api_matrix_retains_role_models_controllers_and_traces_without_ollama_observations() {
+    let mut selected = options();
+    selected.declared_context = None;
+    selected.summarizer = "api-summary".into();
+    selected.api_provider = Some(
+        json!({"base_url":"https://api.example.invalid/v1","auth":"none","model":"api-worker","max_tokens":2048,"pricing_discovery":false}),
+    );
+    for lane in [Lane::Root, Lane::Child] {
+        for enabled in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let script = Arc::new(Mutex::new(Script {
+                responder: Some(respond),
+                ..Default::default()
+            }));
+            let result = run_case(
+                &directory.path().join("project"),
+                lane,
+                enabled,
+                1,
+                &selected,
+                Some(script),
+            )
+            .await
+            .unwrap();
+            assert_eq!(result["status"], "completed", "{result}");
+            assert_eq!(result["working_model"], "api-worker");
+            assert_eq!(result["summarizer_model"], "api-summary");
+            assert_eq!(result["compaction"]["effective"], enabled);
+            assert_eq!(result["compaction"]["comparison_eligible"], true);
+            assert_eq!(result["quality"]["all_exact_labels"], true);
+            assert!(result["serving_samples"].as_array().unwrap().is_empty());
+            let calls = result["usage"]["calls"].as_array().unwrap();
+            assert!(calls.iter().all(|call| call["model"]
+                == if call["purpose"] == crate::context_memory::PURPOSE {
+                    "api-summary"
+                } else {
+                    "api-worker"
+                }));
+        }
     }
 }
 #[test]
@@ -346,12 +390,12 @@ async fn observation_does_not_follow_redirects_or_send_credentials() {
 #[test]
 fn summarizer_selection_requires_an_exact_installed_model_without_fallback() {
     for name in ["qwen3.5:9b", "qwen3.5:27b", "local/custom:q4"] {
-        assert_eq!(summarizer_model(name).unwrap(), name);
+        assert_eq!(model_id(name).unwrap(), name);
     }
     for name in ["", " qwen3.5:27b", "bad\nmodel", "two models"] {
-        assert!(summarizer_model(name).is_err());
+        assert!(model_id(name).is_err());
     }
-    assert!(summarizer_model(&"x".repeat(201)).is_err());
+    assert!(model_id(&"x".repeat(201)).is_err());
     let tags = json!({"models":[{"name":MODEL,"digest":"working"},{"model":"qwen3.5:27b","digest":"summary"}]});
     assert_eq!(
         installed_model(&tags, "qwen3.5:27b").unwrap()["digest"],

@@ -1,5 +1,11 @@
 # Validation
 
+## Explicit API compaction collector
+
+The full suite passes **941 ordinary tests** (937 unit plus four real-CLI integrations; nineteen opt-in unit cases ignored). The focused collector suite passes ten tests, including a four-cell scripted API matrix with distinct working/summary model IDs, correct activation and unchanged source/read/trace checks. The API runner is opt-in and bounded to four cells/twelve dispatches per cell, including failures, retries and compactor/control requests. Unknown usage/cost and manual semantic review remain explicit.
+
+The user selected DeepSeek-V4-Flash-0731 for both roles. The first actual API attempt failed TLS trust (`UnknownIssuer`); the evaluation adapter now adds the inherited absolute `SSL_CERT_FILE` bundle with verification enabled and without project dotenv. After that adjustment, one real request reached DeepInfra and returned **HTTP 401 `invalid_api_key`**. The first case was retained as blocked; later cells were not dispatched. [Access evidence](benchmarks/api-context-initial-access.json) is a failed-collection record, not a quality/cost result. Refresh the cloud credential before another explicit live run. Production-wide host CA support is tracked as GL-041.
+
 ## MCP-4 verified HTTPS and both authentication modes
 
 The opt-in browser integration passes in HTTP, verified HTTPS with bearer auth, and verified HTTPS with API-key-header auth. Both HTTPS runs reject an untrusted CA and wrong hostname before HTTP, return 401 for missing/incorrect credentials, and complete the form/effect/recovery sequence with the correct credential: twelve authenticated lifecycle/catalog/tool POSTs, two rejected authentication probes, six tool calls, one lost reply and three submissions. The explicit user rerun adds no approval or model dispatch. Serialized evidence is checked for the generated token; private key files are removed after listener setup.

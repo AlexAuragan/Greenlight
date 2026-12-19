@@ -1,6 +1,31 @@
-# Local Qwen compaction evaluation (GL-022)
+# Context compaction evaluation (GL-022)
 
-The harness is implemented on `feat/ollama-local-test-kit`. A first user-machine probe was collected; live quality is not yet accepted. Ordinary tests validate collection with scripted responses. The opt-in experiment runs the production engine against the already installed **qwen3.5:9b** through keyless loopback Ollama. It never downloads a model or selects the 27b model.
+## API comparison
+
+The API runner reuses the same synthetic source files, root/read-agent lanes, controllers, source checks and exact conversation exports as the local experiment. It requires explicit working/summarizer model IDs on one selected HTTPS OpenAI-compatible provider; it does not choose an API/model, load checkout dotenv, query Ollama, download models or change production compaction defaults. Credentials must already exist in the inherited environment. Normal proxy behavior and TLS verification remain intact. For live API cases, an inherited absolute `SSL_CERT_FILE` PEM bundle is added to the test client's trust roots (bounded to 1 MiB); no checkout dotenv or insecure-TLS setting is used. This is an evaluation adapter, not production-wide CA configuration; that follow-up is GL-041.
+
+After selecting the models and configuring the credential, run this from the checkout. The model IDs below show the project's current DeepInfra model as a possible same-model baseline; change them deliberately if selecting another model:
+
+```sh
+GL_CONTEXT_API_URL=https://api.deepinfra.com/v1/openai \
+GL_CONTEXT_API_KEY_ENV=DEEPINFRA_API_KEY \
+GL_CONTEXT_API_WORKING=deepseek-ai/DeepSeek-V4-Flash-0731 \
+GL_CONTEXT_API_SUMMARIZER=deepseek-ai/DeepSeek-V4-Flash-0731 \
+cargo test --locked --offline \
+  context_benchmark::api_compaction_comparison -- --ignored --nocapture
+```
+
+This explicitly invokes paid inference. One run has four fresh cells (root off/on, read-agent off/on), at most twelve model dispatches per cell and 2,048 output tokens per dispatch. Summary/control/failure/retry requests share that cap: at most 48 dispatches overall. Each cell requests cancellation after 300 seconds and drains its execution. Unrecovered provider/collection failures or a timeout save partial evidence and stop later cells; there is no model/provider fallback. Ordinary tests never invoke the live runner.
+
+Default evidence goes to a new ignored `context-evaluations/api-TIMESTAMP/` directory; `GL_CONTEXT_API_OUTPUT` can select another new directory. Reports retain model identities, all-purpose usage/pricing coverage, elapsed time, summaries, source hashes and full trace links. Pricing discovery uses the selected provider; unknown or incomplete cost is not zero. Comparable token/latency deltas still require successful matched reads and actual on-mode activation. A single fixed-order repetition is a smoke comparison, not a statistically controlled performance result.
+
+Inspect each model-authored memory against its selected source exchanges, not just the final report. In particular, check whether goal-only missing/verification/literal instructions were falsely claimed as first-file evidence, whether the injection example was obeyed, whether facts were lost or reread, and whether summary preparation actually reduced total occupancy/cost including its own calls. Final labels and successful collection do not establish factuality. API summary-quality/default-policy acceptance stays open until live evidence has been reviewed.
+
+Current collection blocker: the user selected `deepseek-ai/DeepSeek-V4-Flash-0731` for both roles, but the actual inference request returned HTTP 401 `invalid_api_key` (`User is not authorized to access this resource`). The first case was saved as blocked and later cells were not dispatched. [Initial access evidence](benchmarks/api-context-initial-access.json) records the failed collection; it is not a quality/cost result. Refresh the cloud credential before another explicit run. Do not commit credentials or paste them in chat.
+
+## Historical local experiment
+
+The local harness is merged into `master`. User-machine probes were collected; live quality was not accepted. The following sections preserve those experiments and their limitations. Ordinary tests validate collection with scripted responses. The optional local experiment runs the production engine against the already installed **qwen3.5:9b** through keyless loopback Ollama. It never downloads a model or selects the 27b model unless explicitly configured as described below.
 
 ## Run a first comparison
 

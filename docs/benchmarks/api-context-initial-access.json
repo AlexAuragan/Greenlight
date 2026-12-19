@@ -1,0 +1,23 @@
+{
+  "schema": "greenlight.context-api-preflight.v1",
+  "working_model": "deepseek-ai/DeepSeek-V4-Flash-0731",
+  "summarizer_model": "deepseek-ai/DeepSeek-V4-Flash-0731",
+  "endpoint": "https://api.deepinfra.com/v1/openai",
+  "attempted_cases": 1,
+  "successful_cases": 0,
+  "recorded_model_dispatches": 1,
+  "status": "blocked",
+  "provider_error": {
+    "http_status": 401,
+    "code": "invalid_api_key",
+    "message": "User is not authorized to access this resource"
+  },
+  "transport": {
+    "initial_failure": "UnknownIssuer with default Rust public roots",
+    "verified_host_ca_bundle_env": "SSL_CERT_FILE",
+    "certificate_and_hostname_verification": true
+  },
+  "later_cases_dispatched": false,
+  "quality_accepted": false,
+  "note": "No successful model response or cost/quality conclusion. Full synthetic trace retained in ignored evaluation output; credentials are not included."
+}
