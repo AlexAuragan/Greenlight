@@ -225,7 +225,7 @@ async fn child_candidate_is_read_only_and_projection_roundtrips_with_exact_phase
         f.source.id
     );
     let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
-    assert_eq!(candidate.schema_version, 10);
+    assert_eq!(candidate.schema_version, 12);
     for variant in 0..3 {
         let mut corrupt = candidate.clone();
         match variant {
@@ -593,7 +593,7 @@ async fn bounded_child_prefix_binds_both_phase_forms_and_preserves_sibling_and_s
     let f = Fixture::sized(false, true);
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
-    assert_eq!(candidate.schema_version, 10);
+    assert_eq!(candidate.schema_version, 12);
     let selected = candidate.selection.as_ref().unwrap();
     assert!(!selected.is_empty() && selected.len() < 6);
     let frame = f.frame(&id);
@@ -625,6 +625,8 @@ async fn old_child_memory_versions_remain_reopenable_after_scoped_prompt_upgrade
         (true, crate::context_memory::Contract::Selected),
         (false, crate::context_memory::Contract::Grounded),
         (true, crate::context_memory::Contract::Grounded),
+        (false, crate::context_memory::Contract::Bullets),
+        (true, crate::context_memory::Contract::Bullets),
     ] {
         let f = Fixture::sized(false, large);
         let id =
@@ -633,7 +635,9 @@ async fn old_child_memory_versions_remain_reopenable_after_scoped_prompt_upgrade
         let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
         assert_eq!(
             candidate.schema_version,
-            if contract == crate::context_memory::Contract::Grounded {
+            if contract == crate::context_memory::Contract::Bullets {
+                10
+            } else if contract == crate::context_memory::Contract::Grounded {
                 8
             } else if contract == crate::context_memory::Contract::Selected {
                 6

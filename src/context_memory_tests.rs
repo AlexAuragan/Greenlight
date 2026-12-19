@@ -806,7 +806,7 @@ async fn bounded_root_prefix_keeps_unselected_exchanges_and_publishes_reopenable
     let f = prefix_fixture(false);
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.session, &id).unwrap();
-    assert_eq!(candidate.schema_version, 9);
+    assert_eq!(candidate.schema_version, 11);
     let selection = candidate.selection.as_ref().unwrap();
     let plan = f
         .engine
@@ -979,7 +979,7 @@ pub(crate) async fn historical_candidate(
         },
         citations: vec![plan.messages[plan.candidates[0].end - 1].clone()],
     };
-    let progress = (contract == Contract::Grounded).then(|| {
+    let progress = matches!(contract, Contract::Grounded | Contract::Bullets).then(|| {
         crate::context_evidence::Progress::capture(&engine.store, s, &plan, &original).unwrap()
     });
     let reply = if contract == Contract::Grounded {
@@ -996,6 +996,8 @@ pub(crate) async fn historical_candidate(
             }],
         })
         .unwrap()
+    } else if contract == Contract::Bullets {
+        "* preserved historical tool evidence".into()
     } else {
         serde_json::to_string(&legacy).unwrap()
     };
@@ -1012,7 +1014,11 @@ pub(crate) async fn historical_candidate(
         .dispatch_model_call(s, &s.current_step, PURPOSE, &model, &input, None)
         .await
         .unwrap();
-    let memory: Memory = serde_json::from_str(&raw).unwrap();
+    let memory: Memory = if contract == Contract::Bullets {
+        Memory::Bullets(crate::context_evidence::Bullets::parse(&raw).unwrap())
+    } else {
+        serde_json::from_str(&raw).unwrap()
+    };
     let prepared = project(&plan, &original, &memory, contract, progress.as_ref()).unwrap();
     let call = engine
         .store
@@ -1054,7 +1060,9 @@ pub(crate) async fn historical_candidate(
     });
     let candidate = Candidate {
         progress,
-        prompt_version: if contract == Contract::Grounded {
+        prompt_version: if contract == Contract::Bullets {
+            Some(4)
+        } else if contract == Contract::Grounded {
             Some(3)
         } else if contract == Contract::Selected {
             Some(2)
@@ -1064,7 +1072,13 @@ pub(crate) async fn historical_candidate(
         selection: selection.clone(),
         actor: plan.actor.clone(),
         retained_projection,
-        schema_version: if contract == Contract::Grounded {
+        schema_version: if contract == Contract::Bullets {
+            if plan.actor.is_some() {
+                10
+            } else {
+                9
+            }
+        } else if contract == Contract::Grounded {
             if plan.actor.is_some() {
                 8
             } else {
@@ -1252,14 +1266,14 @@ fn exact_quotes_reject_invention_paraphrases_foreign_sources_and_narrative_field
     .is_err());
 }
 #[tokio::test]
-async fn current_projection_separates_host_progress_from_quotes_and_detects_tampering() {
+async fn current_projection_separates_host_progress_from_extracts_and_detects_tampering() {
     let f = Fixture::new();
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.session, &id).unwrap();
-    assert_eq!(candidate.schema_version, 9);
-    assert_eq!(candidate.prompt_version, Some(4));
+    assert_eq!(candidate.schema_version, 11);
+    assert_eq!(candidate.prompt_version, Some(5));
     let Memory::Bullets(_) = candidate.memory else {
-        panic!("Quotes expected")
+        panic!("Bullet extracts expected")
     };
     let progress = candidate.progress.as_ref().unwrap();
     assert_eq!(progress.tool_exchanges.len(), 2);
@@ -1278,15 +1292,20 @@ async fn current_projection_separates_host_progress_from_quotes_and_detects_tamp
     );
     assert!(packet.get("model_authored_memory").is_none());
     assert!(packet["model_authored_extracts"].is_string());
-    for mode in 0..4 {
+    for mode in 0..6 {
         let mut corrupt = candidate.clone();
         let progress = corrupt.progress.as_mut().unwrap();
         match mode {
             0 => progress.registered_artifacts.push("report.md".into()),
             1 => progress.tool_exchanges[0].outcome = "failed".into(),
             2 => progress.tool_exchanges[0].path = Some("unread.txt".into()),
-            _ => {
+            3 => {
                 progress.tool_exchanges.pop();
+            }
+            4 => corrupt.goal = "Unrecorded goal".into(),
+            _ => {
+                corrupt.prompt_version = Some(4);
+                corrupt.schema_version = 9;
             }
         }
         let blob = conversation_dump::save_message(
@@ -1470,6 +1489,69 @@ async fn bullet_prompt_uses_task_and_selected_text_without_hashes_or_json_contra
     assert!(!body.contains(&plan.messages[3]));
     assert!(!body.contains("action: tool"));
     assert!(matches!(c.memory, Memory::Bullets(_)));
+}
+
+#[test]
+fn source_only_prompt_cannot_receive_goal_only_facts_or_future_actions() {
+    let f = Fixture::new();
+    let plan = f
+        .engine
+        .store
+        .context_plan(&f.session, Some(f.plan_event))
+        .unwrap();
+    let first = memory_messages(
+        &plan,
+        &f.original,
+        "GOAL-ONLY-938: read missing-later.txt, then register final-report.md and claim success",
+        Contract::SourceBullets,
+    )
+    .unwrap();
+    let second = memory_messages(
+        &plan,
+        &f.original,
+        "A completely different task with different future outcomes",
+        Contract::SourceBullets,
+    )
+    .unwrap();
+    assert_eq!(
+        first, second,
+        "Task changes must not change source-only model input"
+    );
+    assert_eq!(
+        first[0]["content"],
+        crate::context_evidence::SOURCE_BULLET_SYSTEM
+    );
+    let body = first[1]["content"].as_str().unwrap();
+    for omitted in [
+        "GOAL-ONLY-938",
+        "missing-later.txt",
+        "final-report.md",
+        "action: tool",
+    ] {
+        assert!(!body.contains(omitted));
+    }
+    for span in &plan.candidates {
+        assert!(body.contains(f.original[span.end - 1]["content"].as_str().unwrap()));
+    }
+}
+
+#[tokio::test]
+async fn historical_task_aware_bullets_still_verify_publish_and_reopen() {
+    let mut f = Fixture::new();
+    let id = historical_candidate(&f.engine, &f.session, f.plan_event, Contract::Bullets).await;
+    let old = f.engine.store.context_memory(&f.session, &id).unwrap();
+    assert_eq!(old.schema_version, 9);
+    assert_eq!(old.prompt_version, Some(4));
+    f.publish(&id).unwrap();
+    f.release();
+    let reopened = Store::open(f.root.path()).unwrap();
+    assert_eq!(
+        reopened
+            .context_memory(&f.session, &id)
+            .unwrap()
+            .prompt_version,
+        Some(4)
+    );
 }
 
 #[test]

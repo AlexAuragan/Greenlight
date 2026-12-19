@@ -12,6 +12,7 @@ fn is_memory(messages: &[Value]) -> bool {
         .unwrap_or("")
         .starts_with("Create a bounded memory")
         || messages[0]["content"] == crate::context_evidence::BULLET_SYSTEM
+        || messages[0]["content"] == crate::context_evidence::SOURCE_BULLET_SYSTEM
 }
 fn remembered(messages: &[Value]) -> usize {
     messages
