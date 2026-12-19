@@ -104,6 +104,25 @@ Captured cost falls by USD 0.00037110 (root) and 0.00029232 (child); uncached in
 
 Automatic compaction stays disabled. Representative context-pressure workloads, source fidelity (including behavioral overclaims), and cache-aware trigger policy remain open. No further local model experiments are required.
 
+## Incident-style API trial
+
+[Full report, exact traces and manual findings](benchmarks/api-context-incident.json.gz) capture commit `da9d73b`, one explicit `incident` repetition with 400 rows and the configured DeepSeek model for both roles. All four workflows complete with unchanged paired sources and the exact four-read sequence. Both enabled lanes activate normally; summaries report `stop`, use 219/237 output tokens, and preserve the rare failed/missing module identities, uncertainty and requested-only rerun. Grouped counts/ranges in the child summary are supported by the source.
+
+**Summary preservation and final-report preservation differ.** Root-on retains `module_0137` and `E_LOCK_BUSY` in its memory, but its final report reduces the exception field to `exception: E_LOCK_BUSY`, omitting the module identifier entirely. Its unknown field also omits the missing-evidence detail. Root-off retains both full fields. This is a working-agent reporting loss despite a supported summary, not a truncated or host-dropped memory. It prevents accepting this pair's final-report fidelity.
+
+Child-on preserves the module/error and missing-evidence facts, but adds explanatory wording/punctuation to their labelled fields. Its two exact-string probes therefore fail; manual inspection finds the facts present. Both child reports retain the later release correction, unconfirmed cause, absent rerun and supplied historical unit result versus tests performed by this agent. The raw probe failures remain archived: they are not silently reclassified or used to claim a generally sound semantic validator. Both root cases also retain the later correction and uncertainty labels.
+
+| Case | Requests | Input / cached input / output tokens | Elapsed | Captured USD estimate |
+| --- | ---: | --- | ---: | ---: |
+| Root off | 7 | 86,991 / 71,424 / 546 | 7.535 s | 0.00210366 |
+| Root on | 7 | 49,982 / 36,096 / 543 | 6.781 s | 0.00147234 |
+| Child off | 8 | 71,343 / 42,752 / 463 | 7.502 s | 0.00244008 |
+| Child on | 9 | 48,591 / 21,760 / 774 | 10.782 s | 0.00207558 |
+
+Thirty-one requests have zero provider failures; captured total estimate is USD 0.00809166, not an invoice. Cache-creation usage remains unknown. Root-off, child-off and child-on each incur one coding protocol repair; root-on has none. Local full-suite validation ran concurrently, and provider caches/serving were uncontrolled, so these elapsed times do not establish causal speed effects. Lower captured cost is not an accepted benefit when final-report fidelity regresses.
+
+This is a varied synthetic scenario with a deliberately forced trigger, not representative project or near-context-window-pressure acceptance. The result supports keeping compaction explicitly opt-in: normal provider termination, valid provenance and supported extracts cannot ensure the working agent preserves every identifier in its answer. Future policy acceptance must assess both source-to-memory and memory-to-answer fidelity, distinguish exact-label misses from semantic losses, and measure context pressure and cache-aware economics on representative work. No prompt expansion, provider switch or automatic trigger was added in response to this single failure.
+
 ## Historical local experiment
 
 The local harness is merged into `master`. User-machine probes were collected; live quality was not accepted. The following sections preserve those experiments and their limitations. Ordinary tests validate collection with scripted responses. The optional local experiment runs the production engine against the already installed **qwen3.5:9b** through keyless loopback Ollama. It never downloads a model or selects the 27b model unless explicitly configured as described below.

@@ -1,5 +1,11 @@
 # Code review
 
+## Incident-style compaction evaluation
+
+The API collector now has an explicit `incident` scenario; default/local audit fixtures remain unchanged. The source mixes ordinary observations with one failed module, one missing-evidence module, an unconfirmed cause and a requested-but-unrecorded rerun. A later source supersedes the provisional release and distinguishes a supplied historical unit result from an unrun integration check. Incident rows are bounded to 312..400 so neither exception can disappear through test configuration. Goals name fields without supplying their values; within-pair source/goal hashes remain equal.
+
+New deterministic coverage uses the real root controller/projection, builds extracts only from supplied source lines, verifies both exceptions and uncertainty survive, and keeps the later correction outside the early memory. Probe checks fail on missing fields or specific contradictory labels. They remain mechanical probes, not a semantic verifier. No production prompt, tool permission, dispatch budget, serving-window setting or default trigger changes.
+
 ## Provider termination and grouped source summaries
 
 Provider finish reasons now flow through streaming/nonstreaming completions, backward-compatible dispatch accounting, conversation response events and TUI request details. Missing historic/provider values remain unknown. Compactor generation rejects reported non-`stop` termination before publication, independent of whether usage is available; the output-cap fallback remains conservative even for `stop`. Exact returned text and accounting remain available. Worker action/retry policy is unchanged.

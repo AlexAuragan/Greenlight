@@ -1,5 +1,11 @@
 # Validation
 
+## Incident-style API evaluation
+
+**955 ordinary tests pass**: 951 unit and four real-CLI integrations, with nineteen opt-in cases ignored. The collector-focused suite passes fifteen tests (two live cases ignored). Strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Added coverage runs the real controller/projection with rare failed/missing observations, uncertainty and requested-only rerun preserved, verifies later correction stays outside early summary input, rejects row counts omitting an exception, and flags absent/contradictory outcome labels. Scripted extraction tests plumbing, not live model capability.
+
+The explicit four-cell DeepSeek incident probe completes with 31 requests, zero provider failures, both compaction links activated, unchanged sources and matching reads. Summaries retain the exceptional facts and terminate normally. Root-on nevertheless omits the failed module identifier from its final answer; child-on retains facts but fails strict field probes due to wording. [Raw traces and qualified review](73-context-compaction-evaluation.md#incident-style-api-trial) retain these distinctions. Collection success is not semantic acceptance, and lower captured cost does not excuse a fidelity regression. Defaults remain disabled.
+
 ## Grouped extraction and provider finish reasons
 
 **953 ordinary tests pass**: 949 unit and four real-CLI integrations, with nineteen opt-in cases ignored. The context-focused run passes 106 tests (two live cases ignored). Strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Added regressions cover ordinary/streamed termination metadata, absent-usage and interrupted-stream reasons, old accounting deserialization, non-normal summary fallback with exact response/original checkpoint retention, excessive bullet fallback and historical prompt-5 root/child publication/reopen. The provider-reported token-cap test separately verifies fallback even with `stop`.
