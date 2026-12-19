@@ -1,9 +1,10 @@
 Greenlight / bar-project                                   ● Finished · evaluate
 
-[1] Activity  [2] Artifacts [3] Edits    [f] Sessions    [c] Details  [h] Help
-
-Artifacts · 12 saved
-
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox 0
+                                         [f] Sessions    [c] Details  [h] Help
+╭ Artifacts · 12 saved ────────────────────────────────────────────────────────╮
+│Documents written by agents · reports are model-authored                      │
+╰──────────────────────────────────────────────────────────────────────────────╯
 ▸ baseline.md                                        baseline              39 B
   baseline_draft_notes.md                            baseline              39 B
   benchmark.md                                       baseline              39 B
@@ -16,7 +17,6 @@ Artifacts · 12 saved
   optimization_proposal.md                           baseline              39 B
   performance-evaluation.md                          evaluate             135 B
   read_availability_note.md                          baseline              39 B
-
 
 ╭───────────────────────╮ ╭──────────────╮ ╭──────────╮
 │ [Enter] Open selected │ │ [v] Versions │ │ [.] More │

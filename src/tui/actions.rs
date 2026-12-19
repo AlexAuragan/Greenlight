@@ -3,6 +3,25 @@ use super::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
+    ChatHistory,
+    ConversationDetails,
+    CopyCode,
+    CopySelectedCode,
+    CloseCode,
+    SaveText,
+    Inbox,
+    InboxOpen,
+    InboxEvidence,
+    InboxScope,
+    RefreshInbox,
+    InboxRow(usize),
+    RawEvidence,
+    RawEvents,
+    ExpandProgress,
+    ProgressUp,
+    ProgressRow(usize),
+    CodeRow(usize),
+    AnswerPending,
     Workspaces,
     RefreshWorkspaces,
     OpenWorkspace,
@@ -29,6 +48,8 @@ pub(super) enum Action {
     Reviewers,
     RefreshReviewers,
     OpenReviewer,
+    DrillAgent,
+    InspectAgent,
     ChildConversation,
     RefreshChildConversation,
     RetryReviewer,
@@ -40,6 +61,7 @@ pub(super) enum Action {
     RetrySaved,
     RetrySavedManager,
     RerunTool,
+    McpOutcomes,
     InspectAttention,
     ReviewPermission,
     ReviewProviderRetry,
@@ -111,6 +133,7 @@ pub(super) enum Action {
     Open,
     ReturnLive,
     Copy,
+    CopyQuestion,
     Editor,
     Filter,
     Usage,
@@ -154,6 +177,9 @@ impl Action {
             return binding.label;
         }
         match self {
+            Self::ProgressUp => "[Left] Up one level",
+            Self::DrillAgent => "[Right] Agent activity",
+            Self::OpenReviewer => "[Enter] Chat with agent",
             Self::InspectAttention => "Inspect evidence",
             Self::ConversationDump => "Conversation dump",
             Self::FullDiagnostic => "Full diagnostic",
@@ -174,7 +200,7 @@ impl Action {
             Self::SendStep => "Send & resume",
             Self::SendQuestion => "Send question",
             Self::SendCommand => "Run command",
-            Self::SendReviewer => "Queue guidance",
+            Self::SendReviewer => "[Enter] Queue guidance",
             Self::SendChildReply => "Send reply",
             Self::Commands => "Commands",
             Self::ManagerReplies => "Manager replies",
@@ -228,6 +254,38 @@ macro_rules! binding {
 }
 
 pub(super) const BINDINGS: &[Binding] = &[
+    binding!(ConversationDetails, 'D', "Conversation details"),
+    binding!(ChatHistory, 'b', "History"),
+    binding!(InspectAgent, 'e', "Agent report / status"),
+    binding!(CopyCode, 'c', "Copy code"),
+    binding!(SaveText, 'w', "Save text"),
+    Binding {
+        action: Action::CopySelectedCode,
+        key: KeyCode::Enter,
+        label: "[Enter] Copy",
+    },
+    Binding {
+        action: Action::CloseCode,
+        key: KeyCode::Esc,
+        label: "[Esc] Back",
+    },
+    binding!(RawEvidence, 'z', "Raw evidence"),
+    binding!(RawEvents, 'v', "Progress / raw events"),
+    Binding {
+        action: Action::ExpandProgress,
+        key: KeyCode::Char(' '),
+        label: "[Space] Expand records",
+    },
+    binding!(Inbox, '4', "Inbox"),
+    binding!(AnswerPending, 'a', "Answer next question"),
+    binding!(InboxScope, 'p', "Session / project"),
+    binding!(RefreshInbox, 'R', "Refresh Inbox"),
+    binding!(InboxEvidence, 'e', "Inspect request"),
+    Binding {
+        action: Action::InboxOpen,
+        key: KeyCode::Enter,
+        label: "[Enter] Open request",
+    },
     binding!(Workspaces, 'w', "Workspaces"),
     binding!(RefreshWorkspaces, 'R', "Refresh"),
     Binding {
@@ -296,15 +354,30 @@ pub(super) const BINDINGS: &[Binding] = &[
     binding!(Artifacts, '2', "Artifacts"),
     binding!(Edits, '3', "Edits"),
     binding!(Copy, 'C', "Copy"),
+    binding!(CopyQuestion, 'C', "Copy question"),
     binding!(Editor, 'E', "Editor"),
     binding!(Filter, 'F', "Filter"),
     binding!(New, 'n', "New session"),
     binding!(Preview, 'P', "Toggle preview"),
     binding!(Expand, 'Z', "Expand preview"),
-    binding!(Reviewers, 'B', "Reviewers"),
-    binding!(RefreshReviewers, 'R', "Refresh reviewers"),
-    binding!(OpenReviewer, 'o', "Read reviewer report"),
-    binding!(ChildConversation, 'v', "Child conversation"),
+    binding!(Reviewers, 'B', "Agents"),
+    binding!(RefreshReviewers, 'R', "Refresh agents"),
+    Binding {
+        action: Action::OpenReviewer,
+        key: KeyCode::Enter,
+        label: "[Enter] Chat with agent",
+    },
+    Binding {
+        action: Action::DrillAgent,
+        key: KeyCode::Right,
+        label: "[Right] Agent activity",
+    },
+    Binding {
+        action: Action::ProgressUp,
+        key: KeyCode::Left,
+        label: "[Left] Up one level",
+    },
+    binding!(ChildConversation, 'v', "Full agent transcript"),
     binding!(RefreshChildConversation, 'R', "Refresh child conversation"),
     binding!(GuideReviewer, 'g', "Guide selected reviewer"),
     binding!(ReplyChild, 'r', "Reply to selected child"),
@@ -312,6 +385,7 @@ pub(super) const BINDINGS: &[Binding] = &[
     binding!(RetryReviewer, 't', "Retry selected reviewer"),
     binding!(RetrySaved, 't', "Continue saved work"),
     binding!(RetrySavedManager, 'T', "Retry saved manager"),
+    binding!(McpOutcomes, 'Y', "MCP outcomes"),
     binding!(RerunTool, 'R', "Run tool again"),
     binding!(Stop, 'k', "Stop"),
     binding!(Mouse, 'M', "Toggle mouse"),
@@ -389,7 +463,7 @@ impl App {
                             String::new(),
                         ));
                     }
-                    self.view = View::Conversation;
+                    self.set_content_view(View::Conversation);
                     self.follow_activity = true;
                     self.activity_query.clear();
                     self.compose.creation_goal.clear();
@@ -434,6 +508,8 @@ impl App {
             self.inspect_blocker();
         } else if self.focus == Focus::Detail {
             self.focus_left();
+        } else if self.view == View::Conversation && self.grouped_activity() {
+            self.open_progress_selection(root, store)?;
         } else if self.focus == Focus::Sessions {
             self.open_candidate(store)?;
         } else {
@@ -482,8 +558,19 @@ impl App {
             if self.details.page != Some(details::Page::Workspaces) {
                 self.details.close();
             }
+            let previous_scroll = self.compose.details_scroll.take();
+            let returning_to_chat = self
+                .context_detail
+                .as_ref()
+                .is_some_and(|text| text.starts_with("Conversation details ·"))
+                && self.focus == Focus::Compose
+                && self.conversing_with_child();
             self.context_detail = None;
-            self.detail_scroll = 0;
+            self.detail_scroll = if returning_to_chat {
+                previous_scroll.unwrap_or(0)
+            } else {
+                0
+            };
         } else if self.details.page == Some(details::Page::Workspaces) {
             self.workspace_back(store);
         } else if self.details.page.is_some() {
@@ -495,6 +582,7 @@ impl App {
             self.notice = "Restart cancelled; no files modified.".into();
         } else if self.focus == Focus::Compose {
             self.focus = self.focus_before_compose;
+            self.return_from_agent_chat(store);
         } else if self.result_open && self.view == View::Conversation {
             self.result_open = false;
             self.focus = Focus::Events;

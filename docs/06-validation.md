@@ -1,5 +1,258 @@
 # Validation
 
+## MCP-4 verified HTTPS and both authentication modes
+
+The opt-in browser integration passes in HTTP, verified HTTPS with bearer auth, and verified HTTPS with API-key-header auth. Both HTTPS runs reject an untrusted CA and wrong hostname before HTTP, return 401 for missing/incorrect credentials, and complete the form/effect/recovery sequence with the correct credential: twelve authenticated lifecycle/catalog/tool POSTs, two rejected authentication probes, six tool calls, one lost reply and three submissions. The explicit user rerun adds no approval or model dispatch. Serialized evidence is checked for the generated token; private key files are removed after listener setup.
+
+**940 ordinary tests pass**: 936 unit and four real-CLI integration tests, with eighteen opt-in unit cases ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+The production HTTP builder is reused without changing its TLS verification, no-proxy/no-redirect/no-retry or timeout settings. Only the private test client adds its disposable CA. The lockfile installs successfully with `npm ci --ignore-scripts --offline`. [Commands and scope](../examples/mcp4/README.md), [captured HTTPS/auth evidence](benchmarks/mcp-playwright-https-auth-smoke.json.gz) and [MCP-4 acceptance](76-mcp-integration-acceptance.md) distinguish this completed controlled service case from arbitrary hosted-service/OAuth/proxy compatibility.
+
+## MCP-4 real Playwright/browser smoke
+
+The opt-in `integration_playwright_disposable_form` test **passes** against pinned Playwright MCP 0.0.88 and Chromium 156.0.8078.79, negotiating 2025-11-25. Independent fixture state records 0 submissions after denial, 1 after allow-once, 2 after deliberately losing the completed next reply, still 2 after acknowledgement/page repair, and 3 after an explicitly linked unchanged user rerun. Six upstream tool calls are accounted for, including navigation, inline snapshot and separate page repair. Assertions verify uncertainty, execution blocking, no automatic retry, no second rerun approval and zero model requests.
+
+**940 ordinary tests pass**: 936 unit tests and four real-CLI integration tests; eighteen opt-in unit cases ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass for the added test. The browser test is ignored by default; ordinary runs require neither npm nor Chromium. [Run instructions](../examples/mcp4/README.md) and [captured evidence](benchmarks/mcp-playwright-loopback-smoke.json.gz) record the scope and versions. The Cloud guest requires an explicit test-runner browser-sandbox override; production MCP HTTPS validation and permissions are unchanged. This private-loopback HTTP smoke does not establish remote TLS/auth interoperability or complete MCP-4.
+
+## MCP-4 review and queued-send cancellation
+
+**940 ordinary tests pass**: 936 unit tests plus four real-CLI integration tests; seventeen opt-in unit cases ignored (`--test-threads=1`). The focused run passes **38 MCP unit tests and the MCP CLI integration test**. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+The new transport regression queues a one-use call permit, then sets Stop or expires its context lease before sending. Both paths consume the permit and produce zero fake-server requests. Existing in-flight cancellation, uncertainty, no-replay, grant and recovery regressions also pass. This does not establish remote cancellation after a request has been sent.
+
+The [live acceptance checklist](76-mcp-integration-acceptance.md) is prepared. No third-party HTTPS service/account or credential has been selected or exercised; MCP-4 remains open for disposable query/mutation/denial/lost-reply/rerun evidence.
+
+## MCP-3c explicit reruns and recovery — 2026-12-15
+
+**939 ordinary tests pass**: 935 unit tests plus four real-CLI integration tests; seventeen opt-in unit cases ignored (`--test-threads=1`). After final readable-output ordering/terminal-control escaping, **37 MCP unit tests and the MCP CLI integration test pass**. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Six added tests cover a fresh user-triggered MCP intent without another approval or model request, a closed source step with the current step unchanged, changed identity/arguments refused before effects, explicit acknowledgement after a lost reply before another call, atomic unique request/intent linkage with legacy refusal, and actual TUI key/recovery behavior plus the real CLI text/JSON/acknowledgement/refusal path. The TUI regression verifies status and the original diagnostic are visible at 80×24; closing the report does not acknowledge, and acknowledgement does not start a worker. Untrusted tool text cannot forward raw terminal controls through the readable view.
+
+Effects are simulated by private injected loopback HTTP SDK fixtures. No third-party HTTPS/MCP service, real credential, model inference, new grant or workflow verification is required by the rerun acceptance. Full original/new records remain separate; fresh contexts include bounded remote-effect evidence across session branches. MCP-3 is implemented on the feature branch; review and disposable live compatibility/effect inspection remain MCP-4.
+
+
+## GL-040 inherited approval-file locations — 2026-12-15
+
+**933 ordinary tests pass**: 930 unit tests and three real-CLI integration tests; seventeen opt-in unit cases ignored (`--test-threads=1`). Strict all-target Clippy, formatting, locked offline build and actual Rust 1.89.0 all-target compilation pass.
+
+The CLI regressions launch the built application with isolated HOME/XDG settings and both checkout dotenv locations. They verify inherited XDG/HOME precedence, missing/relative host settings without checkout fallback, legitimate global/project grants across projects and invalid host grants failing explicitly. A unit subprocess confirms absence survives repeated capture after dotenv loading, global persistence remains unavailable, and project/session persistence still works. Parent test environments are unchanged. No provider traffic, real host-grant writes or agent command execution is needed.
+
+Existing grant-file formats/locks and MCP host credential capture are unchanged. No grant migration is performed. GL-040 is complete on the feature branch; MCP-3c recovery/reruns are implemented above.
+
+
+## MCP-3b guarded root calls — 2026-12-15
+
+**929 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); the run includes **32 MCP-focused tests**. Strict all-target Clippy, formatting, locked offline build and actual Rust 1.89.0 compilation pass. Built-CLI smoke checks cover offline root workflow validation, malformed dotenv bypass for MCP inspection/recovery, grant revocation and explicit outcome acknowledgement without a model call or native edit. Eight added tests cover live root tool-boundary calls with TUI request-ID decisions, session/project grants across changed arguments, JSON/SSE replies, deny/schema/workflow/binding/catalog changes, stop before dispatch and in flight, tool errors versus disconnected/oversized/timed-out replies, single-use exact transport permits, host credential/path maps, valid approval choices and tool deadlines longer than metadata deadlines. Root workflow parsing is accepted while executable/imported child MCP profiles remain rejected.
+
+The fixtures exercise the actual SDK/transport through private injected loopback HTTP connections. No real third-party HTTPS/MCP service, credential, model call or remote mutation was used. The production endpoint still requires HTTPS. Tests exposed SDK-generated progress metadata and its high-level follow-up helper; the adapter now accepts only bounded correlation metadata and uses the one-request Peer API. The final regression also verifies the inherited discovery timeout cannot truncate an operator's tool deadline.
+
+MCP-3c explicit-user reruns/recovery presentation are implemented above. MCP-4 user-selected live compatibility/remote-effect checks remain open. The native global-approval path issue found here is resolved by **GL-040** above; MCP registry/auth use the host snapshot and MCP global grants are unsupported.
+
+
+## MCP-3a grants and durable call-ledger foundation — 2026-12-15
+
+**921 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`). After a final pending-first inspection-order adjustment, **24 focused MCP tests pass**; strict all-target Clippy, formatting, locked offline build and actual Rust 1.89.0 compilation pass. A built-CLI smoke verifies help, malformed dotenv bypass, revocation preserving native grants, pending inspection and explicit acknowledgement without model calls or native edits. Eight new tests cover argument-independent typed grant identity, session/project isolation and persistence, cross-client revocation, native grant preservation, invalid/global/argument-scoped grant rejection, prepared/dispatched restart recovery, uncertain-outcome blocking, live root/attempt/store authority, atomic event/state rollback, result correlation/duplicate rejection, evidence bounds, session budget across an actual fork and pending-first bounded inspection.
+
+The ledger is a backend foundation, not a connected tool executor. Workflow MCP enablement remains rejected and discovery still refuses effectful methods. No third-party service, credential, tool execution or model call was introduced by these tests. MCP-3b/c still need frozen workflow capabilities, trusted credential capture, approvals, dispatch, cancellation and full CLI/TUI execution evidence.
+
+
+## MCP-2 bounded metadata discovery — 2026-12-15
+
+**913 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. A built-CLI smoke verifies help, disabled discovery with malformed project dotenv, and no registry/state requirement. The locked production dependency graph and discovery code also compile with actual **Rust 1.89.0**. Eight added tests cover JSON/SSE/paginated catalogs, missing/duplicate/drifting tools, unsupported versions/capabilities, callback rejection, auth error redaction, redirect refusal, deadlines, no effectful POST/retry, wire/frame/event/tool/schema bounds, offline HTTP/file-reference rejection and disabled discovery without project state. The original offline inspector and all historical engine/provider/context tests remain green.
+
+Protocol fixtures inject loopback HTTP into a private test client; production registration still requires HTTPS and verified rustls. No live third-party HTTPS/MCP service, real credential, model call or tool execution was used. GET subscriptions and remote DELETE cleanup are unsupported; local tasks are canceled. Workflow enablement and once/session/project server/tool grants across arguments remain MCP-3. See the [implemented discovery subset](75-mcp-capability-and-permission-design.md#mcp-2-delivery--explicit-metadata-discovery).
+
+
+## MCP-1 offline trust and action contracts — 2026-12-15
+
+**905 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Eight new tests cover explicit alias resolution and name-only credential metadata, duplicate/unsafe registrations, HTTPS/header/timeout/anchored-file bounds, project-only alias requests, typed argument/native serialization compatibility, duplicate/deep/tagged/nonfinite/oversized argument rejection, zero fake-endpoint connections during offline inspection/refused dispatch, and blocked workflow/child enablement. Existing context/history/provider tests pass with absent MCP/argument fields omitted. This slice does not resolve credentials, connect servers, execute tools or grant permission. SDK/schema candidates were checked against published manifests only; transitive build/transport/schema validation remains MCP-2. A built-CLI smoke resolved aliases with an unset credential and malformed project dotenv, created no project state, and rejected an unregistered alias without fallback.
+
+
+## GL-022 bounded literal project-content search — 2026-12-14
+
+**897 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Seven new tests cover literal/case-sensitive matching and exact CRLF lines/hash freshness, private/generated/symlink/outside exclusions, oversized/non-text/long-line omissions, result and escaped-JSON output bounds, scan byte/file bounds and cancellation, existing read policy without shell, invalid/ambiguous query modes, and query retention in host receipts without changing historical absent-field serialization. The final regression run includes default reads, excerpts/discovery, root/child execution, saved requests and all historical context formats. No live model/API call, index/cache or external search service was introduced.
+
+
+## GL-022 API-first continuation and bounded file excerpts — 2026-12-14
+
+**890 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Five added tests cover exact UTF-8/CRLF excerpt bytes and full-read compatibility, SHA-256 changes after edits, EOF/empty files, parser/line/output/file bounds, read-policy and project/symlink boundaries, directory/filter rejection and retention of requested ranges in host receipts. The final regression run also covers new child-packet guidance and the internal boxed action payload, historical memory formats, source guards and saved retries. Local 9B/27B experiments are recorded without quality acceptance; further local tuning is deferred by user decision. API models are the normal assumption, not factuality proof; no live API evaluation or automatic provider change was performed.
+
+
+## GL-022 selectable summarizer evaluation — 2026-12-14
+
+**9 focused benchmark tests pass**, one live Ollama test ignored; strict all-target Clippy and formatting pass. Two added tests cover exact installed-model lookup and invalid selector rejection, and alternate-model dispatch attribution across root/child and off/on cases through the real engine. Working/control calls stay on 9B while only compactor calls select 27B; reports retain model attribution and explicitly unknown separate loading duration. Existing collection, timeout, fallback, trace, token-coverage and credential-free observation checks pass. This is a test-only harness change; live 9B/27B comparison remains user-run, and summaries still require manual factual review.
+
+
+## GL-022 short bullet extraction trial — 2026-12-14
+
+**883 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Three added tests check plain bullet parsing/bounds, the task/source-only prompt without hashes or action chains, and historical root exact-quotation inspection/publication. Existing child history coverage now also reopens schema-8 candidates, including partial selections. Current root/child controller, source selection, receipt tampering, malformed-output fallback and exact retry/reopen checks pass with schemas 9/10. The live Qwen trial is pending: shape/provenance checks do not prove semantic accuracy or performance.
+
+
+## GL-022 exact quotation memory and host progress — 2026-12-14
+
+**880 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Five added tests cover exact quotation rejection (including foreign hashes, invented prose and unknown narrative fields), Unicode/whitespace fidelity, host wrapper outcomes, cutoff-scoped artifact registration, deterministic receipt tampering and unchanged checkpoints after unsupported narrative output. Historical root/child schemas 1–6 remain inspectable/reopenable; current integration tests use schemas 7/8 and verify selected receipts do not duplicate retained work. Live Qwen retention and performance remain unverified for prompt 3; run the documented opt-in comparison on the user machine. No default trigger or budget change.
+
+
+## GL-022 live-probe recovery and partial-history contract — 2026-12-14
+
+**875 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Six new tests cover root recovery from rejected artifact/finish batches using actual registration state, bounded premature finish with prior-attempt artifacts excluded, child batch rejection without repeated reads or phantom draft registration, optional empty question lists with explicit selected-history scope, and inspection/publication/reopening of all four historical memory candidate formats. Existing missing-artifact detector/routing tests now exercise bounded recovery before the same detector is invoked once. Feedback-size assertions account for the added host state while still rejecting full prompt repetition and undeclared tool advertising.
+
+New memory generation records prompt version 2 in root/child candidate schema 5/6. Historical schemas 1–4 retain exact legacy prompts, packets, validation and wrappers; unknown versions fail explicitly. The strict single-action parser, current benchmark request budget, source/permission checks and checkpoint versions are unchanged. Rejected actions have no effects. These are scripted host-behavior checks; live Qwen obedience and semantic retention are not established by them.
+
+The first user-machine traces showed correct facts inside rejected combined actions, root false registration claims after repair, and child rereads after rejection. Input sizes stayed below 4,000 tokens against an observed 32,768-token window. A fresh [local Qwen comparison](73-context-compaction-evaluation.md#first-live-probe-and-recovery-changes--2026-12-14) remains necessary after these changes; the cloud still has no live model service.
+
+## GL-022 local Qwen compaction evaluation harness — 2026-12-14
+
+**869 ordinary tests pass**, seventeen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Exact ignored-test discovery and local documentation link targets were checked. Seven new ordinary tests exercise loopback endpoint validation, credential-free/redirect-refusing observations, the production-engine root/read-agent on/off matrix with native reads and declared-context accounting, complete traces outside source roots, exact source/read checks, activation/fallback distinction, retained provider-error evidence, drained timeout accounting, atomic report replacement and qualified pair/token deltas. Providers are scripted or local stub HTTP servers.
+
+The new ignored `context_benchmark::local_compaction_comparison` test performs actual installed `qwen3.5:9b` inference only when explicitly selected. It creates fresh disposable projects and atomically saves partial/final reports, exact traces, activation/candidate proofs, all-purpose accounting and serving observations. A passing collection test is not a semantic-quality or performance verdict. The cloud workspace's `localhost:11434/api/version` refused connection; no live Qwen inference was performed here. Follow the [run and interpretation guide](73-context-compaction-evaluation.md) on the user's Ollama machine. Compaction defaults remain disabled pending live assessment.
+
+## GL-022 bounded eligible-prefix selection — 2026-12-14
+
+**862 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Five added tests cover large root candidate publication/reopen and changed/empty/full/split selection rejection, paired child retained/prepared projections with untouched sibling/tail, exact Unicode/escaping/goal overhead and historical packet bytes, no inference when the first complete exchange exceeds the bound, and rejection of citations into unselected tool results. Sources are synthetic closed exchanges and inference is scripted; no live model quality or token-saving claim is made.
+
+Only partial selections use new candidate schema 3/4. Full-fit candidates keep schema 1/2 and their original serialized packet; checkpoint versions stay 15/16. The exact 64 KiB prepared-message limit, protected gaps/tail, source proofs, existing controllers and active-depth-one limit remain enforced. Local Qwen 9b root/read-agent evaluation is the next gate before defaults.
+
+## GL-022 opt-in read-agent controller — 2026-12-14
+
+**857 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Nine new tests cover independent positive thresholds and legacy root serialization, on/off execution with four native reads per child and preserved literal constraints, concurrent sibling compaction/call identity and cross-actor rejection, invalid-memory fallback once, exact retry after reopen without repeating memory/tools, local Stop with sibling progress retained, global Stop and external source drift during generation, literal guidance before the next dispatch, independent sequential stages and publication rollback/resume.
+
+Inference uses scripted providers only. The fixtures establish host behavior, not live model quality, latency, tokenizer occupancy or cost improvements. Child compaction requires explicit `context_compaction.child_trigger_bytes`; default configuration makes no child compactor request. It uses existing summarizer routing, reviewer slots, session budgets, cancellation, traces and version-16 child-save transactions. Private writers, frozen reports and host stages remain excluded; active depth stays one. Bounded eligible-prefix selection is implemented below; local Qwen 9b quality/settings evaluation remains open.
+
+## GL-022 scoped read-agent projection checkpoints — 2026-12-14
+
+**848 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Eight new tests exercise read-only generation and exact retained/phase-prepared reconstruction, tampered actor/body/source references, sibling and stage isolation, queued guidance and renewed-run rejection, sent-input protection, archive/reset on stage advance, removal/reuse/version guards, phase changes and retained responses after reopen, atomic rollback, the independent manager slot and completed-group verification handoff. Fixtures use synthetic closed exchanges and scripted providers; no live inference or semantic-quality claim is made.
+
+Child candidates use schema 2; linked supervisor checkpoints use version 16 while legacy state keeps its original shape/version. Child activation remains disabled: live scope/cancellation admission and an opt-in execution controller remain the next slice. Private writers, frozen reports and host stages remain excluded from child generation.
+
+## GL-022 child context provenance — 2026-12-14
+
+**840 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help and local documentation link targets were checked. Seven added tests cover sibling and stage isolation, exact phase input/dispatch identity, protected questions/replies and queued guidance, failed-request retry identity across runs, frozen review members, source tampering, reopen and root-memory rejection. Tests use scripted providers and native project reads, with no live model inference. Child compaction remains disabled.
+
+## GL-022 opt-in root context controller — 2026-12-13
+
+**833 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. Eight new tests cover absent/invalid/positive configuration and legacy serialization, on/off real-engine execution with protected literal inputs and four native reads, safe one-attempt fallback plus exact saved retry, Stop/source drift during preparation with a readable main preview, actual accepted manager guidance arriving during the compactor call, byte-guard relief followed by an honest depth-one pause, protected-only overflow without inference, and publication failures both before and after the link commit. Resume preserves the actual saved boundary and does not repeat completed tools or compactor inference.
+
+The scripted comparison records five coding calls in both modes and one extra compactor call when enabled; the selected coding input is 22,828 bytes before versus 18,422 after. All request-message bytes, including compactor input, total 89,540 off versus 86,889 on. These are deterministic fixture bytes/behavior, not live quality, latency, tokenizer occupancy or billing evidence. The [sanitized record](benchmarks/root-context-scripted-2026-12-13.json) retains scope and source-log digest. No live model inference is used.
+
+Root control is disabled unless `context_compaction.root_trigger_bytes` is configured, operates only at a fresh request boundary and preserves existing byte/budget/ownership/permission guards. Failed provider requests and retained responses bypass it. Child compaction, bounded selection for source packets over 64 KiB, repeated active depth and a default automatic policy remain open. See [configuration and limits](72-context-measurement-and-compaction.md#opt-in-root-controller--2026-12-13).
+
+## GL-022 bounded memory and versioned projection checkpoints — 2026-12-13
+
+**825 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help exposes read-only generation and local inspection. Twelve new memory tests cover strict JSON/UTF-8/list/citation bounds, exact protected prefix/tail preservation, read-only generation and captured summary-profile routing, shared budget refusal and failed archives, original-to-compactor-input/output provenance, missing/corrupt sources, unsupported/unlinked checkpoint states, fingerprint drift, atomic link/checkpoint publication, reopening with exact retry input, retained-response completion without inference, and rejection of dispatched requests despite cooldown updates, renewed checkpoint IDs or later advisory plans. The existing background-attention regression now also covers the compactor purpose, preserving workflow failure/status independently of candidate errors. No live model inference is used.
+
+Generation preserves the coding slot/frame; bounded failure diagnostics remain in technical history and exact outputs remain in traces. Only deterministic owner-held fixtures activate version-15 frames. Legacy frames retain their previous serialization and versions. No user activation control, automatic policy, repeated active compaction or child compaction is enabled. See [commands, bounds and linkage](72-context-measurement-and-compaction.md#bounded-memory-and-versioned-linkage--2026-12-13).
+
+## GL-022 root advisory eligibility and source provenance — 2026-12-13
+
+**813 ordinary tests pass**, sixteen opt-in cases ignored (`--test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. CLI help exposes `context-plan`. Six new tests exercise the real root loop plus pure range policy: exact source/digest reconstruction after reopening, unchanged model request count/body, dump links, fork-cutoff visibility and exact-event refusal, host-labelled closed tool exchanges, recent-tail/human-gap preservation, context mutation/restored-state protection, all unsafe boundary variants, indivisible repair chains, protected artifact drafts, malformed coverage/missing source refusal, failed-publication atomicity and stale-owner rejection. No live model inference is used.
+
+New-request advisory records reuse the existing execution capability and trace blobs. Pending guidance yields no candidates; retry/retained-response paths bypass publication. Plans remain diagnostic history, never active memory, permission, verification or executable continuations. Original checkpoint formats and requests remain unchanged. See [inspection and remaining scope](72-context-measurement-and-compaction.md#root-advisory-planner--2026-12-13).
+
+## GL-022 observation-only context measurements — 2026-12-13
+
+**807 ordinary tests pass**, sixteen opt-in cases ignored (`cargo test --locked --offline -- --test-threads=1`); strict all-target Clippy, formatting and locked offline build pass. New tests cover exact Unicode message serialization/digests, role bytes plus array overhead, absent/invalid capacity metadata, checked output reserve arithmetic, unknown estimates, historical metadata and calls, actual routed transport capacity, trace reconstruction, preserved original estimates after provider usage normalization and matching saved-retry digests. Existing child phase guidance, budget, cancellation, recovery and UI readers remain covered. No live model inference or new catalog/tokenizer request is used.
+
+An earlier overlapping rebuild invalidated the running suite's subprocess executable, causing four spawn errors; the final serial suite above ran without replacing its executable and passed all four cases. No runtime cleanup or ownership rule was relaxed. Context measurements are informational: messages, retries, byte guards and budget policy are unchanged; automatic compaction remains disabled. See [configuration/reporting](18-token-usage-and-pricing.md#prepared-context-measurements-gl-022) and [the next planner gate](72-context-measurement-and-compaction.md).
+
+## GL-022 role/workflow/child provider routing — 2026-12-13
+
+Routing acceptance covers four role defaults, workflow/step/task overrides, nested stage resets, frozen reviewers, explicit model inheritance, manager/summary snapshots, startup credential isolation over real loopback HTTP, actual usage attribution, exact retries, configuration drift and mid-run route edits. No live model inference is used.
+
+The serial full suite passed **803 ordinary tests**, sixteen opt-in cases ignored, before final fixture/metadata refinements. Against the final files, the serial suite passed **802 tests** with one existing sandbox pipeline cleanup failure (`cancellation_and_shared_deadline_reap_the_entire_pipeline`); that exact test passed on immediate isolated rerun. The failure reported unconfirmed cleanup and retained quarantine; its runtime policy was not relaxed. Keep this intermittent cleanup result visible rather than describing the final full run as entirely green. Strict all-target Clippy, formatting and locked offline build pass.
+
+The short cooldown fixture constructs its worker before starting its observation window. Child-guidance coverage waits for sibling checkpoint retention before queuing guidance. The successful manager-response fixture is separate from cancellation coverage. These synchronization changes do not alter production retry, cancellation or approval semantics. See [routing configuration and precedence](71-provider-routing-plan.md#routing-configuration-and-precedence).
+
+## GL-022 named project provider profiles — 2026-12-13
+
+**793 ordinary tests pass** (`--test-threads=2`), sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. New configuration tests cover effective selected settings, independent defaults, legacy serialization without new fields, default selection, unknown/empty selections, explicit endpoint/auth/key-variable requirements, invalid inactive profiles and reserved names. Loopback HTTP checks exercise selected-profile model listing, bearer/keyless behavior and safe profile display without live inference. A saved-child regression changes only the selected name between identical endpoint/model profiles, then changes endpoint/settings or returns to default: each continuation is refused before dispatch, while restoring the original config resumes normally. Existing model-role, pricing, budget, manager, child and recovery tests remain passing.
+
+The resolver feeds the existing effective provider field; no per-role routing, live profile switching, automatic fallback, new checkpoint schema or key persistence is introduced. CLI model listing/info and TUI provider details identify the active profile. See [the configuration contract](71-provider-routing-plan.md) and [the Ollama example](66-ollama.md).
+
+## GL-022 transport-owned dispatch accounting — 2026-12-12
+
+**789 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. A prepared-dispatch regression supplies a different transport from the engine default with the same model name, a distinct endpoint, conflicting configured rates and opposing service tiers. Usage records the actual transport origin/metadata, standard-tier costs remain available only for standard priced requests, priority costs remain unknown, and an unpriced transport never borrows default rates. Reported token counts remain intact. The default engine transport is deliberately not scripted while the selected transport is scripted, proving discovery/test behavior follows the selected transport. Existing tier coverage now configures the transport that actually sends the request. No inference or external catalog call is used. Named-provider configuration is still pending; see [the delivery plan](71-provider-routing-plan.md).
+
+## GL-022 phase-guided child integration — 2026-12-12
+
+**788 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Request projection checks reader/writer/tool-free profiles, saved-draft versus unprocessed-response phases, deterministic input and unchanged literal human messages. Scripted engine acceptance rejects combined fenced artifact/finish, preserves the exact failure, registers a Markdown/code-fence report, pauses on a provider failure and reopens with the identical prepared completion input. Budget checks include host guidance bytes. Nested read/synthesis tests assert canonical current-stage registration guidance after every stage reset and completion guidance only after accepted registration. Existing ask_user/reply, private-writer isolation and recovery tests remain passing.
+
+Only the cloned host context packet gains phase guidance; stored source messages are unchanged and exact prepared requests flow through existing trace/usage recording. The runner now shares the production projection. Historical local results used a trailing phase message; no claim is made that the production delivery variation has already been tested against live Qwen. Parser/permissions and draft/finish semantics are unchanged.
+
+## GL-022 repeated local protocol comparison reviewed — 2026-12-12
+
+Reviewed all nine results in the user-run three-repetition qwen3.5:9b report: every candidate completed in each repetition and performed one fixture read. Current YAML had one combined-action rejection in each run (12 total dispatches); phase-guided YAML had none (9); terminal JSON had none (6). Every report correctly proposes `<=` and states tests were not run; bold labels explain JSON's exact-string metric. Results, timings, evidence digest and experimental limits are recorded in [the comparison document](70-report-protocol-comparison.md). This is live model evidence on one fixed task, separate from offline tests. Phase-guided YAML integration/engine acceptance is next; production remains unchanged. This update changes documentation only.
+
+## GL-022 first user-run protocol smoke review — 2026-12-12
+
+**786 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy and formatting pass.
+
+The user supplied one complete local qwen3.5:9b comparison: all three candidates completed and read the fixture once. CurrentYaml needed four requests with one rejected combined artifact/finish; PhasedYaml needed three without rejection; JsonReport needed two without rejection. All reports correctly propose `<=` and retain the tests-not-run uncertainty. JSON bolded audit labels, explaining its false exact-string flag. A separate Markdown-label metric now preserves that distinction; exact historical flags are unchanged. Regression coverage rejects missing/wrong label values. The [comparison document](70-report-protocol-comparison.md) records timings, evidence digest and experimental confounds; one run is not a reliability benchmark. Production behavior is unchanged.
+
+## GL-022 report/completion experiment — 2026-12-12
+
+**785 ordinary tests pass**, sixteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Three new offline tests check strict candidate parsing/completion semantics and a loopback HTTP repair sequence retaining original failed output, exact validation error, next-request feedback and simulated read evidence. The opt-in inference comparison is compiled but not run against a live model: this cloud machine has no local Ollama listener. Production behavior is unchanged; model/protocol selection remains open. See [the comparison plan and run instructions](70-report-protocol-comparison.md).
+
+## GL-022 canonical nested stage/output — 2026-12-12
+
+The final full suite passes: **782 ordinary tests**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Scripted nested-child coverage asserts the canonical packet output on repeated read and tool-free synthesis stages, the current stage identity, and a separate parent export mapping. Deep/single-stage nesting uses the original definition name rather than the final mapped export. Existing artifact selection, model selection, independent sibling evidence, saved provenance, continuation and namespace checks remain covered. A follow-up focused check verifies rejected finish/wrong-output actions name the canonical local output without advertising mapped or parent exports; no draft is registered. Legacy alias acceptance remains intact. No live model-quality improvement is claimed.
+
+Saved model requests are not rewritten. Newly resolved prompt changes still pass through the existing continuation fingerprint checks; this is not a checkpoint migration or a bypass for changed definitions.
+
+## GL-022 child-scoped repair diagnostics — 2026-12-12
+
+**782 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass.
+
+Unit coverage checks read-only/private-writer/tool-free profiles, including a tool-free stage with a writer flag: model-facing diagnostics still expose no tools. Enabled read/write action-name mistakes get only their permitted syntax example; forbidden shell/write examples and the root action/tool catalogs are not advertised. The original parser error text is unchanged, including through an anyhow context.
+
+A scripted engine regression rejects an invented `listdir`, retains its exact output and original parser error, supplies read-only feedback in the next prepared request, then completes through one real native read and separate artifact/finish actions. Only the valid read reaches tool dispatch; no parser intent recovery or capability expansion is added. Existing tool-free rejection, repair, writer/workspace and forbidden-action tests remain covered. This is scripted protocol validation, not a live model quality benchmark.
+
+The first parallel full run hit the pre-existing pipeline cleanup assertion; the isolated cancellation/deadline case and subsequent full suite passed on rerun. No sandbox code or cleanup deadline was changed for this patch.
+
+## Conversation details and local-model trace review — 2026-12-12
+
+**779 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass.
+
+The new visible details button reuses the scoped child transcript and opens a bounded read-only reader from chat or activity evidence. Tests cover original system/message evidence appearing only in the explicit reader, preserved draft/scroll on Esc, and no new provider/tool work or appended history. Per-dispatch input expansion preserves original message order and reports unavailable payloads. A scripted repeated-artifact+finish failure verifies that three exact requests retain increasing assistant/error context, while sibling report content remains excluded. Existing cross-attempt, missing/corrupt trace, export-bound and permission tests remain in the full suite. Analysis of the uploaded local run is recorded separately in [the protocol review](68-local-model-protocol-review.md); no live model quality benchmark is claimed.
+
+## GL-037 screenshot feedback follow-up — 2026-12-12
+
+**778 ordinary tests pass**, fifteen opt-in cases ignored. Scripted acceptance reproduces two paused agents, six requested reads, known read results/failure and six distinct rejected responses. It verifies the displayed counters do not equate protocol errors with failed tools. Enter from Inbox reaches the correctly addressed guidance chat without inventing a question, starts at its latest pause reason, retains a draft on Esc and returns to the same request. Opening/navigating appends no history and starts no provider/tool worker.
+
+Right makes an agent’s boxed records the activity root; Enter materializes its exact response and keeps it pinned through polling without globally enabling raw events. Left/Esc restore the previous level. Tab tests check a red pending count, shared tab styling and the originating tab restored through the details Back stack. The existing permission priority, stale drafts/requests, literal paste, scoped replies, clipboard failures and workspace guards remain covered. Actual Ratatui captures cover status cards, named agents, Inbox, paused-agent chats and boxed activity at 80×24, 120×40 and 40×14. No live model inference is claimed. Manual acceptance and merge remain open.
+
+
+## GL-037 completed UX implementation — 2026-12-12
+
+The full pass is implemented on `feat/ollama-local-test-kit`, unmerged. **775 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy and formatting pass. Actual Ratatui captures cover Inbox, grouped/expanded progress, typed rejected responses, current question/history/code-copy modals and initial attention focus at narrow/wide sizes. No real model inference was used for this pass.
+
+Inbox tests cover this-session/project scope, manager clarification resolution, stable identity after expiry, explicit unknown other-process permissions, and selecting a second queued live prompt without deciding either. Interleaved child stages retain every source event and exact read-only inspection. Message regression tests cover sibling isolation, prior saved replies, long question scrolling, code selection, literal drafts, dismissal and stale-send refusal. Explicit-code extraction and exact private-file export never execute commands or append a reply. Existing clipboard failure/timeouts, held-click expiry, permission precedence and multiline editor checks remain passing. The 40×14 reply modal uses compact controls to retain question-reading space.
+
+Project Inbox is bounded to 128 sessions with truncation stated; other-process live permission counts remain unknown. Chat previews retain nine exchanges/64 KiB with full dump access. No new scheduler, authorization, schema migration or tool replay is introduced. User acceptance and merge remain separate.
+
+
+## GL-037 pending-answer notifications and conversation modal — 2026-12-11
+
+**766 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. Expanded synthetic acceptance observes a pending question while the owner is live, verifies a human decision cannot be bypassed by its notification, and checks notification deduplication without focus capture. The attention footer exposes direct Answer question; opening a waiting child skips the intermediate report reader and opens the modal. Help/Esc return without sending; Esc from modal actions dismisses it and preserves the draft/history/pending count; 4 reopens the same question with the draft. The existing verbatim-copy, literal-paste storage and stale-send guards remain covered.
+
+Two pending child questions count independently without rebinding a captured draft; saving one reply removes only that unanswered entry, closing the active continuation removes retained historical questions from notifications, and switching to a missing session clears the old count. PgDown reaches the long question's final line with a separate draft, including a 40×14 rendering check. Updated actual 80×24/120×40 captures show the modal. These checks use real saved child state with a fake worker, no API or desktop clipboard calls. The new read-only notification projection caches current-session snapshots by data revision and revalidates the original question identity before opening; it creates no execution authority. No general Inbox or cross-project notification coverage is claimed.
+
+## GL-037 child-input attention navigation — 2026-12-11
+
+**766 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting and locked offline build pass. The question/reply regression now reproduces a blocked child-input checkpoint with the attention/diagnostic More menu open. It asserts a direct Reviewers footer action in place of generic saved-work continuation, finds Reviewers in the diagnostic menu, uses its displayed uppercase B shortcut, clears the covering diagnostic and reaches the saved child question/reply controls without adding history or starting a worker. The existing full-question/copy/stale-draft assertions then run unchanged. The shared exact host blocker text classifies this presentation; it grants no authority or automatic dispatch. Displayed More-menu character actions now resolve from that menu's actual action set, after decision-layer input priority. No new test project or model inference is required to exercise the route.
+
+## GL-037 first question-reader and recovery slice — 2026-12-11
+
+**766 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting, diff whitespace and locked offline build pass. New scripted child acceptance retains the complete rejected model output plus a separate exact validation error, delivers concise feedback without the child system prompt, repairs the response and completes without dispatching a rejected tool. The parent records its exact validation error independently of bounded corrective feedback too. Existing productive-turn/repair limits remain unchanged.
+
+Expanded TUI acceptance renders the actual full question reader and reply draft at 80×24/120×40, checks readable command text and role headers, scrolls to the final question line with PgDown without changing the draft, and copies the original question body beyond the viewport without metadata. The existing test continues through literal reply storage, a stale new question refusing send while retaining its draft, and no workflow instruction/permission side effect. Text captures are [retained here](screenshots/README.md#gl-037-child-questionreply-reader--2026-12-11). No clipboard desktop state or real model inference is needed. This is partial GL-037 delivery: Inbox, grouping and the remaining focus/event/copy controls are not claimed complete.
+
+## Keyless Ollama transport and manual GL-021 kit — 2026-12-11
+
+**765 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting, diff whitespace and locked offline build pass. New loopback HTTP coverage checks model listing, chat replies, SSE output/usage and missing-model diagnostics with Ollama-shaped responses. An environment sentinel key is present but keyless construction neither captures it nor sends Authorization. Optional reasoning effort is forwarded; existing default bearer serialization is unchanged. Configuration acceptance refuses missing/default endpoints, URL credentials/query/fragment, non-HTTP schemes, empty effort and unknown auth modes.
+
+The prepared disposable project uses `qwen3.5:9b`, local `/v1`, native read/write asks and denied shell/web. Both entry workflows validate with the built binary. The actual CLI lists a loopback model from the generated configuration without an auth header or inference; preparation refuses an existing destination without modifying it. The Python fixture has six test methods: initially one passes and five fail (four invalid-input subtests); an independent reference calculation passes all six. This verifies the fixture specification, not an LLM-produced fix. The walkthrough exercises gates/questions and independent private proposals/imports/drift in separate fresh directories. No live Ollama inference was performed: the user's localhost is not the cloud workspace. Run the supplied walkthrough on the host serving Ollama.
+
 ## GL-021 final integration acceptance — 2026-12-11
 
 **763 ordinary tests pass**, fifteen opt-in cases ignored; strict all-target Clippy, formatting, diff whitespace, locked offline build and CLI help pass. The additional test executes the checked-in `gl021-propose` writer example with scripted responses: no requests before private binding, independent copies, unchanged live source after child completion, competing-proposal refusal, explicit chosen import, durable journal status and no import-time inference. The command acceptance test also guards against a false claim that no child tests ran when static command stages are present.

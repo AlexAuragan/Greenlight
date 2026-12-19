@@ -16,12 +16,15 @@ Use these documents for current behavior. The [indexed backlog](../TODO.md) trac
 | Reusable nested review-only workflow imports | [Nested review workflows](61-nested-review-workflows.md) |
 | Sequential review chains and parent return | [Sequential review subworkflows](62-sequential-review-workflows.md) |
 | Model role defaults and session dispatch budgets | [Roles and budgets](52-model-roles-and-session-budgets.md) |
+| Provider profiles, role routing and pinned retry identity | [Provider routing](71-provider-routing-plan.md) |
 | Optional combined native diffs by step/attempt | [Grouped review](51-grouped-native-edit-review.md) |
 | Diff hunks and verification evidence exports | [Diff review and evidence](50-diff-hunks-and-verification-evidence.md) |
 | Artifact comments and human version editing | [Artifact review](49-artifact-review.md) |
 | Read-only inspection pipelines | [Runtime guide](48-safe-inspection-pipelines.md) · [Design](47-safe-inspection-pipeline-design.md) |
 | Automatic project inspection and exact-command fallback | [Inspection permissions](46-project-inspection-permissions.md) |
-| Project-only file reads, directory listing and path filtering | [Native file discovery](36-native-file-discovery.md) |
+| Project-only reads, excerpts, content search and directory filtering | [Native file discovery](36-native-file-discovery.md) · [Bounded retrieval](74-bounded-code-retrieval.md) |
+| MCP configuration, discovery, approvals and recovery | [Supported capability and permission contract](75-mcp-capability-and-permission-design.md) |
+| MCP browser/HTTPS acceptance and reproducible test kit | [Integration evidence](76-mcp-integration-acceptance.md) · [Browser smoke kit](../examples/mcp4/README.md) |
 | Explicit user reruns of historical tool calls | [Tool reruns](37-tool-reruns.md) |
 | Saved exact requests across app restarts | [Provider continuations](38-provider-continuations.md) |
 | Rate limits, provider errors and explicit retry | [Provider recovery](19-provider-failures.md) |
@@ -56,6 +59,9 @@ Use these documents for current behavior. The [indexed backlog](../TODO.md) trac
 
 ## Decisions, future work and validation
 
+- [Context measurement and compaction](72-context-measurement-and-compaction.md): typed eligibility, bounded memory/prefix selection, root/read-agent opt-in controllers and exact checkpoint provenance.
+- [Local Qwen compaction evaluation](73-context-compaction-evaluation.md): reproducible on/off cells, exact traces, serving observations, qualified metrics and manual live-quality gate.
+
 - [Executable read agents](64-executable-read-agents.md): explicit child profile, native read authority, addressed permissions, saved action conversations and parent artifact return.
 - [GL-021 completion checklist](63-gl021-completion-plan.md): completed slices, remaining work packages, acceptance criteria and an explicit proposed scope cut.
 - [Settled decisions](16-decision-log.md): rationale and current boundaries, including explicit deferred work.
@@ -68,3 +74,9 @@ Use these documents for current behavior. The [indexed backlog](../TODO.md) trac
 - [Manual smoke tests](17-smoke-test.md): acceptance scenarios for real terminals and disposable projects.
 
 Files under [prompts](prompts/) are compiled runtime resources, not disposable planning documents. Changes there can alter model behavior and require the protocol/manager checks. Numbering gaps are intentional; surviving files retain stable paths.
+
+- [Local Ollama setup and compatibility](66-ollama.md) — keyless local models and the prepared GL-021 test kit.
+
+- [GL-037 UX/UI proposal](67-child-workspace-ux-plan.md) — semantic activity, Inbox, message bubbles, copying and focus cleanup; see the explicit partial-delivery status.
+
+- [Chat-first interaction and frontend/backend boundary](69-chat-first-ui-boundary.md) — GL-038 architecture audit/test seam and the deferred GL-039 product direction; the current GL-037 pass is accepted for now and remains unmerged.

@@ -8,11 +8,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+pub(crate) const INPUT_CHANGED:&str="Workspace, workflow or recorded inputs changed since this request. Saved messages retained; start a fresh attempt instead.";
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub enum Frame {
     #[default]
     None,
     Coding {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        projection: Option<String>,
         messages: Vec<Value>,
         response: Option<(String, i64)>,
     },
@@ -93,11 +97,20 @@ impl Store {
     pub fn save_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
         let blob = crate::conversation_dump::save_message(self, &serde_json::to_value(cp)?)?;
         let grouped = matches!(&cp.frame, Frame::ParallelReview { .. });
-        let tx = if grouped && self.db.is_autocommit() {
+        let projected = matches!(
+            &cp.frame,
+            Frame::Coding {
+                projection: Some(_),
+                ..
+            }
+        );
+        let tx = if (grouped || projected) && self.db.is_autocommit() {
             Some(self.db.unchecked_transaction()?)
         } else {
             None
         };
+        self.link_context_projection(s, cp)?;
+        self.link_child_projections(s, cp)?;
         self.event(
             s,
             Some(&cp.step),
@@ -231,6 +244,13 @@ impl Engine {
                 }
             }
         }
+        if !self.cfg.provider_roles.is_empty()
+            || !crate::provider_routes::snapshot(&workflow.steps)
+                .profiles
+                .is_empty()
+        {
+            bytes.extend_from_slice(&serde_json::to_vec(&self.cfg.original_provider)?);
+        }
         let plans: Vec<_> = definitions
             .iter()
             .filter_map(|step| step.review.as_ref())
@@ -254,7 +274,12 @@ impl Engine {
     ) -> Result<()> {
         self.store.ensure_no_pending_writes()?;
         crate::sandbox_job::ensure_clean(&self.store.directory_fd)?;
+        let projection = match &*self.frame.borrow() {
+            Frame::Coding { projection, .. } => projection.clone(),
+            _ => None,
+        };
         *self.frame.borrow_mut() = Frame::Coding {
+            projection,
             messages: messages.to_vec(),
             response,
         };
@@ -293,7 +318,9 @@ impl Engine {
             // Older binaries must refuse new execution frames instead of
             // replaying them with obsolete continuation semantics.
             schema_version: if purpose == "parallel-review" {
-                if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().is_some_and(|state| state.writer)))
+                if crate::context_child_projection::has_links(&frame) {
+                    16
+                } else if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().is_some_and(|state| state.writer)))
                 {
                     14
                 } else if matches!(&frame, Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().and_then(|agent| agent.source.as_ref()).is_some_and(|source| source.steps.iter().any(|stage| stage.review.is_some()))))
@@ -326,6 +353,14 @@ impl Engine {
                 } else {
                     4
                 }
+            } else if matches!(
+                &frame,
+                Frame::Coding {
+                    projection: Some(_),
+                    ..
+                }
+            ) {
+                15
             } else if purpose == "coding"
                 && matches!(
                     &frame,
@@ -357,9 +392,20 @@ impl Engine {
         Ok(Some(cp))
     }
     pub(crate) fn validate_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
-        if !matches!(cp.schema_version, 1..=14) {
+        if !matches!(cp.schema_version, 1..=16) {
             bail!("Unsupported saved continuation version; checkpoint retained");
         }
+        if let Some((id, _)) = self.store.validate_projected_checkpoint(s, cp)? {
+            if !self.store.history(s)?.iter().any(|e| {
+                e.2 == "context.projection-linked"
+                    && serde_json::from_str::<Value>(&e.3)
+                        .ok()
+                        .is_some_and(|v| v["blob"] == id)
+            }) {
+                bail!("Projected checkpoint has no committed activation link");
+            }
+        }
+        self.store.validate_child_projections(s, cp, true)?;
         let current = self.store.session(&s.id)?;
         if current.active_branch != s.active_branch
             || current.current_step != s.current_step
@@ -386,7 +432,7 @@ impl Engine {
             || cp.step != s.current_step
             || cp.fingerprint != self.continuation_fingerprint(s)?
         {
-            bail!("Workspace, workflow or recorded inputs changed since this request. Saved messages retained; start a fresh attempt instead.");
+            bail!(INPUT_CHANGED);
         }
         if cp.purpose != "manager"
             && cp.attempt.as_deref()
@@ -404,7 +450,7 @@ impl Engine {
     pub(crate) fn validate_pending_retry(&self, s: &Session, purpose: &str) -> Result<()> {
         // Summaries have frozen evidence, no executable continuation, and must not
         // consume or validate an unrelated paused workflow request.
-        if purpose == "summarizer" {
+        if matches!(purpose, "summarizer" | crate::context_memory::PURPOSE) {
             return Ok(());
         }
         if let Some(cp) = self.store.pending_continuation(s, purpose == "manager")? {

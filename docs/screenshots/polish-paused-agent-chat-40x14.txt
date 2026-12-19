@@ -1,0 +1,14 @@
+╭ Conversation · Esc postpones ────────╮
+│Inbox / correctness agent / Conversat…│
+│[c] Copy code[w] Save te…  [h] Help   │
+│╭ Conversation · PgUp/PgDn scroll ───╮│
+││rejected action was executed.       ││
+││╰────────────────────               ││
+││                                    ││
+│╰────────────────────────────────────╯│
+│╭ [U] You · Draft ───────────────────╮│
+││not retry yet.                      ││
+│╰────────────────────────────────────╯│
+│ [Enter]  [C] Copy     [D]      [Esc] │
+│                                      │
+╰──────────────────────────────────────╯

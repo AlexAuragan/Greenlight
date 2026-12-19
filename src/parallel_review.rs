@@ -1,5 +1,8 @@
 //! Bounded report fan-out under the parent's exclusive project lease.
 //! Report-only reviewers receive frozen evidence; declared read/private-write agents use a constrained adapter.
+/// Host-authored blocker text shared with the attention presentation. Display
+/// classification grants no execution authority; opening a child still revalidates.
+pub(crate) const INPUT_PENDING: &str = "Child input is pending. Open More → Reviewers: [r] replies to a question; [t] continues a child with a saved reply.";
 use crate::{
     config::{LoadedWorkflow, Step},
     continuation::Frame,
@@ -34,6 +37,8 @@ pub struct Child {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<crate::child_agent::Spec>,
     pub id: String,
@@ -118,6 +123,8 @@ pub(crate) fn safe_path(path: &str) -> bool {
 }
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct Job {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<crate::child_agent::State>,
     pub id: String,
@@ -356,9 +363,6 @@ impl Engine {
             .context("No active reviewer owner")?;
         let run = uuid::Uuid::new_v4().to_string();
         let local = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let mut provider = self.provider.clone();
-        provider.retry_cancel = local.clone();
-        provider.live = None;
         let profile = match job.agent.as_ref() {
             Some(state) if state.writer => "private-writer",
             Some(state) => match state.kind() {
@@ -413,6 +417,9 @@ impl Engine {
             None
         };
         let mut repairs = crate::agent_protocol::Repairs::default();
+        let mut provenance = crate::context_plan::Transcript::default();
+        provenance.observe(&job.messages)?;
+        let mut exchange_start = None;
         let mut active_step = job
             .agent
             .as_ref()
@@ -441,6 +448,9 @@ impl Engine {
                         None
                     };
                 repairs = Default::default();
+                provenance = Default::default();
+                provenance.observe(&job.messages)?;
+                exchange_start = None;
                 active_step = next_step;
             }
             if self.provider.retry_cancel.load(Ordering::SeqCst) || !context.is_live() {
@@ -448,19 +458,29 @@ impl Engine {
                     crate::provider_failure::Kind::Cancelled
                 ));
             }
+            let child_run = ChildRun {
+                context: context.clone(),
+                stop: local.clone(),
+                owner: &owner.token,
+                run: &run,
+                started: started_event,
+            };
             if job.agent.as_ref().is_some_and(|state| {
                 matches!(
                     state.kind(),
                     crate::child_agent::StageKind::Command | crate::child_agent::StageKind::Review
                 )
             }) {
-                let child_run = ChildRun {
-                    context: context.clone(),
-                    stop: local.clone(),
-                    owner: &owner.token,
-                    run: &run,
-                    started: started_event,
-                };
+                self.record_child_context(
+                    s,
+                    step,
+                    crate::context_child::Snapshot {
+                        job: &job,
+                        run: &child_run,
+                        transcript: &provenance,
+                        member: None,
+                    },
+                )?;
                 if job.agent.as_ref().unwrap().kind() == crate::child_agent::StageKind::Review {
                     self.child_review(s, step, parent_model, &mut job, child_run)
                         .await?;
@@ -509,6 +529,16 @@ impl Engine {
                 .is_some_and(|state| state.gate().is_some())
             {
                 self.validate_pending_retry(s, PURPOSE)?;
+                self.record_child_context(
+                    s,
+                    step,
+                    crate::context_child::Snapshot {
+                        job: &job,
+                        run: &child_run,
+                        transcript: &provenance,
+                        member: None,
+                    },
+                )?;
                 let (manifest, review) = self.store.prepare_child_gate(s, step, &job, &run)?;
                 let mut endpoint = self.tools.prompts.scoped(context.clone(), local.clone());
                 let mut wait = tokio::task::spawn_blocking(move || {
@@ -571,13 +601,68 @@ impl Engine {
             let report = if let Some(raw) = saved {
                 raw
             } else {
+                let mut provider = self.transport(job.provider_profile.as_deref())?;
+                provider.retry_cancel = local.clone();
+                provider.live = None;
+                let mut actor = self.record_child_context(
+                    s,
+                    step,
+                    crate::context_child::Snapshot {
+                        job: &job,
+                        run: &child_run,
+                        transcript: &provenance,
+                        member: None,
+                    },
+                )?;
+                match self
+                    .compact_child_boundary(s, step, parent_model, &mut job, &child_run, &actor)
+                    .await?
+                {
+                    crate::context_child_controller::Outcome::Original => {}
+                    crate::context_child_controller::Outcome::RefreshGuidance => {
+                        self.checkpoint_review_boundary(
+                            s,
+                            step,
+                            parent_model,
+                            &job.id,
+                            ReviewUpdate::None,
+                        )?;
+                        job = match &*self.frame.borrow() {
+                            Frame::ParallelReview { jobs, .. } => jobs
+                                .iter()
+                                .find(|saved| saved.id == job.id)
+                                .cloned()
+                                .context("Missing refreshed child")?,
+                            _ => bail!("Missing child supervisor"),
+                        };
+                        provenance.observe(&job.messages)?;
+                        continue;
+                    }
+                    crate::context_child_controller::Outcome::Applied => {
+                        provenance = Default::default();
+                        provenance.observe(&job.messages)?;
+                        actor = self.record_child_context(
+                            s,
+                            step,
+                            crate::context_child::Snapshot {
+                                job: &job,
+                                run: &child_run,
+                                transcript: &provenance,
+                                member: None,
+                            },
+                        )?;
+                    }
+                }
+                crate::child_agent::check_limit(&job, self.cfg.session.max_conversation_bytes)?;
+                let prepared = actor.prepare(&job.messages);
                 let call = self.dispatch_prepared_call(
                     s,
                     step,
                     PURPOSE,
                     &job.model,
                     crate::engine::ModelRequest {
-                        messages: &job.messages,
+                        actor: Some(&actor),
+                        messages: &prepared,
                         interaction: None,
                     },
                     &provider,
@@ -654,9 +739,22 @@ impl Engine {
                     json!({"job":job.id,"run":run,"response":report}),
                 )?;
             }
+            self.record_child_context(
+                s,
+                step,
+                crate::context_child::Snapshot {
+                    job: &job,
+                    run: &child_run,
+                    transcript: &provenance,
+                    member: None,
+                },
+            )?;
+            exchange_start.get_or_insert(job.messages.len());
             let action =
                 crate::child_agent::parse(&report, &job.output, job.agent.as_ref().unwrap());
             let valid = action.is_ok();
+            let closed_tool = matches!(&action, Ok(crate::child_agent::Action::Tool(_)));
+            let validation_error = action.as_ref().err().map(|error| format!("{error:#}"));
             let result = match action {
                 Ok(crate::child_agent::Action::AskUser(text)) => {
                     let question = crate::child_agent::Question {
@@ -675,6 +773,17 @@ impl Engine {
                         &job,
                         "parallel.child-question",
                         json!({"job":job.id,"run":run,"question":question,"attempt":owner.attempt}),
+                    )?;
+                    provenance.observe(&job.messages)?;
+                    self.record_child_context(
+                        s,
+                        step,
+                        crate::context_child::Snapshot {
+                            job: &job,
+                            run: &child_run,
+                            transcript: &provenance,
+                            member: None,
+                        },
                     )?;
                     return Ok(ReviewOutcome::WaitingForReply);
                 }
@@ -773,23 +882,30 @@ impl Engine {
                         },
                     );
                 }
-                Err(error) => format!(
-                    "Invalid child action: {error:#}. {}",
-                    job.agent.as_ref().unwrap().system()
+                Err(error) => crate::child_agent::repair_feedback(
+                    &error,
+                    job.agent.as_ref().unwrap(),
+                    &job.output,
                 ),
             };
             job.messages
                 .push(json!({"role":"assistant","content":report}));
             job.messages.push(json!({"role":"user","content":result}));
             job.agent.as_mut().unwrap().pending = None;
-            self.save_child_turn(
-                s,
-                step,
-                parent_model,
-                &job,
-                "parallel.child-turn",
-                json!({"job":job.id,"run":run,"result":result,"workspace":job.agent.as_ref().and_then(|state|state.workspace.as_ref())}),
-            )?;
+            if closed_tool {
+                provenance.complete(&job.messages, exchange_start.take().unwrap())?;
+            } else {
+                provenance.observe(&job.messages)?;
+                if valid {
+                    exchange_start = None;
+                }
+            }
+            let mut turn = json!({"job":job.id,"run":run,"result":result,"workspace":job.agent.as_ref().and_then(|state|state.workspace.as_ref())});
+            if let Some(error) = validation_error {
+                // History keeps the complete error even when model feedback is bounded.
+                turn["validation_error"] = json!(error);
+            }
+            self.save_child_turn(s, step, parent_model, &job, "parallel.child-turn", turn)?;
             if let Some(reason) = repairs.record(valid) {
                 bail!("{reason}");
             }
@@ -911,32 +1027,112 @@ impl Engine {
                 } else {
                     String::new()
                 };
-                let agent = task.agent.as_ref().map(|spec| crate::child_agent::State {
+                let inherited_profile = task
+                    .provider_profile
+                    .as_deref()
+                    .or(step.provider_profile.as_deref())
+                    .or(self.cfg.role_provider(PURPOSE));
+                let mut agent = task.agent.as_ref().map(|spec| crate::child_agent::State {
                     writer: spec.tools == ["read", "write"],
                     source: spec.resolved.clone(),
                     ..Default::default()
                 });
+                if let Some(source) = agent.as_mut().and_then(|state| state.source.as_mut()) {
+                    let routed = inherited_profile.is_some()
+                        || source
+                            .steps
+                            .iter()
+                            .any(|stage| stage.provider_profile.is_some());
+                    if routed {
+                        let base = inherited_profile
+                            .or(self.cfg.provider.profile_name.as_deref())
+                            .unwrap_or("default");
+                        for stage in &mut source.steps {
+                            let owns_route =
+                                stage.provider_profile.is_some() || task.provider_profile.is_some();
+                            let name = stage
+                                .provider_profile
+                                .get_or_insert_with(|| base.to_owned());
+                            if stage.model.is_none()
+                                && matches!(
+                                    stage.kind,
+                                    crate::child_agent::StageKind::Agent
+                                        | crate::child_agent::StageKind::ToolFreeAgent
+                                )
+                            {
+                                let model = self
+                                    .cfg
+                                    .model_roles
+                                    .verification
+                                    .as_ref()
+                                    .or(if owns_route {
+                                        None
+                                    } else {
+                                        step.model.as_ref()
+                                    })
+                                    .unwrap_or(&self.cfg.provider_config(Some(name))?.model);
+                                stage.model = Some(model.clone());
+                            }
+                        }
+                    }
+                }
+                let first = agent
+                    .as_ref()
+                    .and_then(|state| state.source.as_ref()?.steps.first());
+                let provider_profile = first
+                    .and_then(|stage| stage.provider_profile.clone())
+                    .or_else(|| inherited_profile.map(str::to_owned));
+                let routed_model = self.cfg.model_roles.verification.as_deref();
+                let job_model = task
+                    .model
+                    .clone()
+                    .or_else(|| first.and_then(|stage| stage.model.clone()))
+                    .or_else(|| routed_model.map(str::to_owned))
+                    .or_else(|| {
+                        if task.provider_profile.is_none() {
+                            step.model.clone()
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or(if provider_profile.is_some() {
+                        self.cfg
+                            .provider_config(provider_profile.as_deref())?
+                            .model
+                            .clone()
+                    } else {
+                        model.to_owned()
+                    });
                 let system = agent.as_ref().map_or(SYSTEM, |state| state.system());
                 let mut messages = vec![
                     json!({"role":"system","content":system}),
                     json!({"role":"user","content":json!({"review_job":task.id,"output":task.agent.as_ref().and_then(|agent| agent.resolved.as_ref()).filter(|source| !source.steps.is_empty()).map_or(task.output.as_str(), |source| source.output.as_str()),"child_workflow":task.agent.as_ref().and_then(|agent| agent.resolved.as_ref()).map(|source| json!({"workflow":source.workflow,"step":source.step,"output":source.output})),"goal":s.goal,"step":step.id,"task":task.prompt,"group_prompt":prompt,"project_instructions":instructions,"instructions":extra,"files":files,"artifacts":artifacts}).to_string()}),
                 ];
-                if let Some(definition) = agent
-                    .as_ref()
-                    .and_then(|state| state.source.as_ref()?.steps.first()?.definition.as_ref())
-                {
+                if let Some(state) = &agent {
                     let mut packet: Value = serde_json::from_str(
                         messages[1]["content"]
                             .as_str()
                             .context("Missing child packet")?,
                     )?;
-                    packet["child_workflow"]["definition"] = serde_json::to_value(definition)?;
+                    if state.kind() == crate::child_agent::StageKind::Agent {
+                        packet["read_excerpt_help"] =
+                            json!(crate::agent_protocol::READ_EXCERPT_HELP);
+                    }
+                    if let Some(definition) = state
+                        .source
+                        .as_ref()
+                        .and_then(|source| source.steps.first()?.definition.as_ref())
+                    {
+                        packet["child_workflow"]["definition"] = serde_json::to_value(definition)?;
+                    }
+                    state.describe_stage(&mut packet, &task.output);
                     messages[1]["content"] = packet.to_string().into();
                 }
                 if serde_json::to_vec(&messages)?.len() > self.cfg.session.max_conversation_bytes {
                     bail!("Review {} exceeds the conversation byte limit", task.id);
                 }
                 let job = Job {
+                    provider_profile,
                     agent,
                     id: task.id.clone(),
                     output: task.output.clone(),
@@ -956,14 +1152,7 @@ impl Engine {
                         }) {
                         "(host stage)".into()
                     } else {
-                        task.model.clone().unwrap_or_else(|| {
-                            self.cfg
-                                .model_roles
-                                .verification
-                                .as_deref()
-                                .unwrap_or(model)
-                                .into()
-                        })
+                        job_model
                     },
                     messages,
                     report: None,
@@ -1389,7 +1578,7 @@ impl crate::store::Store {
                     .context("Missing review snapshot reference")?,
             )?)?
         };
-        if !matches!(cp.schema_version, 3..=14)
+        if !matches!(cp.schema_version, 3..=14 | 16)
             || cp.session != selected.id
             || cp.branch != selected.active_branch
             || cp.purpose != PURPOSE
@@ -1397,6 +1586,7 @@ impl crate::store::Store {
         {
             bail!("Review snapshot identity mismatch");
         }
+        self.validate_child_projections(selected, &cp, true)?;
         let (start,end):(i64,Option<i64>)=self.db.query_row("SELECT start_event,end_event FROM step_attempts WHERE id=?1 AND session=?2 AND branch=?3",rusqlite::params![cp.attempt,cp.session,cp.branch],|r|Ok((r.get(0)?,r.get(1)?)))?;
         let owner = self.steering(selected)?;
         let mut stoppable = Vec::new();

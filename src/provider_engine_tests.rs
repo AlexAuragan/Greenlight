@@ -633,12 +633,12 @@ async fn priority_requests_keep_tokens_but_do_not_claim_standard_tier_costs() {
         let (_root, mut engine, s) = fixture(vec![response]);
         let metadata = serde_json::from_value(json!({"pricing":{"input_per_million":1.0,"cached_input_per_million":1.0,"output_per_million":2.0,"currency":"USD","source":"fixture standard catalog"}})).unwrap();
         engine
-            .cfg
             .provider
+            .cfg
             .model_metadata
             .insert("fixture".into(), metadata);
         if priority {
-            engine.cfg.provider.service_tier = Some("priority".into());
+            engine.provider.cfg.service_tier = Some("priority".into());
         }
         engine
             .model_call(&s, "work", "coding", "fixture", &[])
@@ -654,6 +654,82 @@ async fn priority_requests_keep_tokens_but_do_not_claim_standard_tier_costs() {
                 .iter()
                 .any(|note| note.contains("service_tier: priority")));
         }
+    }
+}
+
+#[tokio::test]
+async fn prepared_dispatch_accounts_for_its_transport_without_default_provider_leakage() {
+    for (priority, priced) in [(false, true), (true, true), (false, false)] {
+        let response = Completion::parse(200, r#"{"choices":[{"message":{"content":"done"}}],"usage":{"prompt_tokens":10,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens":2}}"#).unwrap();
+        let (_root, mut engine, s) = fixture(vec![response]);
+        let metadata: crate::usage::ModelMetadata = serde_json::from_value(json!({"pricing":{"input_per_million":2.0,"cached_input_per_million":1.0,"output_per_million":3.0,"currency":"USD","source":"selected transport fixture"}})).unwrap();
+        engine.cfg.provider.base_url = "https://default.invalid/v1".into();
+        engine.cfg.provider.service_tier = if priority {
+            None
+        } else {
+            Some("priority".into())
+        };
+        let mut default_metadata = metadata.clone();
+        default_metadata.pricing.as_mut().unwrap().input_per_million = Some(99.0);
+        engine
+            .cfg
+            .provider
+            .model_metadata
+            .insert("fixture".into(), default_metadata);
+        let mut transport = engine.provider.clone();
+        transport.cfg.base_url = "http://127.0.0.1:11434/v1".into();
+        transport.cfg.service_tier = if priority {
+            Some("priority".into())
+        } else {
+            None
+        };
+        transport.cfg.model_metadata.clear();
+        if priced {
+            transport
+                .cfg
+                .model_metadata
+                .insert("fixture".into(), metadata);
+        }
+        // The selected transport owns the test response; the default is unused.
+        engine.provider.script = None;
+        assert_eq!(
+            engine
+                .dispatch_prepared_call(
+                    &s,
+                    "work",
+                    "coding",
+                    "fixture",
+                    ModelRequest {
+                        actor: None,
+                        messages: &[],
+                        interaction: None
+                    },
+                    &transport
+                )
+                .await
+                .unwrap(),
+            "done"
+        );
+        let report = engine.store.usage_report(&s, Scope::Session).unwrap();
+        let call = &report.calls[0];
+        assert_eq!(call.provider, "http://127.0.0.1:11434");
+        assert_eq!(call.metadata.pricing.is_some(), priced);
+        if priced {
+            assert_eq!(
+                call.metadata.pricing.as_ref().unwrap().input_per_million,
+                Some(2.0)
+            );
+        }
+        assert_eq!(call.estimated_cost.is_some(), priced && !priority);
+        assert_eq!(
+            call.counts
+                .notes
+                .iter()
+                .any(|note| note.contains("service_tier: priority")),
+            priority
+        );
+        assert_eq!(call.counts.input.value, Some(10));
+        assert_eq!(call.counts.output.value, Some(2));
     }
 }
 

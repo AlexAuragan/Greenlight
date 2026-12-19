@@ -22,18 +22,23 @@ mod approval;
 mod artifact_review;
 mod attention;
 mod checkpoint;
+mod child_notifications;
 mod compose;
+mod conversation_details;
 mod details;
 mod editor;
 mod edits;
 mod exports;
 mod focus;
 mod help;
+mod inbox;
+mod location;
 #[cfg(test)]
 #[path = "tui_manager_tests.rs"]
 mod manager_tests;
 mod manager_ui;
 mod navigation;
+mod progress;
 mod reader;
 mod reading;
 #[cfg(test)]
@@ -154,6 +159,11 @@ struct App {
     artifact_diagnostic_key: Option<(String, String)>,
     details: details::Details,
     child_workspaces: workspaces::Workspaces,
+    questions: child_notifications::Questions,
+    location: location::Location,
+    progress: progress::Progress,
+    inbox: inbox::Inbox,
+    approval_queue: std::collections::VecDeque<ApprovalPrompt>,
     usage_line: String,
     usage_error: Option<String>,
     workspace: Option<crate::workspace_view::SessionWorkspace>,
@@ -254,6 +264,11 @@ impl App {
             diagnostic_key: None,
             artifact_diagnostic_key: None,
             details: details::Details::default(),
+            questions: Default::default(),
+            location: Default::default(),
+            progress: Default::default(),
+            inbox: Default::default(),
+            approval_queue: Default::default(),
             child_workspaces: workspaces::Workspaces::default(),
             usage_line: "Usage: no recorded model requests".into(),
             usage_error: None,
@@ -304,6 +319,15 @@ impl App {
     }
 
     fn event(&self) -> Option<&EventRow> {
+        if self.grouped_activity() && self.inspector_open && !self.progress.inspect_group {
+            if let Some(event) = self.exact_event.as_ref().filter(|e| {
+                self.progress
+                    .selected()
+                    .is_some_and(|(_, id)| id == Some(e.id))
+            }) {
+                return Some(event.as_ref());
+            }
+        }
         let selected = self.events.get(self.event_index)?;
         Some(
             self.exact_event
@@ -370,6 +394,7 @@ impl App {
         })
     }
     fn refresh(&mut self, store: &Store) -> Result<()> {
+        self.shell.mcp_pending = store.has_pending_mcp()?;
         self.project = match store.project_status() {
             Ok(project) => project,
             Err(error) => {
@@ -452,6 +477,12 @@ impl App {
         }
         let loaded_session_changed =
             self.workspace_session.as_deref() != self.session().map(|s| s.id.as_str());
+        if self.questions.generation.as_ref().is_some_and(|old| {
+            self.session()
+                .is_none_or(|session| old.0 != session.id || old.1 != session.active_branch)
+        }) {
+            self.questions = Default::default();
+        }
         self.sync_draft();
         let reading_scope_changed = self.reading_scope();
         let old_artifact_version = self.artifact().map(|a| a.event_id);
@@ -477,6 +508,7 @@ impl App {
             // Capture before loading history or derived views. A commit during
             // this refresh must invalidate the next one, not tag old rows as new.
             let revision = preview_generation.2;
+            self.refresh_question_notifications(store, &session, preview_generation.clone());
             if self.partial_history && self.preview_generation.as_ref() == Some(&preview_generation)
             {
                 self.load_selected_artifact(store);
@@ -545,7 +577,12 @@ impl App {
                 }
             };
             self.partial_history = false;
-            self.exact_event = None;
+            if !self.inspector_open
+                || self.progress.scope.as_ref()
+                    != Some(&(session.id.clone(), session.active_branch.clone()))
+            {
+                self.exact_event = None;
+            }
             self.preview_generation = None;
             for (manager, pending) in [
                 (
@@ -670,6 +707,7 @@ impl App {
                 show_all: self.show_all,
             };
             if self.activity_generation.as_ref() != Some(&generation) {
+                self.rebuild_progress(store, &session, &history);
                 self.activity_cards = crate::activity_cards::Projection::build(&history);
                 self.activity_generation = Some(generation);
                 self.activity_rows = history
@@ -759,6 +797,16 @@ impl App {
                         });
                     self.raise_diagnostic(message);
                     self.diagnostic_attention = from_attention;
+                    if from_attention && !self.approval_visible() {
+                        if let Some(index) = self
+                            .footer_actions()
+                            .iter()
+                            .position(|a| *a == shell::Action::InspectAttention)
+                        {
+                            self.shell.actions_focus = true;
+                            self.shell.action_index = index;
+                        }
+                    }
                     if from_attention {
                         self.notice =
                             "Workflow needs attention. Review the evidence before continuing."
@@ -848,7 +896,7 @@ impl App {
                 if let Some(id) = self.activity_cards.tools.keys().max() {
                     if let Some(index) = self.events.iter().position(|event| event.id == *id) {
                         self.event_index = index;
-                        self.view = View::Conversation;
+                        self.set_content_view(View::Conversation);
                         self.result_open = false;
                         self.follow_activity = false;
                         self.inspector_open = true;
@@ -900,6 +948,12 @@ impl App {
             self.detail_scroll = 0;
         }
         self.load_selected_artifact(store);
+        if let Err(error) = self.refresh_inbox(store, false) {
+            self.inbox.note = format!("Inbox availability unknown: {error:#}");
+        }
+        if let Some(message) = self.questions.announcement.take() {
+            self.notice = message;
+        }
         Ok(())
     }
 
@@ -915,12 +969,20 @@ impl App {
             self.detail_scroll = self.approval_return_scroll;
             self.shell.actions_focus = false;
         }
+        self.approval_queue.retain(|p| p.live.is_pending());
+        while self.approval_queue.len() < 32 {
+            match runner.prompts.try_recv() {
+                Ok(prompt) if prompt.live.is_pending() => self.approval_queue.push_back(prompt),
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
         if self.approval.is_none() {
             let question = loop {
-                match runner.prompts.try_recv() {
-                    Ok(question) if question.live.is_pending() => break Some(question),
-                    Ok(_) => continue,
-                    Err(TryRecvError::Disconnected | TryRecvError::Empty) => break None,
+                match self.approval_queue.pop_front() {
+                    Some(question) if question.live.is_pending() => break Some(question),
+                    Some(_) => continue,
+                    None => break None,
                 }
             };
             if let Some(question) = question {
@@ -1059,7 +1121,7 @@ impl App {
             return;
         }
         if instruction == "/manager" {
-            self.view = View::Conversation;
+            self.set_content_view(View::Conversation);
             self.activity_query = "manager.".into();
             self.filter_activity();
             self.commit_activity_filter();
@@ -1131,6 +1193,40 @@ impl App {
             );
             self.composer.clear();
             self.detail_scroll = 0;
+            return;
+        }
+        if instruction == "/mcp" {
+            match store.mcp_report() {
+                Ok(report) => {
+                    self.clear_diagnostic();
+                    self.context_detail = Some(report);
+                    self.detail_scroll = 0;
+                    self.composer.clear();
+                }
+                Err(error) => self.raise_diagnostic(format!("MCP outcomes unavailable: {error:#}")),
+            }
+            return;
+        }
+        if let Some(command) = original
+            .strip_prefix("/mcp-ack ")
+            .filter(|_| !original.contains('\n'))
+        {
+            if self.runner.is_some() || self.manager_job.is_some() {
+                self.notice = "Stop execution before acknowledging remote effects.".into();
+                return;
+            }
+            let (id, note) = command
+                .split_once(char::is_whitespace)
+                .unwrap_or((command, ""));
+            match store.acknowledge_mcp(id, note.trim()) {
+                Ok(()) => {
+                    self.composer.clear();
+                    self.context_detail = store.mcp_report().ok();
+                    self.detail_scroll = 0;
+                    self.notice = "Recovery note recorded. No remote call was rerun or verified; workflow stays stopped.".into();
+                }
+                Err(error) => self.raise_diagnostic(format!("MCP recovery refused: {error:#}")),
+            }
             return;
         }
         if instruction == "/recover" {

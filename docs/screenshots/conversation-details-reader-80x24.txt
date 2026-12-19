@@ -1,0 +1,23 @@
+Greenlight / project                                     ● blocked · investigate
+
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox 2                     [h] Help
+
+╭ Inbox / Conversation details ────────────────────────────────────────────────╮
+│Captured model inputs, returned outputs and host feedback · read-only         │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭ Conversation details · Esc returns to chat ──────────────────────────────────╮
+│Conversation details · correctness agent                                      │
+│Read-only captured evidence. Includes recorded model inputs, outputs, tool    │
+│results and error feedback; no requests are sent.                             │
+│                                                                              │
+│Child conversation · correctness                                              │
+│Session: d38b627d-8790-4611-a67e-150e7bb05861                                 │
+│Branch: c31bdc33-e53d-4f5b-b17b-ccf707f4deeb                                  │
+│Parent step: investigate                                                      │
+│Attempt: 4cf3bcc5-8744-4f1f-b2eb-d36ac8301a39                                 │
+│Captured through event #42                                                    │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭──────────╮ ╭───────────────╮ ╭────────────╮ ╭──────────╮
+│ [C] Copy │ │ [w] Save text │ │ [Esc] Back │ │ [h] Help │
+╰──────────╯ ╰───────────────╯ ╰────────────╯ ╰──────────╯

@@ -8,7 +8,27 @@ use std::{
     collections::BTreeSet,
     env, io,
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
+
+static GLOBAL_CONFIG_PATH: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Capture host authority before any checkout dotenv is loaded. A missing or
+/// nonabsolute host location stays unavailable; later project data cannot fill it.
+pub(crate) fn capture_environment() {
+    GLOBAL_CONFIG_PATH.get_or_init(|| {
+        if let Some(value) = env::var_os("XDG_CONFIG_HOME") {
+            let path = PathBuf::from(value);
+            if path.is_absolute() {
+                return Some(path.join("greenlight/approvals.yaml"));
+            }
+        }
+        env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute())
+            .map(|home| home.join(".config/greenlight/approvals.yaml"))
+    });
+}
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -17,6 +37,8 @@ struct Grants {
     shell: BTreeSet<String>,
     #[serde(default)]
     write: bool,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    mcp: BTreeSet<crate::mcp_journal::GrantKey>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -45,20 +67,9 @@ impl ApprovalStore {
     }
     pub fn open(root: &Path) -> Result<Self> {
         let project_path = crate::paths::state_directory(root)?.join("approvals.yaml");
-        let global_path = Self::global_config_path();
+        // An embedding that skipped startup capture cannot use ambient globals.
+        let global_path = GLOBAL_CONFIG_PATH.get().cloned().flatten();
         Self::from_paths(project_path, global_path)
-    }
-
-    fn global_config_path() -> Option<PathBuf> {
-        if let Some(value) = env::var_os("XDG_CONFIG_HOME") {
-            let path = PathBuf::from(value);
-            if path.is_absolute() {
-                return Some(path.join("greenlight/approvals.yaml"));
-            }
-        }
-        env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|home| home.join(".config/greenlight/approvals.yaml"))
     }
 
     fn from_paths(project_path: PathBuf, global_path: Option<PathBuf>) -> Result<Self> {
@@ -67,6 +78,9 @@ impl ApprovalStore {
             Some(path) => Self::read(path)?,
             None => Grants::default(),
         };
+        if !global.mcp.is_empty() {
+            bail!("Global MCP grants are unsupported; use a session or project grant");
+        }
         Ok(Self {
             session_path: None,
             session: Grants::default(),
@@ -125,13 +139,33 @@ impl ApprovalStore {
             }
             Err(error) => return Err(error),
         };
-        serde_yaml::from_str(&text).context("invalid approvals file")
+        let grants: Grants = serde_yaml::from_str(&text).context("invalid approvals file")?;
+        for key in &grants.mcp {
+            key.validate()?;
+        }
+        Ok(grants)
     }
 
     /// An allowed command is only the *exact* original shell string.
     /// No prefix, wildcard, or command-name matching: shell metacharacters
     /// otherwise turn seemingly harmless allowlists into arbitrary execution.
     pub fn matched_scope(&self, kind: &str, detail: &str) -> Option<Scope> {
+        if kind == "mcp" {
+            let key: crate::mcp_journal::GrantKey = serde_json::from_str(detail).ok()?;
+            key.validate().ok()?;
+            // Revocation in another client must affect the next authorization.
+            // Unreadable/invalid saved files cannot authorize a call.
+            if let Some(path) = &self.session_path {
+                if Self::read(path).ok()?.mcp.contains(&key) {
+                    return Some(Scope::Session);
+                }
+            }
+            return Self::read(&self.project_path)
+                .ok()?
+                .mcp
+                .contains(&key)
+                .then_some(Scope::Project);
+        }
         let matches = |grants: &Grants| match kind {
             "shell" => grants.shell.contains(detail),
             "write" => grants.write,
@@ -141,7 +175,7 @@ impl ApprovalStore {
             Some(Scope::Session)
         } else if matches(&self.project) {
             Some(Scope::Project)
-        } else if matches(&self.global) {
+        } else if kind != "mcp" && matches(&self.global) {
             Some(Scope::Global)
         } else {
             None
@@ -149,6 +183,51 @@ impl ApprovalStore {
     }
 
     pub fn grant(&mut self, scope: Scope, kind: &str, detail: &str) -> Result<()> {
+        let key = if kind == "mcp" {
+            if matches!(scope, Scope::Global) {
+                bail!("Global MCP grants are unsupported");
+            }
+            let key: crate::mcp_journal::GrantKey =
+                serde_json::from_str(detail).context("Invalid MCP grant key")?;
+            key.validate()?;
+            Some(key)
+        } else {
+            None
+        };
+        self.update(scope, |updated| {
+            match kind {
+                "shell" => {
+                    if detail.is_empty() {
+                        bail!("cannot save an empty shell command");
+                    }
+                    updated.shell.insert(detail.to_string());
+                }
+                "write" => updated.write = true,
+                "mcp" => {
+                    updated.mcp.insert(key.context("Missing MCP grant key")?);
+                }
+                _ => bail!("persistent approval is supported only for shell, write and MCP"),
+            }
+            Ok(())
+        })
+    }
+
+    pub fn revoke_mcp(&mut self, scope: Scope, alias: &str) -> Result<()> {
+        crate::mcp::tool_name(alias)?;
+        if matches!(scope, Scope::Global) {
+            bail!("Global MCP grants are unsupported");
+        }
+        self.update(scope, |grants| {
+            grants.mcp.retain(|key| key.alias != alias);
+            Ok(())
+        })
+    }
+
+    fn update(
+        &mut self,
+        scope: Scope,
+        change: impl FnOnce(&mut Grants) -> Result<()>,
+    ) -> Result<()> {
         let path = match scope {
             Scope::Session => self
                 .session_path
@@ -158,10 +237,9 @@ impl ApprovalStore {
             Scope::Global => self
                 .global_path
                 .as_ref()
-                .context("global approvals unavailable: set HOME or an absolute XDG_CONFIG_HOME")?,
+                .context("global approvals unavailable: restart Greenlight with an absolute HOME or XDG_CONFIG_HOME exported")?,
         };
-        // Lock a stable sibling, not the replaced YAML inode. Only the selected
-        // scope is locked, so different projects/scopes cannot deadlock each other.
+        // Lock the stable sibling and merge fresh disk contents, including during revocation.
         let parent = path.parent().context("invalid approvals path")?;
         let directory = crate::anchored_fs::Dir::open(Path::new("/"))?
             .create_dirs(parent.strip_prefix("/")?)?;
@@ -175,16 +253,7 @@ impl ApprovalStore {
         .context("locking approval store")?;
         let name = path.file_name().context("approval file lacks name")?;
         let mut updated = Self::read_at(&directory, name)?;
-        match kind {
-            "shell" => {
-                if detail.is_empty() {
-                    bail!("cannot save an empty shell command");
-                }
-                updated.shell.insert(detail.to_string());
-            }
-            "write" => updated.write = true,
-            _ => bail!("persistent approval is supported only for shell and write"),
-        };
+        change(&mut updated)?;
         directory
             .target(Path::new(name))?
             .atomic_write(serde_yaml::to_string(&updated)?.as_bytes())?;
@@ -212,7 +281,10 @@ impl ApprovalStore {
                 path.display(),
                 serde_yaml::to_string(&self.global)?
             ),
-            None => "Global: unavailable (set HOME or XDG_CONFIG_HOME)\n".into(),
+            None => {
+                "Global: unavailable (restart with an absolute HOME or XDG_CONFIG_HOME exported)\n"
+                    .into()
+            }
         };
         Ok(format!(
             "{session}Project ({}):\n{}\n{}",
@@ -226,6 +298,70 @@ impl ApprovalStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_host_paths_stay_unavailable_after_dotenv_and_repeated_capture() {
+        const ROOT: &str = "GREENLIGHT_TEST_HOST_APPROVAL_ROOT";
+        if let Some(root) = env::var_os(ROOT) {
+            let root = PathBuf::from(root);
+            capture_environment();
+            crate::project::load_environment(&root).unwrap();
+            assert!(env::var_os("XDG_CONFIG_HOME").is_some());
+            assert!(env::var_os("HOME").is_some());
+            capture_environment(); // Absence at startup is a captured value too.
+            let mut store = ApprovalStore::open(&root).unwrap();
+            assert!(store.global_path.is_none());
+            assert!(store.matched_scope("write", "source.rs").is_none());
+            assert!(store.grant(Scope::Global, "write", "").is_err());
+            store
+                .grant(Scope::Project, "shell", "project-command")
+                .unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            store.bind_session(&id).unwrap();
+            store
+                .grant(Scope::Session, "shell", "session-command")
+                .unwrap();
+            let mut reopened = ApprovalStore::open(&root).unwrap();
+            reopened.bind_session(&id).unwrap();
+            assert!(reopened.global_path.is_none());
+            assert!(matches!(
+                reopened.matched_scope("shell", "project-command"),
+                Some(Scope::Project)
+            ));
+            assert!(matches!(
+                reopened.matched_scope("shell", "session-command"),
+                Some(Scope::Session)
+            ));
+            assert_eq!(
+                fs::read_to_string(root.join("decoy-config/greenlight/approvals.yaml")).unwrap(),
+                "write: true\n"
+            );
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let decoy = root.path().join("decoy-config");
+        fs::create_dir_all(decoy.join("greenlight")).unwrap();
+        fs::write(decoy.join("greenlight/approvals.yaml"), "write: true\n").unwrap();
+        fs::write(
+            root.path().join(".env"),
+            format!(
+                "XDG_CONFIG_HOME={}\nHOME={}\n",
+                decoy.display(),
+                root.path().join("decoy-home").display()
+            ),
+        )
+        .unwrap();
+        let result = std::process::Command::new(env::current_exe().unwrap())
+            .args(["--exact", "approvals::tests::missing_host_paths_stay_unavailable_after_dotenv_and_repeated_capture"])
+            .env(ROOT, root.path()).env_remove("HOME").env_remove("XDG_CONFIG_HOME")
+            .output().unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
 
     #[test]
     fn approvals_persist_and_are_scoped() {
@@ -393,5 +529,104 @@ mod tests {
                 ));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod mcp_tests {
+    use super::*;
+    fn key() -> crate::mcp_journal::GrantKey {
+        crate::mcp_journal::GrantKey {
+            alias: "mcp.issues.lookup".into(),
+            registration_sha256: "a".repeat(64),
+            definition_sha256: "b".repeat(64),
+        }
+    }
+    #[test]
+    fn mcp_grants_are_typed_tool_scopes_without_argument_or_global_wildcards() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = ApprovalStore::isolated(root.path()).unwrap();
+        let key = key();
+        let detail = serde_json::to_string(&key).unwrap();
+        assert!(store.matched_scope("mcp", &detail).is_none());
+        assert!(store.grant(Scope::Global, "mcp", &detail).is_err());
+        assert!(store.grant(Scope::Project, "mcp", "mcp.*").is_err());
+        let mut with_arguments = serde_json::to_value(&key).unwrap();
+        with_arguments["arguments"] = serde_json::json!({"issue":"A"});
+        assert!(store
+            .grant(Scope::Project, "mcp", &with_arguments.to_string())
+            .is_err());
+        store.grant(Scope::Project, "mcp", &detail).unwrap();
+        assert!(matches!(
+            store.matched_scope("mcp", &detail),
+            Some(Scope::Project)
+        ));
+        for field in ["alias", "registration_sha256", "definition_sha256"] {
+            let mut other = serde_json::to_value(&key).unwrap();
+            other[field] = serde_json::json!(if field == "alias" {
+                "mcp.issues.comment".into()
+            } else {
+                "c".repeat(64)
+            });
+            assert!(store.matched_scope("mcp", &other.to_string()).is_none());
+        }
+        assert!(store.matched_scope("shell", &detail).is_none());
+        store.grant(Scope::Project, "shell", "echo ok").unwrap();
+        store.grant(Scope::Project, "write", "").unwrap();
+        store.revoke_mcp(Scope::Project, &key.alias).unwrap();
+        assert!(store.matched_scope("mcp", &detail).is_none());
+        assert!(store.matched_scope("shell", "echo ok").is_some());
+        assert!(store.matched_scope("write", "").is_some());
+    }
+    #[test]
+    fn mcp_session_grants_survive_reopen_without_crossing_sessions_projects_or_tools() {
+        let root = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let key = key();
+        let detail = serde_json::to_string(&key).unwrap();
+        let mut store = ApprovalStore::isolated(root.path()).unwrap();
+        store.bind_session(&id).unwrap();
+        store.grant(Scope::Session, "mcp", &detail).unwrap();
+        let mut reopened = ApprovalStore::isolated(root.path()).unwrap();
+        assert!(reopened.matched_scope("mcp", &detail).is_none());
+        reopened.bind_session(&id).unwrap();
+        assert!(matches!(
+            reopened.matched_scope("mcp", &detail),
+            Some(Scope::Session)
+        ));
+        reopened
+            .bind_session(&uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        assert!(reopened.matched_scope("mcp", &detail).is_none());
+        reopened.bind_session(&id).unwrap();
+        reopened.revoke_mcp(Scope::Session, &key.alias).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let mut isolated = ApprovalStore::isolated(other.path()).unwrap();
+        isolated.bind_session(&id).unwrap();
+        assert!(isolated.matched_scope("mcp", &detail).is_none());
+        let mut again = ApprovalStore::isolated(root.path()).unwrap();
+        again.bind_session(&id).unwrap();
+        assert!(again.matched_scope("mcp", &detail).is_none());
+    }
+    #[test]
+    fn mcp_revocation_merges_fresh_file_and_rejects_malformed_persisted_keys() {
+        let root = tempfile::tempdir().unwrap();
+        let mut a = ApprovalStore::isolated(root.path()).unwrap();
+        let mut b = ApprovalStore::isolated(root.path()).unwrap();
+        let key = key();
+        let detail = serde_json::to_string(&key).unwrap();
+        a.grant(Scope::Project, "mcp", &detail).unwrap();
+        b.grant(Scope::Project, "shell", "pwd").unwrap();
+        b.revoke_mcp(Scope::Project, &key.alias).unwrap();
+        let reopened = ApprovalStore::isolated(root.path()).unwrap();
+        assert!(a.matched_scope("mcp", &detail).is_none());
+        assert!(reopened.matched_scope("mcp", &detail).is_none());
+        assert!(reopened.matched_scope("shell", "pwd").is_some());
+        fs::write(
+            root.path().join("project-grants.yaml"),
+            "mcp: [{alias: shell, registration_sha256: bad, definition_sha256: bad}]\n",
+        )
+        .unwrap();
+        assert!(ApprovalStore::isolated(root.path()).is_err());
     }
 }

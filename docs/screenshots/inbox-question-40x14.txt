@@ -1,0 +1,14 @@
+Greenlight…  ● blocked · 1 answer needed
+[a] Answer needed · reader · 1 pending
+[1] Act [2] Docs [3] Edits  [4] Inbox
+                              [h] Help
+Inbox · This session · 1 pending entries
+
+Enter opens the scoped conversation/deci
+› Review the implementation plan · reade
+  Run this command:  ```sh python3 -m …
+
+╭──────╮ ╭─────╮ ╭─────╮ ╭─────╮ ╭─────╮
+│ [En… │ │ [e… │ │ [p… │ │ [R… │ │ Ba… │
+╰──────╯ ╰─────╯ ╰─────╯ ╰─────╯ ╰─────╯
+Workflow needs attention. Review the evi

@@ -1,0 +1,14 @@
+╭ Conversation · Esc postpones ────────╮
+│Copy code · ↑/↓ chooses the exact mark│
+│Copying/saving never executes it.     │
+│› 1 · python3 -m unittest -v          │
+│┌ Exact code / command text ─────────┐│
+││python3 -m unittest -v              ││
+││                                    ││
+││                                    ││
+││                                    ││
+││                                    ││
+│└────────────────────────────────────┘│
+│[Enter] … [w] Save… [Esc] Ba… [h] Help│
+│Workflow needs attention. Review the e│
+╰──────────────────────────────────────╯

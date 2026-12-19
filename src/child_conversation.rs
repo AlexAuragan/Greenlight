@@ -9,11 +9,11 @@ use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-fn messages(out: &mut Text, messages: &[Value]) -> Result<()> {
+fn messages(out: &mut Text, messages: &[Value], offset: usize) -> Result<()> {
     for (index, message) in messages.iter().enumerate() {
         out.push_str(&format!(
             "\n--- Message {} · recorded role: {} ---\n",
-            index + 1,
+            index + offset + 1,
             message["role"].as_str().unwrap_or("unknown")
         ));
         if let Some(content) = message["content"].as_str() {
@@ -47,7 +47,7 @@ fn reviews(out: &mut Text, group: &crate::child_review::Group) -> Result<()> {
             "\n### Reviewer {} · stage {} · output {} · model {}\n",
             member.id, member.stage, member.output, member.model
         ));
-        messages(out, &member.messages)?;
+        messages(out, &member.messages, 0)?;
         if let Some(error) = &member.error {
             out.push_str("Recorded reviewer error:\n");
             out.push_str(error);
@@ -132,7 +132,7 @@ impl Store {
                         completed.model, completed.output
                     ));
                 }
-                messages(&mut out, &completed.messages)?;
+                messages(&mut out, &completed.messages, 0)?;
                 out.push_str("\nRecorded step result:\n");
                 out.push_str(&completed.content);
                 out.push_str("\n");
@@ -179,7 +179,7 @@ impl Store {
                 }
             }
         }
-        messages(&mut out, &job.messages)?;
+        messages(&mut out, &job.messages, 0)?;
         if let Some(state) = &job.agent {
             if let Some(group) = &state.review {
                 reviews(&mut out, group)?;
@@ -290,12 +290,34 @@ impl Store {
             out.push_str(&format!("\n--- Event #{} · {} ---\n", event.0, event.2));
             out.push_str(&event.3);
             out.push_str("\n");
+            if event.2 == "model.request" {
+                out.push_str(
+                    "Exact prepared inputs for this dispatch · original recorded message order:\n",
+                );
+                if let Some(references) = value["messages"].as_array() {
+                    for (index, reference) in references.iter().enumerate() {
+                        match reference
+                            .as_str()
+                            .context("Invalid input message reference")
+                            .and_then(|reference| {
+                                crate::conversation_dump::load_message(self, reference)
+                            }) {
+                            Ok(message) => messages(&mut out, &[message], index)?,
+                            Err(error) => {
+                                out.push_str(&format!("Prepared input unavailable: {error:#}\n"))
+                            }
+                        }
+                    }
+                } else {
+                    out.push_str("Prepared input references unavailable; current saved context is not substituted.\n");
+                }
+            }
             if event.2 == "model.response" {
                 if let Some(reference) = value["message"].as_str() {
                     match crate::conversation_dump::load_message(self, reference) {
                         Ok(message) => {
                             out.push_str("Returned model text · not proof of execution:\n");
-                            messages(&mut out, &[message])?;
+                            messages(&mut out, &[message], 0)?;
                         }
                         Err(error) => {
                             out.push_str(&format!("Returned payload unavailable: {error:#}\n"));

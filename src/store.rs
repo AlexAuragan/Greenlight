@@ -144,6 +144,16 @@ impl Store {
              id TEXT PRIMARY KEY, session TEXT NOT NULL, branch TEXT NOT NULL,
              step TEXT NOT NULL, path TEXT NOT NULL, before_text TEXT, after_text TEXT NOT NULL,
              status TEXT NOT NULL CHECK(status IN ('pending','completed','cancelled')));
+           CREATE TABLE IF NOT EXISTS mcp_intents (
+             id TEXT PRIMARY KEY, session TEXT NOT NULL REFERENCES sessions(id),
+             branch TEXT NOT NULL REFERENCES branches(id), state TEXT NOT NULL CHECK(state IN
+               ('prepared','not_sent','denied','dispatched','result_received','tool_error','outcome_unknown','acknowledged')),
+             payload TEXT NOT NULL);
+           CREATE INDEX IF NOT EXISTS mcp_intents_session ON mcp_intents(session);
+           CREATE INDEX IF NOT EXISTS mcp_intents_state ON mcp_intents(state);
+           CREATE TABLE IF NOT EXISTS mcp_request_links (
+             request_event INTEGER PRIMARY KEY REFERENCES events(id),
+             intent TEXT NOT NULL UNIQUE REFERENCES mcp_intents(id));
            CREATE TABLE IF NOT EXISTS execution_owners (
              session TEXT PRIMARY KEY REFERENCES sessions(id), token TEXT NOT NULL,
              pid INTEGER NOT NULL);

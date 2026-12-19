@@ -20,6 +20,8 @@ pub(crate) struct Group {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Member {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     pub id: String,
     pub stage: String,
     pub output: String,
@@ -44,9 +46,26 @@ impl Member {
             ));
         }
         engine.validate_pending_retry(s, PURPOSE)?;
-        let mut transport = engine.provider.clone();
+        let mut transport = engine.transport(self.provider_profile.as_deref())?;
         transport.retry_cancel = scope.stop.clone();
         transport.live = None;
+        let Frame::ParallelReview { jobs, .. } = engine.frame.borrow().clone() else {
+            bail!("Missing child supervisor");
+        };
+        let parent = jobs
+            .iter()
+            .find(|saved| saved.id == job)
+            .context("Missing frozen member parent")?;
+        let actor = engine.record_child_context(
+            s,
+            step,
+            crate::context_child::Snapshot {
+                job: parent,
+                run: scope,
+                transcript: &crate::context_plan::Transcript::default(),
+                member: Some(self),
+            },
+        )?;
         let returned = engine
             .dispatch_prepared_call(
                 s,
@@ -54,6 +73,7 @@ impl Member {
                 PURPOSE,
                 &self.model,
                 ModelRequest {
+                    actor: Some(&actor),
                     messages: &self.messages,
                     interaction: None,
                 },
@@ -167,18 +187,25 @@ impl Engine {
                     json!({"role":"user","content":packet.to_string()}),
                 ];
                 messages.extend(job.messages.iter().skip(2).cloned());
+                let route = task
+                    .provider_profile
+                    .as_deref()
+                    .or(job.provider_profile.as_deref())
+                    .or(self.cfg.role_provider(PURPOSE));
                 members.push(Member {
+                    provider_profile: route.map(str::to_owned),
                     id: task.id.clone(),
                     stage: stage.id.clone(),
                     output: task.output.clone(),
-                    model: task.model.clone().unwrap_or_else(|| {
-                        self.cfg
-                            .model_roles
-                            .verification
-                            .as_deref()
-                            .unwrap_or(parent_model)
-                            .to_owned()
-                    }),
+                    model: task
+                        .model
+                        .clone()
+                        .or_else(|| self.cfg.model_roles.verification.clone())
+                        .unwrap_or(if route.is_some() {
+                            self.cfg.provider_config(route)?.model.clone()
+                        } else {
+                            parent_model.to_owned()
+                        }),
                     messages,
                     report: None,
                     error: None,

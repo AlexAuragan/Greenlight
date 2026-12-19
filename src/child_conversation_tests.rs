@@ -289,3 +289,54 @@ async fn child_conversation_excludes_later_attempt_with_same_child_name_even_wit
     assert!(!text.contains("LATER_ATTEMPT_SECRET"));
     assert!(!text.contains("OLD_SIBLING_REPORT"));
 }
+
+#[tokio::test]
+async fn child_conversation_expands_exact_request_inputs_and_retained_feedback_after_identical_failures(
+) {
+    fn respond(messages: &[Value]) -> std::result::Result<String, String> {
+        let packet: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+        if packet["review_job"] == "correctness" {
+            Ok(format!(
+                "action: artifact\nname: {}\ncontent: Repeated report\naction: finish\n",
+                packet["output"].as_str().unwrap()
+            ))
+        } else if messages.len() == 2 {
+            Ok(format!(
+                "action: artifact\nname: {}\ncontent: SIBLING_DISTINCT_REPORT\n",
+                packet["output"].as_str().unwrap()
+            ))
+        } else {
+            Ok("action: finish".into())
+        }
+    }
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(respond);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    let before = engine.store.history(&paused).unwrap();
+    let text = engine
+        .store
+        .child_conversation(&paused, &snapshot, 0)
+        .unwrap();
+    let dispatches = text
+        .split("Exact prepared inputs for this dispatch")
+        .skip(1)
+        .collect::<Vec<_>>();
+    assert_eq!(dispatches.len(), 3);
+    assert!(!dispatches[0]
+        .split("--- Event #")
+        .next()
+        .unwrap()
+        .contains("Invalid YAML action (protocol format error)"));
+    for dispatch in &dispatches[1..] {
+        let input = dispatch.split("--- Event #").next().unwrap();
+        assert!(input.contains("duplicate entry with key"));
+        assert!(input.contains("Invalid YAML action (protocol format error)"));
+        assert!(input.contains("recorded role: user"));
+    }
+    assert!(!text.contains("SIBLING_DISTINCT_REPORT"));
+    assert_eq!(engine.store.history(&paused).unwrap(), before);
+}

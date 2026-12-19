@@ -7,9 +7,28 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderAuth {
+    #[default]
+    Bearer,
+    None,
+}
+impl ProviderAuth {
+    fn is_default(&self) -> bool {
+        *self == Self::Bearer
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderConfig {
+    #[serde(skip)]
+    pub(crate) profile_name: Option<String>,
+    #[serde(default, skip_serializing_if = "ProviderAuth::is_default")]
+    pub auth: ProviderAuth,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_tier: Option<String>,
     #[serde(default = "base_url")]
@@ -106,6 +125,14 @@ pub struct Notifications {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<crate::mcp::Project>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_compaction: Option<crate::context_controller::Config>,
+    #[serde(skip)]
+    pub(crate) original_provider: Option<ProviderConfig>,
+    #[serde(default, skip_serializing_if = "ModelRoles::is_empty")]
+    pub provider_roles: ModelRoles,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub checks: std::collections::BTreeMap<String, crate::verification_workspace::Recipe>,
     #[serde(default, skip_serializing_if = "ModelRoles::is_empty")]
@@ -115,6 +142,10 @@ pub struct Config {
     #[serde(default)]
     pub limits: crate::resource_limits::Limits,
     pub provider: ProviderConfig,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub provider_profiles: std::collections::BTreeMap<String, ProviderConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     #[serde(default)]
     pub session: SessionConfig,
     #[serde(default)]
@@ -172,6 +203,8 @@ pub struct Workflow {
 #[derive(Clone, Debug, Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct StepDefaults {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     pub model: Option<String>,
     /// Legacy configuration field, accepted but no longer enforced.
     pub max_turns: Option<usize>,
@@ -241,6 +274,8 @@ pub struct Transition {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     pub id: String,
     #[serde(default = "agent")]
     pub kind: String, // agent | human | command | parallel_review | review_workflow
@@ -284,7 +319,74 @@ pub fn load_config(root: &Path) -> Result<Config> {
             crate::resource_limits::Limits::default().source_bytes as u64,
         )
         .with_context(|| format!("reading {}", path.display()))?;
-    let cfg: Config = serde_yaml::from_str(&text)?;
+    let mut cfg: Config = serde_yaml::from_str(&text)?;
+    if let Some(mcp) = &cfg.mcp {
+        mcp.validate()?;
+    }
+    validate_provider(&cfg.provider)?;
+    if cfg.provider_profiles.len() > 16 {
+        bail!("At most 16 named provider profiles are supported");
+    }
+    let raw: serde_yaml::Value = if cfg.provider_profiles.is_empty() {
+        serde_yaml::Value::Null
+    } else {
+        serde_yaml::from_str(&text)?
+    };
+    for (name, profile) in &cfg.provider_profiles {
+        if name == "default"
+            || name.is_empty()
+            || name.len() > 64
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        {
+            bail!("Provider profile names must be short ASCII names; default is reserved");
+        }
+        let definition = &raw["provider_profiles"][name.as_str()];
+        if definition.get("base_url").is_none()
+            || definition.get("auth").is_none()
+            || (profile.auth == ProviderAuth::Bearer && definition.get("api_key_env").is_none())
+        {
+            bail!("Provider profile {name} requires explicit base_url and auth; bearer profiles also require api_key_env");
+        }
+        let endpoint = reqwest::Url::parse(&profile.base_url)
+            .with_context(|| format!("Provider profile {name} has invalid base_url"))?;
+        if !matches!(endpoint.scheme(), "http" | "https")
+            || endpoint.host_str().is_none()
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+        {
+            bail!("Provider profile {name} requires an HTTP(S) base_url without credentials/query/fragment");
+        }
+        if profile.auth == ProviderAuth::Bearer && profile.api_key_env.trim().is_empty() {
+            bail!("Provider profile {name} requires a nonempty api_key_env");
+        }
+        validate_provider(profile).with_context(|| format!("Invalid provider profile {name}"))?;
+    }
+    cfg.original_provider = Some(cfg.provider.clone());
+    for name in [
+        &cfg.provider_roles.coding,
+        &cfg.provider_roles.verification,
+        &cfg.provider_roles.manager,
+        &cfg.provider_roles.summarizer,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        cfg.provider_config(Some(name))?;
+    }
+    if let Some(name) = &cfg.provider_profile {
+        if name != "default" {
+            cfg.provider = cfg
+                .provider_profiles
+                .get(name)
+                .with_context(|| format!("Unknown provider profile {name}"))?
+                .clone();
+            cfg.provider.profile_name = Some(name.clone());
+        }
+    }
     if cfg.checks.len() > 32 {
         bail!("At most 32 named check recipes are supported");
     }
@@ -301,9 +403,7 @@ pub fn load_config(root: &Path) -> Result<Config> {
     }
     cfg.limits.validate()?;
     cfg.budgets.session.validate()?;
-    if cfg.provider.max_tokens == 0 {
-        bail!("provider.max_tokens must be positive");
-    }
+
     for model in [
         &cfg.model_roles.coding,
         &cfg.model_roles.verification,
@@ -327,9 +427,6 @@ pub fn load_config(root: &Path) -> Result<Config> {
             bail!("permission must be ask, allow or deny: {value}");
         }
     }
-    if cfg.provider.model.is_empty() {
-        bail!("provider model must be configured");
-    }
     if cfg
         .manager
         .model
@@ -346,21 +443,80 @@ pub fn load_config(root: &Path) -> Result<Config> {
     {
         bail!("summarizer model must not be empty");
     }
-    if cfg
-        .provider
+    if let Some(compaction) = &cfg.context_compaction {
+        compaction.validate()?;
+    }
+    if cfg.session.max_conversation_bytes == 0 {
+        bail!("max_conversation_bytes must be positive");
+    }
+    Ok(cfg)
+}
+
+impl Config {
+    pub(crate) fn provider_config(&self, name: Option<&str>) -> Result<&ProviderConfig> {
+        match name {
+            None => Ok(&self.provider),
+            Some("default") => Ok(self.original_provider.as_ref().unwrap_or(&self.provider)),
+            Some(name) => self
+                .provider_profiles
+                .get(name)
+                .with_context(|| format!("Unknown provider profile {name}")),
+        }
+    }
+    pub(crate) fn role_provider(&self, purpose: &str) -> Option<&str> {
+        match purpose {
+            "manager" => self.provider_roles.manager.as_deref(),
+            "summarizer" | crate::context_memory::PURPOSE => {
+                self.provider_roles.summarizer.as_deref()
+            }
+            "verification" | "parallel-review" | "deviation-detector" => {
+                self.provider_roles.verification.as_deref()
+            }
+            "coding" => self.provider_roles.coding.as_deref(),
+            _ => None,
+        }
+    }
+}
+
+fn validate_provider(provider: &ProviderConfig) -> Result<()> {
+    if provider.max_tokens == 0 {
+        bail!("provider.max_tokens must be positive");
+    }
+    if provider.auth == ProviderAuth::None {
+        let endpoint = reqwest::Url::parse(&provider.base_url)
+            .context("Keyless provider requires an explicit HTTP(S) base_url")?;
+        if !matches!(endpoint.scheme(), "http" | "https")
+            || endpoint.host_str().is_none()
+            || !endpoint.username().is_empty()
+            || endpoint.password().is_some()
+            || endpoint.query().is_some()
+            || endpoint.fragment().is_some()
+            || provider.base_url.trim_end_matches('/') == base_url()
+        {
+            bail!("Keyless provider requires an explicit HTTP(S) base_url without credentials/query/fragment, such as http://localhost:11434/v1");
+        }
+    }
+    if provider
+        .reasoning_effort
+        .as_ref()
+        .is_some_and(|v| v.trim().is_empty())
+    {
+        bail!("reasoning_effort must not be empty; omit it for the model default");
+    }
+    if provider.model.trim().is_empty() {
+        bail!("provider model must be configured");
+    }
+    if provider
         .service_tier
         .as_deref()
         .is_some_and(|tier| tier != "priority")
     {
         bail!("service_tier supports priority; omit it for the provider default");
     }
-    if cfg.session.max_conversation_bytes == 0 {
-        bail!("max_conversation_bytes must be positive");
-    }
-    for metadata in cfg.provider.model_metadata.values() {
+    for metadata in provider.model_metadata.values() {
         metadata.validate()?;
     }
-    Ok(cfg)
+    Ok(())
 }
 
 /// Populate process environment variables from a `.env` file, if it exists.
@@ -461,6 +617,9 @@ pub(crate) fn load_workflow_inner(
         if step.id != *name {
             bail!("step filename and id differ for {name}");
         }
+        if step.provider_profile.is_none() {
+            step.provider_profile = definition.defaults.provider_profile.clone();
+        }
         if step.model.is_none() {
             step.model = definition.defaults.model.clone();
         }
@@ -546,6 +705,9 @@ pub(crate) fn load_workflow_inner(
                     task.id = format!("{}--{}", import.namespace, task.id);
                     task.output = format!("{}/{}", import.namespace, task.output);
                     task.prompt=format!("Imported review workflow: {}\nGroup instructions:\n{}\nTask instructions:\n{}",import.workflow,prompt,task.prompt);
+                    task.provider_profile = task
+                        .provider_profile
+                        .or_else(|| child_step.provider_profile.clone());
                     task.model = task.model.or_else(|| child_step.model.clone());
                     task.files.extend(specification.files.clone());
                     task.files.sort();
@@ -597,6 +759,13 @@ pub(crate) fn load_workflow_inner(
         }
         let allowed = ["shell", "read", "write", "web", "check", "prepare_check"];
         for tool in step.tools.as_deref().unwrap_or(&[]) {
+            if tool.starts_with("mcp.") {
+                crate::mcp::tool_name(tool)?;
+                if usage != WorkflowUse::Root || step.kind != "agent" {
+                    bail!("MCP tools require a root agent step");
+                }
+                continue;
+            }
             if !allowed.contains(&tool.as_str()) {
                 bail!("unknown tool {tool} in {name}");
             }
@@ -644,6 +813,13 @@ pub(crate) fn load_workflow_inner(
             if s.source != "previous" && s.source != "session" && !ids.contains(&s.source) {
                 bail!("unknown artifact source {}", s.source);
             }
+        }
+    }
+    let routing = crate::provider_routes::snapshot(&steps);
+    if !routing.profiles.is_empty() {
+        let cfg = load_config(root)?;
+        for name in routing.profiles.values() {
+            cfg.provider_config(Some(name))?;
         }
     }
     Ok(LoadedWorkflow {
@@ -854,6 +1030,33 @@ mod resource_tests {
         .unwrap();
         assert!(load_config(root.path()).is_err());
     }
+    #[test]
+    fn keyless_provider_requires_explicit_endpoint_and_preserves_legacy_serialization() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("greenlight.yaml");
+        fs::write(&path, "provider:\n  model: fixture\n").unwrap();
+        let legacy = load_config(root.path()).unwrap();
+        assert_eq!(legacy.provider.auth, ProviderAuth::Bearer);
+        let serialized = serde_json::to_value(&legacy.provider).unwrap();
+        assert!(serialized.get("auth").is_none());
+        assert!(serialized.get("reasoning_effort").is_none());
+        for extra in [
+            "auth: none",
+            "auth: none\n  base_url: file:///tmp/model",
+            "auth: none\n  base_url: http://user:password@localhost:11434/v1",
+            "auth: none\n  base_url: http://localhost:11434/v1?key=value",
+            "auth: none\n  base_url: http://localhost:11434/v1#fragment",
+            "auth: none\n  base_url: http://localhost:11434/v1\n  reasoning_effort: ''",
+            "auth: unexpected",
+        ] {
+            fs::write(&path, format!("provider:\n  model: fixture\n  {extra}\n")).unwrap();
+            assert!(load_config(root.path()).is_err());
+        }
+        fs::write(&path, "provider:\n  model: qwen3.5:9b\n  auth: none\n  base_url: http://localhost:11434/v1\n  reasoning_effort: none\n").unwrap();
+        let local = load_config(root.path()).unwrap();
+        assert_eq!(local.provider.auth, ProviderAuth::None);
+        assert_eq!(local.provider.reasoning_effort.as_deref(), Some("none"));
+    }
 }
 
 #[cfg(test)]
@@ -882,5 +1085,77 @@ mod model_role_budget_tests {
         let config = super::load_config(root.path()).unwrap();
         assert_eq!(config.model_roles.verification.as_deref(), Some("reviewer"));
         assert_eq!(config.budgets.session.requests, Some(0));
+    }
+}
+
+#[cfg(test)]
+mod provider_profile_tests {
+    use super::*;
+    fn write(root: &Path, selected: &str, profile: &str) {
+        fs::write(root.join("greenlight.yaml"), format!("provider:\n  model: hosted\n  api_key_env: DEFAULT_KEY\nprovider_profiles:\n  local:\n{profile}\n{selected}")).unwrap();
+    }
+    const LOCAL: &str = "    model: qwen3.5:9b\n    base_url: http://localhost:11434/v1\n    auth: none\n    pricing_discovery: false\n";
+    #[test]
+    fn profiles_select_effective_settings_without_inheriting_defaults() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "provider_profile: local", LOCAL);
+        let cfg = load_config(root.path()).unwrap();
+        assert_eq!(cfg.provider.model, "qwen3.5:9b");
+        assert_eq!(cfg.provider.auth, ProviderAuth::None);
+        assert_eq!(cfg.provider.profile_name.as_deref(), Some("local"));
+        assert!(!cfg.provider.pricing_discovery);
+        assert!(cfg.provider.model_metadata.is_empty());
+        assert_eq!(
+            crate::credentials::Credential::for_provider(&cfg.provider)
+                .summary
+                .masked,
+            "[not required; auth: none]"
+        );
+        write(root.path(), "", LOCAL);
+        assert_eq!(load_config(root.path()).unwrap().provider.model, "hosted");
+        write(root.path(), "provider_profile: default", LOCAL);
+        assert_eq!(load_config(root.path()).unwrap().provider.model, "hosted");
+        fs::write(
+            root.path().join("greenlight.yaml"),
+            "provider:\n  model: legacy\n",
+        )
+        .unwrap();
+        let cfg = load_config(root.path()).unwrap();
+        let value = serde_yaml::to_value(cfg).unwrap();
+        assert!(value.get("provider_profile").is_none());
+        assert!(value.get("provider_profiles").is_none());
+        assert!(value["provider"].get("profile_name").is_none());
+    }
+    #[test]
+    fn profiles_reject_implicit_auth_endpoints_unknown_names_and_invalid_dormant_settings() {
+        let root = tempfile::tempdir().unwrap();
+        for profile in [
+            "    model: local\n    auth: none",
+            "    model: local\n    base_url: http://localhost:11434/v1",
+            "    model: local\n    base_url: https://example.invalid/v1\n    auth: bearer",
+            "    model: local\n    base_url: https://user:secret@example.invalid/v1\n    auth: none",
+            "    model: local\n    base_url: http://localhost:11434/v1\n    auth: none\n    max_tokens: 0",
+            "    model: local\n    base_url: http://localhost:11434/v1\n    auth: none\n    model_metadata:\n      local:\n        tokenizer: unsupported",
+        ] {
+            write(root.path(), "", profile);
+            assert!(load_config(root.path()).is_err(), "{profile}");
+        }
+        write(root.path(), "provider_profile: absent", LOCAL);
+        assert!(load_config(root.path())
+            .unwrap_err()
+            .to_string()
+            .contains("Unknown provider profile"));
+        write(root.path(), "provider_profile: ''", LOCAL);
+        assert!(load_config(root.path()).is_err());
+        write(root.path(), "", LOCAL);
+        let path = root.path().join("greenlight.yaml");
+        fs::write(
+            &path,
+            fs::read_to_string(&path)
+                .unwrap()
+                .replace("  local:", "  default:"),
+        )
+        .unwrap();
+        assert!(load_config(root.path()).is_err());
     }
 }

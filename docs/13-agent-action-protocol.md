@@ -4,6 +4,20 @@
 
 Scope: *one model response describing one action*. This document is **not** the schema for `greenlight.yaml`, `workflows/*/workflow.yaml` or step Markdown frontmatter; those are independent authoring interfaces covered by [`02-workflow-format.md`](02-workflow-format.md) and the strict serde types in `src/config.rs`. The deviation detector's `detected`/`reason` response is likewise a separate internal schema.
 
+## Registered MCP tools
+
+A workflow-enabled registered external tool uses `action: tool`, its exact namespaced alias and an `arguments` object matching the advertised input schema:
+
+```yaml
+action: tool
+tool: mcp.issues.lookup
+arguments:
+  issue_key: GL-022
+```
+
+This alias/argument example is illustrative, not a built-in tool. `arguments` is valid only for namespaced MCP calls; native `input`, `path`, range/query, content/artifact and deviation fields are invalid on these calls. Typed JSON-compatible arguments are bounded to 16 KiB/depth 64 before schema validation. Root project/workflow registration, live ownership, host approval and transport/ledger limits all apply. Server descriptions, annotations and results are untrusted data; remote effects are not native project edits or verification. See [MCP configuration, runtime and remaining work](75-mcp-capability-and-permission-design.md#mcp-3b-delivery--guarded-root-workflow-tools).
+
+
 ## 1. Wire format and validation
 
 - Each coding-agent response describes **one YAML mapping**. The prompt requests a plain mapping or one `yaml` / `yml` fence without surrounding prose. The runtime also recognizes an unlabeled fence. For compatibility, the runtime can extract one unambiguous fenced mapping surrounded by ordinary commentary; it never searches prose for a bare action. The YAML parser also accepts its JSON-compatible mapping syntax, but a `json` fence is not part of the contract.
@@ -197,3 +211,10 @@ Each step receives the exact required artifact names and configured deviation ID
 ## Project inspection profile
 
 Simple supported shell calls can use GL-012's [project inspection profile](46-project-inspection-permissions.md) when enabled by host policy. These run as fixed argument vectors in a filtered temporary view inside Bubblewrap. Workflow tool enablement, sensitive-path checks and explicit denies remain authoritative. Unsupported forms retain exact-command approval; no command-name or prefix grant is introduced.
+
+
+## Rejected batches and artifact registration
+
+A rejected response has no effects: none of its actions run and none of its artifacts are stored. Earlier accepted actions remain recorded; rejection does not reset work. Root and child correction feedback includes the host's registered/pending required outputs. Assistant prose claiming registration, including text from a rejected response, does not alter that state.
+
+Submit one artifact action, wait for host acknowledgement, then finish in a later response. A root finish with missing required outputs receives the same bounded format/contract recovery allowance. Repeated premature finishes stop through the existing `missing_artifact` deviation path after recovery is exhausted; configured detectors/routing still apply. The parser never splits a multi-action response or executes its first block automatically. Permissions, required outputs and verification remain enforced.

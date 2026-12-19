@@ -125,14 +125,19 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: false }), area);
         return;
     }
+    let reply_modal = ((app.composer_active() && app.conversing_with_child())
+        || app.compose.code.is_some())
+        && !app.approval_visible();
     let outer = Layout::vertical([
         Constraint::Length(4),
-        Constraint::Min(if app.composer_active() && area.height < 22 {
-            0
-        } else {
-            3
-        }),
-        Constraint::Length(if app.composer_active() {
+        Constraint::Min(
+            if app.composer_active() && !reply_modal && area.height < 22 {
+                0
+            } else {
+                3
+            },
+        ),
+        Constraint::Length(if app.composer_active() && !reply_modal {
             if area.height < 22 {
                 area.height.saturating_sub(8)
             } else {
@@ -141,7 +146,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         } else {
             0
         }),
-        Constraint::Length(4),
+        Constraint::Length(if area.height < 18 { 2 } else { 4 }),
     ])
     .split(area);
     let (_workflow, raw_status, step) = match app.session() {
@@ -191,19 +196,49 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
     } else {
         raw_status.to_uppercase()
     };
-    let state_color = match status.as_str() {
-        "RUNNING" | "STARTING" => theme::FOCUS,
-        "BLOCKED"
-        | "INTERRUPTED"
-        | "INSTRUCTION REVIEW"
-        | "WAITING FOR PERMISSION"
-        | "PROVIDER REQUEST PAUSED" => theme::ATTENTION,
-        _ => theme::MUTED,
+    let state_color = if !app.questions.pending.is_empty() {
+        theme::ATTENTION
+    } else {
+        match status.as_str() {
+            "RUNNING" | "STARTING" => theme::FOCUS,
+            "BLOCKED"
+            | "INTERRUPTED"
+            | "INSTRUCTION REVIEW"
+            | "WAITING FOR PERMISSION"
+            | "PROVIDER REQUEST PAUSED" => theme::ATTENTION,
+            _ => theme::MUTED,
+        }
     };
     let state = if raw_status == "completed" && !permission_pending_here {
         format!("● Finished · {}", inline_display(step))
     } else {
         format!("● {} · {}", status.to_lowercase(), inline_display(step))
+    };
+    let state = if !app.questions.pending.is_empty() && area.width < 70 {
+        format!(
+            "● {} · {} answer{} needed",
+            status.to_lowercase(),
+            app.questions.pending.len(),
+            if app.questions.pending.len() == 1 {
+                ""
+            } else {
+                "s"
+            }
+        )
+    } else if !app.questions.pending.is_empty() {
+        format!(
+            "{state} · {} answer{} needed",
+            app.questions.pending.len(),
+            if app.questions.pending.len() == 1 {
+                ""
+            } else {
+                "s"
+            }
+        )
+    } else if app.questions.error.is_some() {
+        format!("{state} · question status unavailable")
+    } else {
+        state
     };
     let state_width = unicode_width::UnicodeWidthStr::width(state.as_str()) as u16;
     let title = format!("Greenlight / {}", inline_display(&app.shell.project));
@@ -256,6 +291,32 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
             );
         }
     }
+    if !app.other_project_owner() && !app.project.as_ref().is_some_and(|p| p.interrupted) {
+        if let Some(target) = app.questions.pending.first() {
+            let row = ratatui::layout::Rect::new(outer[0].x, outer[0].y + 1, outer[0].width, 1);
+            let text = format!(
+                "[a] Answer needed · {} · {} pending",
+                safe_display(&target.job),
+                app.questions.pending.len()
+            );
+            frame.render_widget(
+                Paragraph::new(fit(&text, row.width as usize)).style(
+                    Style::default()
+                        .fg(theme::ATTENTION)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                row,
+            );
+            if app.decision_layer() == actions::DecisionLayer::Workspace
+                && !app.composer_active()
+                && !app.searching
+                && !app.activity_filtering
+                && app.new_session.is_none()
+            {
+                app.shell.hit(row, shell::Action::AnswerPending);
+            }
+        }
+    }
     let mut x = outer[0].x;
     for (action, view) in [
         (shell::Action::Activity, View::Conversation),
@@ -265,14 +326,76 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         if app.session().is_none() {
             continue;
         }
-        let width = action.label().len() as u16 + 1;
-        shell::tab(
+        let compact = area.width < 70;
+        let label = match action {
+            shell::Action::Activity => "[1] Act",
+            shell::Action::Artifacts => "[2] Docs",
+            _ => "[3] Edits",
+        };
+        let width = if compact {
+            label.len() as u16 + 1
+        } else {
+            action.label().len() as u16 + 1
+        };
+        shell::tab_label(
             frame,
             app,
             ratatui::layout::Rect::new(x, outer[0].y + 2, width, 1),
             action,
-            app.view == view,
+            Line::from(if compact { label } else { action.label() }),
+            app.location.tab == location::Tab::from(view),
         );
+        x += width;
+    }
+    if app.session().is_some() {
+        let count = app.inbox.pending_count();
+        let label = if area.width < 70 {
+            "[4] Inbox".into()
+        } else {
+            format!(
+                "[4] Inbox{}",
+                if app.inbox.project { " (project)" } else { "" }
+            )
+        };
+        let badge = format!(
+            " {}{}",
+            count,
+            if app.inbox.availability_unknown() {
+                "+?"
+            } else {
+                ""
+            }
+        );
+        let width = label.len() as u16 + badge.len() as u16 + 1;
+        let rect = ratatui::layout::Rect::new(
+            x,
+            outer[0].y + 2,
+            width.min(outer[0].right().saturating_sub(x)),
+            1,
+        );
+        shell::tab_label(
+            frame,
+            app,
+            rect,
+            shell::Action::Inbox,
+            Line::from(vec![
+                Span::raw(label),
+                Span::styled(
+                    badge,
+                    Style::default()
+                        .fg(if count > 0 {
+                            theme::ERROR
+                        } else if app.inbox.availability_unknown() {
+                            theme::ATTENTION
+                        } else {
+                            theme::MUTED
+                        })
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]),
+            app.location.tab == location::Tab::Inbox,
+        );
+        app.shell.hit(rect, shell::Action::Inbox);
         x += width;
     }
     let header_actions = app.header_actions();
@@ -323,13 +446,28 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
     } else {
         [Constraint::Length(40), Constraint::Min(1)]
     };
-    let columns = Layout::horizontal(widths).split(outer[1]);
+    let content = Layout::vertical([
+        Constraint::Length(if app.approval_visible() {
+            1
+        } else {
+            location::banner_height(area.height)
+        }),
+        Constraint::Min(1),
+    ])
+    .split(outer[1]);
+    location::draw_banner(frame, app, content[0]);
+    let columns = Layout::horizontal(widths).split(content[1]);
 
     if show_sessions {
         navigation::draw(frame, app, columns[0]);
     }
     if overlay && app.details.page != Some(details::Page::Workspaces) {
-        app.shell.hits.borrow_mut().clear();
+        app.shell.hits.borrow_mut().retain(|hit| {
+            matches!(
+                hit.action,
+                shell::Action::AnswerPending | shell::Action::Inbox | shell::Action::Help
+            )
+        });
     }
     if let Some(prompt) = app
         .approval
@@ -464,12 +602,26 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
     } else if app.details.page.is_some() {
         details::draw(frame, app, columns[1]);
     } else if let Some(message) = &app.context_detail {
-        draw_scrolled(
+        let title = if message.starts_with("Conversation details ·") {
+            " Conversation details · Esc returns to chat "
+        } else {
+            " Attempt context · Esc closes "
+        };
+        reader::draw_document(
             frame,
             app,
-            Paragraph::new(crate::markdown::render(&safe_display(message)))
-                .wrap(Wrap { trim: false })
-                .block(border(" Attempt context · Esc closes ", true)),
+            reader::Document {
+                tag: format!(
+                    "context:{}",
+                    app.session()
+                        .map(|s| s.active_branch.as_str())
+                        .unwrap_or("")
+                ),
+                source: message,
+                markdown: false,
+                headers: Vec::new(),
+            },
+            border(title, true),
             columns[1],
         );
     } else if app.restart_plan.is_some() || !app.restart_choices.is_empty() {
@@ -502,7 +654,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
                 .wrap(Wrap { trim: false }),
             columns[1],
         );
-    } else if app.composer_active() {
+    } else if app.composer_active() && !reply_modal {
         let context = app
             .session()
             .map(|s| {
@@ -546,7 +698,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
             [Constraint::Min(1), Constraint::Length(0)]
         })
         .split(columns[1]);
-        let heading = Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).split(panes[0]);
+        let heading = Layout::vertical([Constraint::Length(0), Constraint::Min(1)]).split(panes[0]);
         frame.render_widget(
             Paragraph::new(format!("Artifacts · {} saved", app.artifacts.len()))
                 .style(Style::default().add_modifier(Modifier::BOLD)),
@@ -736,20 +888,72 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         }
     }
 
-    compose::draw_composer(frame, app, outer[2]);
+    let footer = if reply_modal {
+        let width = if area.width < 100 {
+            area.width
+        } else {
+            area.width.saturating_sub(8).min(110)
+        };
+        let height = area
+            .height
+            .saturating_sub(if area.height >= 20 { 2 } else { 0 })
+            .min(36);
+        let popup = ratatui::layout::Rect::new(
+            (area.width - width) / 2,
+            (area.height - height) / 2,
+            width,
+            height,
+        );
+        app.shell.hits.borrow_mut().clear();
+        frame
+            .buffer_mut()
+            .set_style(area, Style::default().fg(theme::BORDER));
+        frame.render_widget(ratatui::widgets::Clear, popup);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(ratatui::widgets::BorderType::Rounded)
+            .style(Style::default().bg(theme::BACKGROUND))
+            .border_style(Style::default().fg(theme::FOCUS))
+            .title(" Conversation · Esc postpones ");
+        let inside = block.inner(popup);
+        frame.render_widget(block, popup);
+        let panels = Layout::vertical([
+            Constraint::Length(location::banner_height(area.height)),
+            Constraint::Min(1),
+            Constraint::Length(if area.height < 18 { 2 } else { 4 }),
+        ])
+        .split(inside);
+        location::draw_banner(frame, app, panels[0]);
+        compose::draw_composer(frame, app, panels[1]);
+        panels[2]
+    } else {
+        compose::draw_composer(frame, app, outer[2]);
+        outer[3]
+    };
 
     let actions = app.footer_actions();
     let count = actions.len().max(1) as u16;
-    let all_fit = actions
-        .iter()
-        .map(|a| a.label().len() as u16 + 4)
-        .sum::<u16>()
+    let preferred_width = |action: shell::Action| {
+        if area.width < 100
+            && app.composer_active()
+            && app.conversing_with_child()
+            && matches!(
+                action,
+                shell::Action::SendReviewer | shell::Action::SendChildReply
+            )
+        {
+            12
+        } else {
+            action.label().len() as u16 + 4
+        }
+    };
+    let all_fit = actions.iter().map(|a| preferred_width(*a)).sum::<u16>()
         + count.saturating_sub(1)
-        <= outer[3].width;
-    let mut x = outer[3].x;
+        <= footer.width;
+    let mut x = footer.x;
     for (index, action) in actions.into_iter().enumerate() {
-        let preferred = action.label().len() as u16 + 4;
-        let remaining = outer[3].right().saturating_sub(x);
+        let preferred = preferred_width(action);
+        let remaining = footer.right().saturating_sub(x);
         let remaining_count = count.saturating_sub(index as u16);
         let width = preferred
             .min(if all_fit || action == shell::Action::Overview {
@@ -762,7 +966,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         shell::button(
             frame,
             app,
-            ratatui::layout::Rect::new(x, outer[3].y, width, 3),
+            ratatui::layout::Rect::new(x, footer.y, width, footer.height.saturating_sub(1).min(3)),
             action,
             app.shell.actions_focus && app.shell.action_index == index,
         );
@@ -770,7 +974,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
     }
     frame.render_widget(
         Paragraph::new(inline_display(&app.notice)).style(Style::default().fg(theme::MUTED)),
-        ratatui::layout::Rect::new(outer[3].x, outer[3].y + 3, outer[3].width, 1),
+        ratatui::layout::Rect::new(footer.x, footer.bottom().saturating_sub(1), footer.width, 1),
     );
 }
 

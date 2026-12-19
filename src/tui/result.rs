@@ -233,6 +233,9 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
             Style::default().fg(theme::MUTED).bg(theme::PANEL),
         ),
     ];
+    if !result.historical {
+        lines.drain(0..3);
+    }
     // Explicit excerpt; never insert the report body or infer a success/failure badge.
     let words = inline_display(&result.conclusion);
     let mut wrapped = vec![String::new()];

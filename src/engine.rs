@@ -30,6 +30,7 @@ macro_rules! console_eprintln {
 }
 
 pub(crate) struct ModelRequest<'a> {
+    pub actor: Option<&'a crate::context_child::Actor>,
     pub messages: &'a [serde_json::Value],
     pub interaction: Option<(&'a str, &'a str)>,
 }
@@ -44,6 +45,9 @@ pub struct Engine {
     pub cfg: Config,
     pub store: Store,
     pub provider: Provider,
+    request_routes:
+        std::cell::RefCell<std::collections::BTreeMap<(String, String), Option<String>>>,
+    pub(crate) provider_transports: std::collections::BTreeMap<String, Provider>,
     pub tools: Tools,
     /// The foreground TUI can suspend a failed request and explicitly retry its exact messages.
     pub interactive_provider_retry: bool,
@@ -58,6 +62,24 @@ impl Engine {
         let cfg = config::load_config(&root)?;
         let store = Store::open(&root)?;
         let provider = Provider::new(cfg.provider.clone());
+        let mut provider_transports = std::collections::BTreeMap::new();
+        for (name, settings) in cfg.provider_profiles.iter().chain(std::iter::once((
+            &"default".to_owned(),
+            cfg.original_provider.as_ref().unwrap(),
+        ))) {
+            let mut settings = settings.clone();
+            settings.profile_name = Some(name.clone());
+            let active = cfg.provider.profile_name.as_deref().unwrap_or("default");
+            let mut transport = if name == active {
+                provider.clone()
+            } else {
+                Provider::new(settings.clone())
+            };
+            transport.cfg = settings;
+            transport.retry_cancel = provider.retry_cancel.clone();
+            provider_transports.insert(name.clone(), transport);
+        }
+
         let tools = Tools::new(root.clone(), cfg.permissions.clone())?;
         Ok(Self {
             continuation: Default::default(),
@@ -69,12 +91,60 @@ impl Engine {
             cfg,
             store,
             provider,
+            provider_transports,
+            request_routes: Default::default(),
             tools,
             interactive_provider_retry: false,
             review_slots: tokio::sync::Semaphore::new(2),
             #[cfg(test)]
             child_commands: Default::default(),
         })
+    }
+    pub(crate) fn transport(&self, name: Option<&str>) -> Result<Provider> {
+        let mut transport = match name {
+            None => self.provider.clone(),
+            Some(name) => self
+                .provider_transports
+                .get(name)
+                .with_context(|| format!("Unknown captured provider profile {name}"))?
+                .clone(),
+        };
+        // UI workers replace these handles after startup; route through the
+        // current handles without recapturing credentials or request settings.
+        transport.retry_cancel = self.provider.retry_cancel.clone();
+        transport.live = self.provider.live.clone();
+        Ok(transport)
+    }
+    fn step_profile(&self, s: &Session, step: &str) -> Result<Option<String>> {
+        let key = (s.id.clone(), step.to_owned());
+        if let Some(profile) = self.request_routes.borrow().get(&key) {
+            return Ok(profile.clone());
+        }
+        let folder = crate::paths::workflows_directory(&self.root)?.join(&s.workflow);
+        let profile = if folder.join("workflow.yaml").exists() {
+            config::load_workflow(&self.root, &s.workflow)?
+                .steps
+                .get(step)
+                .and_then(|step| step.provider_profile.clone())
+        } else {
+            None
+        };
+        self.request_routes
+            .borrow_mut()
+            .insert(key, profile.clone());
+        Ok(profile)
+    }
+    fn request_profile(&self, s: &Session, step: &str, purpose: &str) -> Result<Option<String>> {
+        let role = self.cfg.role_provider(purpose);
+        if matches!(
+            purpose,
+            "manager" | "summarizer" | crate::context_memory::PURPOSE
+        ) {
+            return Ok(role.map(str::to_owned));
+        }
+        Ok(self
+            .step_profile(s, step)?
+            .or_else(|| role.map(str::to_owned)))
     }
     pub async fn run_named_check(&mut self, id: &str, name: &str, prepare: bool) -> Result<()> {
         let session = self.store.session(id)?;
@@ -184,6 +254,7 @@ impl Engine {
         model_override: Option<&str>,
     ) -> Result<()> {
         self.store.ensure_no_pending_writes()?;
+        self.store.ensure_no_pending_mcp()?;
         let mut s = self.store.session(session_id)?;
         self.tools.approvals.bind_session(&s.id)?;
         let mut steps = 0usize;
@@ -191,8 +262,23 @@ impl Engine {
         if !continuing {
             self.store.close_continuation(&s, false)?;
         }
+        let mut pinned_routes: Option<crate::provider_routes::Plan> = None;
         while s.status != "completed" && steps < 100 {
             let workflow = config::load_workflow(&self.root, &s.workflow)?;
+            let routing = crate::provider_routes::snapshot(&workflow.steps);
+            if let Some(pinned) = &pinned_routes {
+                let routed = !self.cfg.provider_roles.is_empty()
+                    || !pinned.profiles.is_empty()
+                    || !routing.profiles.is_empty();
+                if routed && pinned != &routing {
+                    let step = s.current_step.clone();
+                    self.block(&mut s, "Workflow provider routing changed during this run. Start a fresh attempt to use the changed routing; no request was sent to a different provider.", &step).await?;
+                    break;
+                }
+            } else {
+                pinned_routes = Some(routing);
+            }
+
             if !continuing {
                 self.store.validate_manager_routes(&s, &workflow)?;
             }
@@ -201,11 +287,56 @@ impl Engine {
                 .get(&s.current_step)
                 .context("current step absent from workflow")?
                 .clone();
+            self.request_routes.borrow_mut().insert(
+                (s.id.clone(), step.id.clone()),
+                step.provider_profile.clone(),
+            );
             let override_prompt = extra.unwrap_or("");
+            let purpose = if step.kind == "parallel_review" {
+                crate::parallel_review::PURPOSE
+            } else {
+                "coding"
+            };
+            let coding_differs = self.cfg.role_provider("coding").is_some_and(|name| {
+                name != self
+                    .cfg
+                    .provider
+                    .profile_name
+                    .as_deref()
+                    .unwrap_or("default")
+            });
+            // Legacy reviewers inherit the parent model. Across a configured
+            // provider boundary, use the verification profile's own default.
+            let inherited_coding_model = if step.provider_profile.is_none()
+                && self.cfg.role_provider(purpose).is_none()
+                && !coding_differs
+            {
+                self.cfg.model_roles.coding.as_deref()
+            } else {
+                None
+            };
+            let role_model = if purpose == crate::parallel_review::PURPOSE {
+                self.cfg
+                    .model_roles
+                    .verification
+                    .as_deref()
+                    .or(inherited_coding_model)
+            } else {
+                self.cfg.model_roles.coding.as_deref()
+            };
             let resolved_model = model_override
                 .or(step.model.as_deref())
-                .or(self.cfg.model_roles.coding.as_deref())
-                .unwrap_or(&self.cfg.provider.model)
+                .or(role_model)
+                .unwrap_or(
+                    &self
+                        .cfg
+                        .provider_config(
+                            step.provider_profile
+                                .as_deref()
+                                .or(self.cfg.role_provider(purpose)),
+                        )?
+                        .model,
+                )
                 .to_owned();
             let definition = serde_yaml::to_string(&step)?;
             let resolved_model = if continuing {
@@ -288,6 +419,7 @@ impl Engine {
                 self.execute_step(&s, &workflow, &step, override_prompt, &resolved_model)
                     .await
             };
+            self.tools.mcp = None;
             continuing = false;
             // Record even failed/blocked attempts, so an external edit cannot
             // disappear from the observed step's workspace history.
@@ -555,11 +687,32 @@ impl Engine {
         messages: &[serde_json::Value],
         interaction: Option<(&str, &str)>,
     ) -> Result<String> {
+        let role_default = if matches!(purpose, "verification" | "deviation-detector")
+            && self.step_profile(s, step)?.is_none()
+        {
+            let verification = self.cfg.role_provider("verification");
+            let coding_differs = self.cfg.role_provider("coding").is_some_and(|name| {
+                name != self
+                    .cfg
+                    .provider
+                    .profile_name
+                    .as_deref()
+                    .unwrap_or("default")
+            });
+            if verification.is_some() || coding_differs {
+                Some(self.cfg.provider_config(verification)?.model.as_str())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
         let model = if matches!(purpose, "verification" | "deviation-detector") {
             self.cfg
                 .model_roles
                 .verification
                 .as_deref()
+                .or(role_default)
                 .unwrap_or(model)
         } else {
             model
@@ -726,16 +879,19 @@ impl Engine {
         messages: &[serde_json::Value],
         interaction: Option<(&str, &str)>,
     ) -> Result<String> {
+        let profile = self.request_profile(s, step, purpose)?;
+        let transport = self.transport(profile.as_deref())?;
         self.dispatch_prepared_call(
             s,
             step,
             purpose,
             model,
             ModelRequest {
+                actor: None,
                 messages,
                 interaction,
             },
-            &self.provider,
+            &transport,
         )
         .await
     }
@@ -752,6 +908,7 @@ impl Engine {
         let interaction = request.interaction;
         use crate::provider_failure::{Failure, Kind};
         for attempt in 1..=5 {
+            self.store.ensure_no_pending_mcp()?;
             if transport
                 .retry_cancel
                 .load(std::sync::atomic::Ordering::SeqCst)
@@ -764,18 +921,18 @@ impl Engine {
             }
             let discover = true;
             #[cfg(test)]
-            let discover = discover && self.provider.script.is_none();
+            let discover = discover && transport.script.is_none();
             let metadata = if discover {
                 tokio::select! {
                     biased;
                     _ = crate::provider_failure::cancelled(&transport.retry_cancel) => {
                         return Err(Failure::local(Kind::Cancelled).into());
                     }
-                    metadata = crate::pricing::resolve(&self.root, &self.cfg.provider, model, false) => metadata,
+                    metadata = crate::pricing::resolve(&self.root, &transport.cfg, model, false) => metadata,
                 }
             } else {
-                self.cfg
-                    .provider
+                transport
+                    .cfg
                     .model_metadata
                     .get(model)
                     .cloned()
@@ -794,7 +951,9 @@ impl Engine {
             if attempt > 1 {
                 self.validate_pending_retry(s, purpose)?;
             }
-            let inference_slot = if purpose == crate::parallel_review::PURPOSE {
+            let inference_slot = if purpose == crate::parallel_review::PURPOSE
+                || (purpose == crate::context_memory::PURPOSE && request.actor.is_some())
+            {
                 let slot = tokio::select! {
                     biased;
                     _=crate::provider_failure::cancelled(&transport.retry_cancel)=>return Err(Failure::local(Kind::Cancelled).into()),
@@ -815,21 +974,37 @@ impl Engine {
             } else {
                 None
             };
-            let provider = reqwest::Url::parse(&self.cfg.provider.base_url)
+            let provider = reqwest::Url::parse(&transport.cfg.base_url)
                 .map(|url| url.origin().ascii_serialization())
                 .unwrap_or_else(|_| "unknown provider".into());
             let mut call =
                 crate::usage::Call::new(s, step, purpose, model, &provider, metadata, messages);
+            call.actor = request.actor.cloned();
+            call.context = Some(crate::context_measurement::Measurement::capture(
+                messages,
+                &call.counts.input,
+                &call.metadata,
+                u64::from(transport.cfg.max_tokens),
+            )?);
+            call.provider_profile = Some(
+                transport
+                    .cfg
+                    .profile_name
+                    .as_deref()
+                    .unwrap_or("default")
+                    .to_owned(),
+            );
+            if purpose != crate::context_memory::PURPOSE {
+                if let Some(preview) = &self.provider.live {
+                    preview.lock().unwrap().connection = Some(transport.connection_info());
+                }
+            }
+
             if let Some((message, snapshot)) = interaction {
                 call.manager_message_id = Some(message.into());
                 call.manager_snapshot_id = Some(snapshot.into());
             }
-            if let Some(tier) = transport.cfg.service_tier.as_ref().or(self
-                .cfg
-                .provider
-                .service_tier
-                .as_ref())
-            {
+            if let Some(tier) = transport.cfg.service_tier.as_ref() {
                 call.counts.notes.push(format!("Requested service_tier: {tier}. Standard-tier catalog pricing is not verified for this request."));
             }
             let registration = (|| -> Result<()> {
@@ -842,10 +1017,26 @@ impl Engine {
                     &self.cfg.budgets,
                     &mut call,
                     transport.cfg.max_tokens,
-                    transport.cfg.service_tier.is_some()
-                        || self.cfg.provider.service_tier.is_some(),
+                    transport.cfg.service_tier.is_some(),
                 )?;
                 self.store.begin_model_call(s, &mut call)?;
+                if let Some(actor) = &call.actor {
+                    self.store.event(
+                        s,
+                        Some(step),
+                        "context.child-dispatch",
+                        &json!({"call_id":call.id,"actor":actor}).to_string(),
+                    )?;
+                }
+                self.store.event(
+                    s,
+                    Some(step),
+                    "context.measured",
+                    &json!({
+                        "call_id": call.id, "measurement": call.context,
+                    })
+                    .to_string(),
+                )?;
                 crate::conversation_dump::record_request(
                     &self.store,
                     s,
@@ -895,7 +1086,7 @@ impl Engine {
                     .store(true, std::sync::atomic::Ordering::SeqCst);
             }
             let mut provider = transport.clone();
-            if purpose == "parallel-review" {
+            if matches!(purpose, "parallel-review" | crate::context_memory::PURPOSE) {
                 provider.live = None;
             }
             let result = provider.complete(model, messages).await;
@@ -923,7 +1114,7 @@ impl Engine {
                     call.estimated_cost = None;
                 }
             }
-            if transport.cfg.service_tier.is_some() || self.cfg.provider.service_tier.is_some() {
+            if transport.cfg.service_tier.is_some() {
                 call.estimated_cost = None;
             }
             self.store
@@ -960,7 +1151,7 @@ impl Engine {
                             delay.as_secs_f64()
                         );
                     }
-                    self.store.event(s,Some(step),"provider.retry",&serde_json::json!({"call_id":call.id,"purpose":purpose,"next_request":attempt+1,"wait_ms":delay.as_millis(),"message":if purpose=="summarizer" {"Waiting before summary retry; More → Stop summary cancels this background request"} else if purpose=="manager" {"Waiting before manager retry; /cancel-manager cancels future manager requests"} else {"Waiting before provider retry; k in TUI stops execution"}}).to_string())?;
+                    self.store.event(s,Some(step),"provider.retry",&serde_json::json!({"call_id":call.id,"purpose":purpose,"next_request":attempt+1,"wait_ms":delay.as_millis(),"message":if purpose=="summarizer" {"Waiting before summary retry; More → Stop summary cancels this background request"} else if purpose==crate::context_memory::PURPOSE {"Waiting before memory candidate retry; Ctrl-C cancels this CLI request"} else if purpose=="manager" {"Waiting before manager retry; /cancel-manager cancels future manager requests"} else {"Waiting before provider retry; k in TUI stops execution"}}).to_string())?;
                     if let Err(cancelled) =
                         crate::provider_failure::wait(delay, &transport.retry_cancel).await
                     {
@@ -969,6 +1160,8 @@ impl Engine {
                             Some(step),
                             if purpose == "summarizer" {
                                 "summary.retry-cancelled"
+                            } else if purpose == crate::context_memory::PURPOSE {
+                                "context.memory.retry-cancelled"
                             } else {
                                 "provider.retry-cancelled"
                             },
@@ -979,7 +1172,7 @@ impl Engine {
                     continue;
                 }
                 if failure.retryable {
-                    self.store.event(s,Some(step),if purpose=="summarizer" {"summary.retry-stopped"} else {"provider.retry-stopped"},"Automatic retry budget exhausted or Retry-After exceeds the 15-second per-wait limit; resume explicitly later.")?;
+                    self.store.event(s,Some(step),if purpose=="summarizer" {"summary.retry-stopped"} else if purpose==crate::context_memory::PURPOSE {"context.memory.retry-stopped"} else {"provider.retry-stopped"},"Automatic retry budget exhausted or Retry-After exceeds the 15-second per-wait limit; resume explicitly later.")?;
                     return Err(anyhow::Error::new(failure).context("Automatic retry budget exhausted or requested wait exceeds 15s; resume explicitly later."));
                 }
                 return Err(failure.into());
@@ -1142,7 +1335,9 @@ impl Engine {
                 let Some(summary) = summary else {
                     if matches!(&*self.frame.borrow(), crate::continuation::Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.agent.as_ref().is_some_and(|state| state.question.is_some())))
                     {
-                        return Ok(Outcome::Paused("Child input is pending. Open More → Reviewers: [r] replies to a question; [t] continues a child with a saved reply.".into()));
+                        return Ok(Outcome::Paused(
+                            crate::parallel_review::INPUT_PENDING.into(),
+                        ));
                     }
                     return Ok(Outcome::Paused("Review group has unfinished reviewers. Choose one or continue all saved work.".into()));
                 };
@@ -1214,9 +1409,13 @@ impl Engine {
                 let action = crate::tools::AgentAction {
                     action: "tool".into(),
                     activity_title: None,
+                    arguments: None,
                     tool: Some("shell".into()),
                     input: Some(cmd.into()),
                     path: None,
+                    start_line: None,
+                    query: None,
+                    end_line: None,
                     content: None,
                     name: None,
                     summary: None,
@@ -1308,6 +1507,7 @@ impl Engine {
                 .saturating_sub(context.len() + 4096),
         );
         context.push_str(&self.store.tool_rerun_context(s, rerun_budget)?);
+        context.push_str(&self.store.mcp_context(s, &step.id, 16_000)?);
         let mut remaining_draft_bytes = 24_000usize.min(
             self.cfg
                 .session
@@ -1351,6 +1551,16 @@ impl Engine {
         let tools = step.tools.as_deref().unwrap_or(&default_tools);
         context.push('\n');
         context.push_str(&crate::agent_protocol::tool_help(tools));
+        self.tools.mcp = None;
+        if tools.iter().any(|name| name.starts_with("mcp.")) {
+            let stop = self.tools.stop.clone();
+            let runtime = tokio::select! {
+                result = crate::mcp::Runtime::prepare(&self.root, tools) => result?,
+                _ = async { while !stop.load(std::sync::atomic::Ordering::SeqCst) { tokio::time::sleep(std::time::Duration::from_millis(25)).await; } } => bail!("MCP capability discovery stopped by user"),
+            };
+            context.push_str(&runtime.help()?);
+            self.tools.mcp = Some(runtime);
+        }
         context.push_str(crate::verification_workspace::capabilities());
         if tools
             .iter()
@@ -1388,14 +1598,20 @@ impl Engine {
             json!({"role":"user","content":context}),
         ];
         let mut replay = None;
+        let mut active_projection = None;
         if let crate::continuation::Frame::Coding {
             messages: saved,
             response,
+            projection,
         } = self.frame.borrow().clone()
         {
             messages = saved;
             replay = response;
+            active_projection = projection;
         }
+        let mut provenance = crate::context_plan::Transcript::default();
+        provenance.observe(&messages)?;
+        let mut exchange_start = None;
         let mut repairs = crate::agent_protocol::Repairs::default();
         // Continue until the model finishes, reports a deviation, or execution fails/stops.
         // Legacy max_turns settings are accepted for compatibility, not enforced.
@@ -1418,6 +1634,37 @@ impl Engine {
             if replay.is_none() && !frozen_retry {
                 self.store
                     .refresh_guidance_messages(s, &step.id, &mut messages)?;
+                if provenance.observe(&messages)? {
+                    // Guidance additions/withdrawals interrupt any unfinished repair chain.
+                    exchange_start = None;
+                }
+            }
+            let mut plan_recorded = false;
+            if self.cfg.context_compaction.is_some()
+                && replay.is_none()
+                && !frozen_retry
+                && active_projection.is_none()
+            {
+                let plan =
+                    self.store
+                        .record_context_plan(s, &step.id, &messages, &mut provenance)?;
+                plan_recorded = true;
+                match self
+                    .compact_root_boundary(s, &step.id, model, &messages, plan)
+                    .await?
+                {
+                    crate::context_controller::Outcome::Original => {}
+                    crate::context_controller::Outcome::RefreshGuidance => continue,
+                    crate::context_controller::Outcome::Applied {
+                        messages: prepared,
+                        projection,
+                    } => {
+                        messages = prepared;
+                        active_projection = Some(projection);
+                        provenance.observe(&messages)?;
+                        exchange_start = None;
+                    }
+                }
             }
             let bytes = serde_json::to_vec(&messages)?.len();
             if bytes > self.cfg.session.max_conversation_bytes {
@@ -1425,6 +1672,10 @@ impl Engine {
                 self.store
                     .event(s, Some(&step.id), "context.limit-reached", &reason)?;
                 bail!("{reason}");
+            }
+            if !plan_recorded && replay.is_none() && !frozen_retry {
+                self.store
+                    .record_context_plan(s, &step.id, &messages, &mut provenance)?;
             }
             let replaying = replay.is_some();
             let (raw, model_event) = if let Some(response) = replay.take() {
@@ -1443,6 +1694,7 @@ impl Engine {
                 response
             } else {
                 *self.frame.borrow_mut() = crate::continuation::Frame::Coding {
+                    projection: active_projection.clone(),
                     messages: messages.clone(),
                     response: None,
                 };
@@ -1461,6 +1713,7 @@ impl Engine {
                         self.store
                             .refresh_guidance_messages(s, &step.id, &mut messages)?;
                         *self.frame.borrow_mut() = crate::continuation::Frame::Coding {
+                            projection: active_projection.clone(),
                             messages: messages.clone(),
                             response: None,
                         };
@@ -1472,6 +1725,7 @@ impl Engine {
                 (raw, model_event)
             };
             *self.frame.borrow_mut() = crate::continuation::Frame::Coding {
+                projection: active_projection.clone(),
                 messages: messages.clone(),
                 response: Some((raw.clone(), model_event)),
             };
@@ -1494,22 +1748,55 @@ impl Engine {
             // An in-flight response cannot authorize work against an input
             // version that changed while the model was running.
             self.enforce_input_approvals(s, wf, step, &self.select_inputs(s, wf, step)?)?;
+            exchange_start.get_or_insert(messages.len());
             messages.push(json!({"role":"assistant","content":raw}));
-            let action = match parse_action(&raw) {
+            let parsed = parse_action(&raw);
+            let registered = self.store.current_run_artifacts(s, &step.id)?;
+            let missing = step
+                .outputs
+                .required
+                .iter()
+                .filter(|name| !registered.contains(name))
+                .collect::<Vec<_>>();
+            let premature_finish = parsed
+                .as_ref()
+                .is_ok_and(|action| action.action == "finish")
+                && !missing.is_empty();
+            let parsed = if premature_finish {
+                Err(anyhow!(
+                    "Finish rejected: required artifacts are not registered: {}",
+                    serde_json::to_string(&missing)?
+                ))
+            } else {
+                parsed
+            };
+            let action = match parsed {
                 Ok(a) => {
                     repairs.record(true);
                     a
                 }
                 Err(e) => {
-                    let result = crate::agent_protocol::correction(&e, tools);
-                    self.store
-                        .event(s, Some(&step.id), "protocol.error", &result)?;
+                    let result = format!(
+                        "{}\n{}",
+                        crate::agent_protocol::correction(&e, tools),
+                        crate::agent_protocol::artifact_status(&step.outputs.required, &registered)
+                    );
+                    self.store.event(
+                        s,
+                        Some(&step.id),
+                        "protocol.error",
+                        &format!("Invalid YAML action: {e:#}"),
+                    )?;
                     if let Some(reason) = repairs.record(false) {
                         self.store
                             .event(s, Some(&step.id), "protocol.repair-stopped", &reason)?;
+                        if premature_finish {
+                            return Ok(Outcome::Deviation("missing_artifact".into(), format!("Required outputs remain unregistered after bounded correction: {reason}")));
+                        }
                         bail!("{reason}");
                     }
                     messages.push(json!({"role":"user","content":result}));
+                    provenance.observe(&messages)?;
                     continue;
                 }
             };
@@ -1525,6 +1812,7 @@ impl Engine {
                     &serde_json::to_string(&annotation)?,
                 )?;
             }
+            let completed_tool_exchange = action.action == "tool";
             match action.action.as_str() {
                 "tool" => {
                     let kind = action.tool.as_deref().context("tool action missing tool")?;
@@ -1541,12 +1829,30 @@ impl Engine {
                     let execution: Result<String> = if tools.iter().any(|t| t == kind) {
                         let result = self
                             .tools
-                            .call_journaled(&action, &self.store, s, &step.id)
+                            .call_journaled(&action, &self.store, s, &step.id, Some(request_event))
                             .await;
                         self.log_permissions(s, step)?;
                         // An uncertain write must stop execution, not become
                         // a retryable tool error in the model conversation.
                         self.store.ensure_no_pending_writes()?;
+                        if let Err(pending) = self.store.ensure_no_pending_mcp() {
+                            let error = result
+                                .as_ref()
+                                .err()
+                                .map(|error| format!("{error:#}"))
+                                .unwrap_or_else(|| pending.to_string());
+                            self.store.tool_outcome(
+                                s,
+                                &step.id,
+                                request_event,
+                                kind,
+                                "tool.error",
+                                &format!(
+                                    "MCP outcome is uncertain; remote effects may exist.\n{error}"
+                                ),
+                            )?;
+                            return Err(pending);
+                        }
                         result
                     } else {
                         Err(anyhow!(
@@ -1677,6 +1983,14 @@ impl Engine {
                     return Ok(Outcome::Done(action.summary.unwrap_or_default()));
                 }
                 _ => bail!("unexpected action"),
+            }
+            if let Some(start) = exchange_start.take() {
+                if completed_tool_exchange {
+                    provenance.complete(&messages, start)?;
+                } else {
+                    // Artifact/draft and detector evidence remain protected in this first planner.
+                    provenance.observe(&messages)?;
+                }
             }
         }
     }
@@ -2142,3 +2456,7 @@ mod name_tests {
 #[cfg(test)]
 #[path = "provider_engine_tests.rs"]
 mod provider_failure_tests;
+
+#[cfg(test)]
+#[path = "provider_routing_tests.rs"]
+mod provider_routing_tests;

@@ -60,7 +60,10 @@ impl App {
             || !self.restart_choices.is_empty()
     }
     pub(super) fn remember_reading(&mut self) {
-        if self.reading.modal || self.reading_overlay() {
+        if self.reading.modal
+            || self.reading_overlay()
+            || (self.composer_active() && self.conversing_with_child())
+        {
             return;
         }
         let Some(scope) = self.reading.scope.clone() else {
@@ -139,7 +142,7 @@ impl App {
         true
     }
     pub(super) fn restore_reading(&mut self) {
-        if self.reading_overlay() {
+        if self.reading_overlay() || (self.composer_active() && self.conversing_with_child()) {
             return;
         }
         let saved = self

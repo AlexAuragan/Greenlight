@@ -1,0 +1,35 @@
+Greenlight / project                                                                               ● running · implement
+
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox · 0                              [f] Sessions    [c] Details  [h] Help
+
+╭ Progress · Space expands · Enter insp╮╭─ Live model output · unvalidated preview ────────────────────────────────────╮
+│  ▸ Session / other records           ││MODEL_OUTPUT_00 · work in progress                                            │
+│    Recorded work · 0 calls · 0 errors││MODEL_OUTPUT_01 · work in progress                                            │
+│› ▾ implement                         ││MODEL_OUTPUT_02 · work in progress                                            │
+│    Started · 1 calls · 0 errors      ││MODEL_OUTPUT_03 · work in progress                                            │
+│      · Step started                  ││MODEL_OUTPUT_04 · work in progress                                            │
+│      · Technical event               ││MODEL_OUTPUT_05 · work in progress                                            │
+│      · Tool · read · returned        ││MODEL_OUTPUT_06 · work in progress                                            │
+│      · Technical event               ││MODEL_OUTPUT_07 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_08 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_09 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_10 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_11 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_12 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_13 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_14 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_15 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_16 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_17 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_18 · work in progress                                            │
+│                                      ││MODEL_OUTPUT_19 · work in progress                                            │
+│                                      ││                                                                              │
+│                                      ││                                                                              │
+│                                      ││                                                                              │
+│                                      ││                                                                              │
+│                                      ││                                                                              │
+│                                      ││                                                                              │
+╰──────────────────────────────────────╯╰fixture-model · Receiving model output…───────────────────────────────────────╯
+╭───────────────────────╮ ╭──────────╮ ╭──────────╮
+│ [Enter] Open selected │ │ [k] Stop │ │ [.] More │
+╰───────────────────────╯ ╰──────────╯ ╰──────────╯

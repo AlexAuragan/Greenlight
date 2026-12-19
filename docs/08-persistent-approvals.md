@@ -21,7 +21,9 @@ Session grants: `<project>/.greenlight/state/session-approvals/<session-UUID>.ya
 
 Project grants: `<project>/.greenlight/state/approvals.yaml` (ignored by Git and not writable using the native agent file tool).
 
-Global grants: `${XDG_CONFIG_HOME}/greenlight/approvals.yaml` (when `XDG_CONFIG_HOME` is absolute), otherwise `~/.config/greenlight/approvals.yaml`.
+Global grants: `${XDG_CONFIG_HOME}/greenlight/approvals.yaml` when the **inherited** `XDG_CONFIG_HOME` is absolute; otherwise `${HOME}/.config/greenlight/approvals.yaml` when inherited `HOME` is absolute.
+
+The host location is captured once at startup, before either project dotenv file is loaded. Neither `.greenlight/.env` nor `.env` can select or fill a missing global approval location. If no absolute host location exists, global grants stay unavailable while project/session grants remain usable. Export an absolute `HOME` or `XDG_CONFIG_HOME` in the launching environment and restart Greenlight to change the host location. Existing legitimate grant files are read in place; no migration is needed. A backend embedding that skips trusted startup capture cannot use ambient global grants.
 
 Example:
 

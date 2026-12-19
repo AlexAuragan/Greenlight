@@ -3,6 +3,7 @@ use super::*;
 
 impl App {
     pub(super) fn switch_view(&mut self, view: View) {
+        self.location.tab = view.into();
         if self.view == view {
             return;
         }
@@ -104,6 +105,21 @@ impl App {
             || ((self.approval_visible() || self.edits.pending.is_some()) && self.viewport.1 < 20)
     }
     pub(super) fn navigate(&mut self, delta: isize) {
+        if self.view == View::Conversation && self.focus == Focus::Events && self.grouped_activity()
+        {
+            self.follow_activity = false;
+            self.progress.index =
+                move_index(self.progress.index, delta, self.progress.rows().len());
+            if let Some((group, event)) = self.progress.selected() {
+                let id = event.or_else(|| group.events.last().copied());
+                if let Some(index) = id.and_then(|id| self.events.iter().position(|e| e.id == id)) {
+                    self.event_index = index;
+                }
+                self.progress.inspect_group = event.is_none();
+            }
+            self.detail_scroll = 0;
+            return;
+        }
         match self.focus {
             Focus::Compose | Focus::Detail => (),
             Focus::Sessions => self.navigation.select(delta),
@@ -136,6 +152,13 @@ impl App {
                 .navigation
                 .select(if last { isize::MAX } else { isize::MIN }),
             Focus::Events => {
+                if self.view == View::Conversation && self.grouped_activity() {
+                    self.progress.index = if last {
+                        self.progress.rows().len().saturating_sub(1)
+                    } else {
+                        0
+                    };
+                }
                 self.follow_activity = last;
                 self.event_index = if last {
                     self.events.len().saturating_sub(1)

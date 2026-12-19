@@ -1,0 +1,14 @@
+╭ Conversation · Esc postpones ────────╮
+│R  [b] History [w] Save text [h] Help │
+│╭ Conversation history · PgUp/PgDn sc╮│
+││╭ [A] Assistant · Earlier question  ││
+││Can you check the tests?            ││
+││╰────────────────────               ││
+││                                    ││
+│╰────────────────────────────────────╯│
+│╭ [U] You · Draft ───────────────────╮│
+││Type your reply…                    ││
+│╰────────────────────────────────────╯│
+│ [Enter]  [C] Copy… [c] Copy…   [Esc] │
+│Workflow needs attention. Review the e│
+╰──────────────────────────────────────╯

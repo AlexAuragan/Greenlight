@@ -102,7 +102,7 @@ fn screen(app: &mut App, width: u16, height: u16) -> String {
 async fn workspace_tui_prepare_and_bind_are_explicit_and_never_request_inference() {
     let (root, store, s, mut app) = setup(false).await;
     activate(&mut app, root.path(), &store, shell::Action::Reviewers);
-    assert!(app.footer_actions().contains(&shell::Action::Workspaces));
+    assert!(app.more_actions().contains(&shell::Action::Workspaces));
     activate(&mut app, root.path(), &store, shell::Action::Workspaces);
     assert!(app
         .footer_actions()

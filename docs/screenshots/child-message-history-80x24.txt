@@ -1,0 +1,23 @@
+Greenlight / project                   ● blocked · investigate · 1 answer needed
+╭ Conversation · Esc postpones ────────────────────────────────────────────────╮
+│Reply · permissions stay separate          [b] History [w] Save text [h] Help │
+│╭ Conversation history · PgUp/PgDn scroll ───────────────────────────────────╮│
+││╭ [A] Assistant · Earlier question                                          ││
+││Can you check the tests?                                                    ││
+││╰────────────────────                                                       ││
+││                                                                            ││
+││╭ [U] You · Saved · awaiting delivery                                       ││
+││Earlier tests passed locally.                                               ││
+││╰────────────────────                                                       ││
+│╰────────────────────────────────────────────────────────────────────────────╯│
+│╭ [U] You · Draft ───────────────────────────────────────────────────────────╮│
+││Type your reply…                                                            ││
+││                                                                            ││
+││                                                                            ││
+│╰────────────────────────────────────────────────────────────────────────────╯│
+│Enter sends · Alt+Enter newline · PgUp/PgDn question · Esc keeps draft        │
+│╭────────────╮ ╭───────────────────╮ ╭───────────────╮ ╭────────────╮         │
+││ Send reply │ │ [C] Copy question │ │ [c] Copy code │ │ [Esc] Back │         │
+│╰────────────╯ ╰───────────────────╯ ╰───────────────╯ ╰────────────╯         │
+│Workflow needs attention. Review the evidence before continuing.              │
+╰──────────────────────────────────────────────────────────────────────────────╯

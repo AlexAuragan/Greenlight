@@ -1,4 +1,8 @@
-# GL-021 runnable child audit example
+# GL-021 runnable examples
+
+For a ready-made local Ollama test project, run `python3 examples/gl021/prepare-test.py /tmp/greenlight-gl021-test` from the Greenlight checkout. The script refuses existing destinations, makes no inference requests and configures `qwen3.5:9b`. Follow the generated `MANUAL-TEST.md` or [read the walkthrough here](MANUAL-TEST.md). It supplies real buggy source/tests and the dedicated **gl021-fix-discount** workflow.
+
+## Read-only audit example
 
 This opt-in example combines nested native reads, two independent review requests per child, pinned human gates, a user-question pause and final parent consumption. It does not modify project source or run shell commands. These exact workflow files also drive the automated acceptance test; there is no separate YAML fixture to drift away from this example.
 

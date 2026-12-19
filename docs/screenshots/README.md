@@ -116,3 +116,43 @@ Running Activity now prioritizes output in a 1/3–2/3 split (scripted, unvalida
 - [Selected tool output in the same right pane](running-output-tool-120x36.png) · [exact text](running-output-tool-120x36.txt)
 
 These captures are exported by the `running_output` presentation tests. Narrow-screen stacking, full-width output, one-line row hit testing and cross-session stream isolation are covered by the same fixtures.
+
+## GL-037 child question/reply reader — 2026-12-11
+
+Actual Ratatui TestBackend captures with synthetic question/draft data, right-padding and trailing empty rows trimmed:
+[80×24](gl037-child-reply-80x24.txt) and [120×40](gl037-child-reply-120x40.txt).
+The question has more content below the visible viewport; PgUp/PgDn scrolls it
+without changing the draft. Text captures show layout, not terminal color fidelity.
+Regenerate through `GREENLIGHT_TUI_SNAPSHOTS=DIR cargo test child_reply_composer`.
+The Inbox tab and grouped progress are still planned, not present in these captures.
+
+The child-reply captures now show the dismissible conversation modal and answer
+count. Its Help button is inside the modal; Esc preserves the draft and pending
+question. A direct [4] action and persistent banner open it from the workspace.
+The current notification scope is unanswered child questions in the selected
+session, not all project requests.
+
+## GL-037 full UX pass — 2026-12-12
+
+Current actual Ratatui captures (synthetic host records, no model inference):
+
+- [Inbox](inbox-question-80x24.png), [wide](inbox-question-120x40.png), [narrow](inbox-question-40x14.png).
+- [Question/reply](child-conversation-80x24.png), [history](child-message-history-120x40.png), [code selection](child-code-copy-80x24.png).
+- [Grouped progress and live output](running-output-columns-120x36.png), [expanded supporting records](running-progress-expanded-120x36.png).
+- [Typed rejection](typed-response-error-80x24.png), [initial attention focus](attention-initial-focus-80x24.png).
+
+Matching text/SVG grids are beside each image. The conversation, code, error and attention states also have 40×14 and 120×40 captures. Historical captures above describe earlier increments; the current Inbox is [4], with [a] as the direct answer shortcut. Regenerate using `GREENLIGHT_CAPTURE_DIR=DIR cargo test tui::`; use the explicit baseline-update flag only when updating the two checked-in result/artifact text expectations. Keyboard/expiry/file-export assertions are automated separately; these images do not claim a live Ollama acceptance test.
+
+## GL-037 screenshot feedback polish — 2026-12-12
+
+Current follow-up captures, generated from actual Ratatui cells with saved synthetic agent state:
+
+- [Named agents](polish-agents-list-80x24.png) and [agent status cards](polish-agent-status-80x24.png).
+- [Requests in Inbox](polish-inbox-paused-agents-80x24.png) and [direct paused-agent conversation](polish-paused-agent-chat-80x24.png).
+- [Workflow/agent hierarchy](polish-agents-tree-120x40.png) and [boxed agent activity](polish-agent-activity-cards-120x40.png).
+
+Matching text and SVG files preserve each terminal grid. Named agents, status, Inbox, chat and activity cards also have 40×14 and 120×40 captures. The model/tool data is synthetic; it includes actual host-shaped format errors separately from tool results. The chat opens at the latest recorded pause, and Enter/Right/Left/Esc behavior is tested separately. Earlier captures above document earlier iterations; these follow-up captures show the current banners, selected-tab style and direct conversation route.
+
+## Conversation details button — 2026-12-12
+
+The updated [paused chat](polish-paused-agent-chat-80x24.png) has a visible **[D] Conversation details** button and top-row Copy code. The [details reader](conversation-details-reader-80x24.png) shows explicitly requested forensic evidence, including original system messages. [Wide](conversation-details-reader-120x40.png) and [narrow](conversation-details-reader-40x14.png) captures use synthetic saved state; interaction tests verify Esc restores the same draft and scroll position. Exact per-request expansion is covered by a separate scripted provider regression, not live inference.

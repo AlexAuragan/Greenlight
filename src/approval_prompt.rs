@@ -22,6 +22,7 @@ pub enum ApprovalMode {
     Persistent,
     ConfirmPersistent,
     ProviderRetry,
+    Mcp,
 }
 
 impl ApprovalMode {
@@ -35,6 +36,7 @@ impl ApprovalMode {
             Self::Human | Self::ConfirmPersistent | Self::ProviderRetry => {
                 matches!(answer, 'y' | 'n')
             }
+            Self::Mcp => matches!(answer, 'y' | 's' | 'p' | 'n'),
             Self::Tool => matches!(answer, 'y' | 'a' | 'n'),
             Self::Persistent => matches!(answer, 'y' | 'a' | 's' | 'p' | 'g' | 'n'),
         }
@@ -102,6 +104,13 @@ pub enum PromptDriver {
 }
 
 impl PromptDriver {
+    pub(crate) fn context(&self) -> Option<&crate::approval_context::Context> {
+        match self {
+            Self::ScopedTerminal { scope, .. } => Some(scope),
+            Self::Tui { scope, .. } => scope.as_ref(),
+            Self::Terminal => None,
+        }
+    }
     pub(crate) fn ask_with_command(
         &self,
         prompt: &str,

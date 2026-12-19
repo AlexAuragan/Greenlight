@@ -9,7 +9,7 @@ pub(super) use super::actions::Action;
 #[derive(Clone, Debug)]
 pub(super) struct Hit {
     area: Rect,
-    action: Action,
+    pub(super) action: Action,
 }
 pub(super) struct Shell {
     pub project: String,
@@ -22,6 +22,7 @@ pub(super) struct Shell {
     pub actions_focus: bool,
     pub action_index: usize,
     pub request_epoch: u64,
+    pub mcp_pending: bool,
     pub help_scroll: u16,
     pub help_actions: bool,
     pub help_action_index: usize,
@@ -42,6 +43,7 @@ impl Default for Shell {
             actions_focus: false,
             action_index: 0,
             request_epoch: 0,
+            mcp_pending: false,
             help_scroll: 0,
             help_actions: false,
             help_action_index: 0,
@@ -86,6 +88,13 @@ impl App {
             ":{}:{}:{:?}",
             self.shell.more, self.shell.menu_index, self.shell.actions_focus
         ) + &format!(
+            ":{:?}",
+            self.progress
+                .rows()
+                .iter()
+                .map(|(index, event)| (self.progress.groups[*index].id, *event))
+                .collect::<Vec<_>>()
+        ) + &format!(
             ":{:?}:{:?}:{:?}",
             self.details.page,
             self.details.selected,
@@ -93,43 +102,71 @@ impl App {
                 .page
                 .and(self.details.report.as_ref())
                 .map(|r| r.calls.iter().map(|c| c.id.as_str()).collect::<Vec<_>>())
-        ) + &format!(
-            ":groups:{}:{}:{:?}",
-            self.details.group_index,
-            self.details.groups_by_step,
-            self.details.groups.as_ref().and_then(|g| g.cutoff)
-        ) + &format!(
-            ":{:?}:{}:{}",
-            self.compose.mode, self.checkpoint.reading, self.checkpoint.index
-        ) + &format!(
-            ":{}:{:?}:{:?}:{:?}",
-            self.edits.overview,
-            self.edits.hunk,
-            self.navigation.selected,
-            self.navigation
-                .candidates
-                .iter()
-                .map(|s| s.id.as_str())
-                .collect::<Vec<_>>()
-        ) + &format!(
-            ":{}:{}:{}",
-            self.navigation.error.is_some(),
-            self.navigation.load_error.is_some(),
-            self.navigation.missing.is_some()
-        ) + &format!(
-            ":{:?}",
-            self.sessions
-                .iter()
-                .map(|s| s.id.as_str())
-                .collect::<Vec<_>>()
-        ) + &format!(
-            ":{:?}",
-            self.edits
-                .files
-                .iter()
-                .map(|f| (&f.path, f.revision, f.kept))
-                .collect::<Vec<_>>()
-        ) + &format!(":workspaces:{}", self.child_workspaces.revision)
+        ) + &format!(":tab:{:?}:zoom:{:?}", self.location.tab, self.progress.zoom)
+            + &format!(
+                ":inbox:{:?}:questions:{:?}",
+                self.inbox
+                    .rows
+                    .iter()
+                    .map(|row| &row.id)
+                    .collect::<Vec<_>>(),
+                self.questions
+                    .pending
+                    .iter()
+                    .map(|t| (&t.job, t.question.as_ref().map(|q| &q.id)))
+                    .collect::<Vec<_>>()
+            )
+            + &format!(
+                ":groups:{}:{}:{:?}",
+                self.details.group_index,
+                self.details.groups_by_step,
+                self.details.groups.as_ref().and_then(|g| g.cutoff)
+            )
+            + &format!(
+                ":{:?}:{}:{}",
+                self.compose.mode, self.checkpoint.reading, self.checkpoint.index
+            )
+            + &format!(
+                ":chat:{:?}:code:{:?}",
+                self.opened_child_question().map(|(_, q)| &q.id),
+                self.compose
+                    .code
+                    .as_ref()
+                    .map(|p| (p.index, p.blocks.len()))
+            )
+            + &format!(
+                ":{}:{:?}:{:?}:{:?}",
+                self.edits.overview,
+                self.edits.hunk,
+                self.navigation.selected,
+                self.navigation
+                    .candidates
+                    .iter()
+                    .map(|s| s.id.as_str())
+                    .collect::<Vec<_>>()
+            )
+            + &format!(
+                ":{}:{}:{}",
+                self.navigation.error.is_some(),
+                self.navigation.load_error.is_some(),
+                self.navigation.missing.is_some()
+            )
+            + &format!(
+                ":{:?}",
+                self.sessions
+                    .iter()
+                    .map(|s| s.id.as_str())
+                    .collect::<Vec<_>>()
+            )
+            + &format!(
+                ":{:?}",
+                self.edits
+                    .files
+                    .iter()
+                    .map(|f| (&f.path, f.revision, f.kept))
+                    .collect::<Vec<_>>()
+            )
+            + &format!(":workspaces:{}", self.child_workspaces.revision)
     }
     pub(super) fn begin_frame(&self) {
         self.shell.hits.borrow_mut().clear();
@@ -152,6 +189,7 @@ impl App {
             || !self.restart_choices.is_empty()
             || self.edits.pending.is_some()
             || self.artifact_browser.is_some()
+            || self.compose.code.is_some()
     }
     pub(super) fn workflow_live_output(&self) -> Option<&crate::provider::stream::Preview> {
         let session = self.session()?;
@@ -164,11 +202,78 @@ impl App {
         self.focus == Focus::Compose && !self.blocking_surface()
     }
     pub(super) fn more_actions(&self) -> Vec<Action> {
+        if self.details.page == Some(details::Page::Reviewers) {
+            let mut actions = vec![
+                Action::InspectAgent,
+                Action::ChildConversation,
+                Action::RefreshReviewers,
+            ];
+            if let Some(snapshot) = &self.details.reviewers {
+                if snapshot
+                    .jobs()
+                    .get(self.details.reviewer_index)
+                    .and_then(|job| job.agent.as_ref())
+                    .is_some_and(|agent| agent.writer)
+                {
+                    actions.push(Action::Workspaces);
+                }
+                if snapshot.stoppable.get(self.details.reviewer_index) == Some(&true) {
+                    actions.push(Action::StopReviewer);
+                }
+                if snapshot.can_continue(self.details.reviewer_index) {
+                    actions.push(Action::RetryReviewer);
+                }
+            }
+            return actions;
+        }
+
+        if matches!(
+            self.details.page,
+            Some(details::Page::ReviewerReport | details::Page::ChildConversation)
+        ) {
+            return vec![
+                Action::ChildConversation,
+                Action::Editor,
+                Action::CopyCode,
+                Action::SaveText,
+            ];
+        }
+        if matches!(
+            self.details.page,
+            Some(details::Page::Run | details::Page::Technical)
+        ) {
+            let mut actions = vec![
+                Action::Usage,
+                Action::Provider,
+                Action::ConversationDump,
+                Action::ExportVerification,
+                Action::ExportNativePatch,
+                Action::RecordCheckpoint,
+                Action::RouteStatus,
+                Action::CompareBranches,
+                Action::GenerateSummary,
+                Action::LatestSummary,
+                Action::Conversation,
+                Action::AskManager,
+                Action::ManagerReplies,
+                Action::Preview,
+                Action::Expand,
+                Action::Copy,
+                Action::SaveText,
+                Action::Editor,
+                Action::Help,
+            ];
+            if self.summary_running() {
+                actions.push(Action::CancelSummary);
+            }
+            return actions;
+        }
         if self.details.page == Some(details::Page::Workspaces) && self.diagnostic.is_none() {
             return self.child_workspaces.actions(self.runner.is_some());
         }
         if self.diagnostic.is_some() || self.attention_visible() {
             let mut actions = vec![
+                Action::Reviewers,
                 Action::RecordedActivity,
                 Action::Conversation,
                 Action::AskManager,
@@ -176,6 +281,9 @@ impl App {
                 Action::Provider,
                 Action::ConversationDump,
             ];
+            if !self.questions.pending.is_empty() {
+                actions.insert(0, Action::AnswerPending);
+            }
             if (self.diagnostic.is_none() || self.diagnostic_attention)
                 && self.attention.as_ref().is_some_and(|s| s.resumable)
             {
@@ -213,22 +321,26 @@ impl App {
         }
 
         if self.session().is_none() {
-            return vec![Action::New, Action::Sessions, Action::Help];
+            return vec![
+                Action::New,
+                Action::Sessions,
+                Action::McpOutcomes,
+                Action::Help,
+            ];
         }
         let mut actions = vec![
-            Action::Activity,
-            Action::Artifacts,
-            Action::Edits,
+            Action::Inbox,
+            Action::Reviewers,
+            Action::Workspaces,
+            Action::McpOutcomes,
+            Action::RawEvents,
+            Action::RawEvidence,
+            Action::CopyCode,
+            Action::SaveText,
             Action::New,
             Action::Usage,
             Action::Provider,
             Action::ConversationDump,
-            Action::ExportVerification,
-            Action::Reviewers,
-            Action::Workspaces,
-            Action::ExportNativePatch,
-            Action::RecordCheckpoint,
-            Action::RouteStatus,
         ];
         if self.session().is_some_and(|s| s.status == "completed")
             && !(self.result_open && self.view == View::Conversation)
@@ -287,36 +399,22 @@ impl App {
         {
             actions.push(Action::RestoreInstruction);
         }
-        if self.session().is_some() {
-            actions.extend([
-                Action::CompareBranches,
-                Action::GenerateSummary,
-                Action::LatestSummary,
-                Action::Conversation,
-                Action::AskManager,
-                Action::ManagerReplies,
-            ]);
-        }
-        if self.summary_running() {
-            actions.push(Action::CancelSummary);
-        }
-        actions.push(Action::Sessions);
-        if self.session().is_some() {
-            actions.push(Action::Details);
-        }
+        actions.push(Action::Details);
+        actions.push(Action::AskManager);
         actions.push(Action::Help);
-        actions.extend([Action::Preview, Action::Expand]);
         actions
     }
     pub(super) fn header_actions(&self) -> Vec<Action> {
-        if self.blocking_surface() || self.session_total == 0 {
+        let actions = if self.blocking_surface() || self.session_total == 0 {
             vec![Action::Help]
         } else if self.session().is_none() {
             vec![Action::Sessions, Action::Help]
         } else {
             vec![Action::Sessions, Action::Details, Action::Help]
-        }
+        };
+        actions
     }
+
     fn selected_route_event(&self) -> Option<i64> {
         let event = self.event()?;
         if event.kind != "manager.result" {
@@ -349,6 +447,11 @@ impl App {
         if event.kind == "tool.request" {
             return Some(event.id);
         }
+        if event.kind.starts_with("mcp.") {
+            return serde_json::from_str::<crate::mcp_journal::Intent>(&event.data)
+                .ok()?
+                .request_event;
+        }
         self.activity_cards
             .tools
             .get(&event.id)
@@ -356,6 +459,32 @@ impl App {
     }
     pub(super) fn footer_actions(&self) -> Vec<Action> {
         let mut actions = self.base_footer_actions();
+        if self.shell.mcp_pending
+            && (!self.reading_overlay() || self.diagnostic.is_some())
+            && !self.composer_active()
+            && !self.approval_visible()
+        {
+            actions.insert(0, Action::McpOutcomes);
+        }
+        if !self.reading_overlay()
+            && !self.composer_active()
+            && self.focus == Focus::Detail
+            && self.conversation_detail_target().is_some()
+        {
+            actions.insert(1.min(actions.len()), Action::ConversationDetails);
+        }
+        if !self.questions.pending.is_empty()
+            && self.attention_visible()
+            && self.details.page.is_none()
+            && !self.composer_active()
+            && self.decision_layer() == actions::DecisionLayer::Workspace
+        {
+            for action in &mut actions {
+                if *action == Action::Reviewers {
+                    *action = Action::AnswerPending;
+                }
+            }
+        }
         if !self.reading_overlay() && !self.composer_active() && self.view == View::Conversation {
             if self.event().is_some_and(|e| {
                 e.kind == "manager.result"
@@ -475,6 +604,15 @@ impl App {
                 }
             };
         }
+        if self.compose.code.is_some() && self.decision_layer() == actions::DecisionLayer::Workspace
+        {
+            return vec![
+                Action::CopySelectedCode,
+                Action::SaveText,
+                Action::CloseCode,
+                Action::Help,
+            ];
+        }
         if self.composer_active() {
             if matches!(
                 self.compose.mode,
@@ -494,6 +632,18 @@ impl App {
                 compose::Mode::Reviewer if self.replying_to_child() => Action::SendChildReply,
                 compose::Mode::Reviewer => Action::SendReviewer,
             };
+            if self.conversing_with_child() {
+                return vec![
+                    send,
+                    if self.replying_to_child() {
+                        Action::CopyQuestion
+                    } else {
+                        Action::Copy
+                    },
+                    Action::ConversationDetails,
+                    Action::Close,
+                ];
+            }
             return vec![
                 send,
                 if self.compose.mode == compose::Mode::Manager && !self.can_resume_message() {
@@ -543,11 +693,32 @@ impl App {
         if self.edits.pending.is_some() {
             return vec![Action::CancelRevert, Action::ConfirmRevert, Action::Help];
         }
+        if self
+            .context_detail
+            .as_ref()
+            .is_some_and(|text| text.starts_with("Conversation details ·"))
+        {
+            return vec![Action::Copy, Action::SaveText, Action::Close, Action::Help];
+        }
         if self.blocking_surface() {
             return vec![Action::Help, Action::Close];
         }
         if self.session().is_none() {
             return vec![Action::New, Action::More];
+        }
+        if self.view == View::Conversation
+            && self.grouped_activity()
+            && !self.progress.zoom.is_empty()
+        {
+            return vec![
+                if self.focus == Focus::Detail {
+                    Action::Close
+                } else {
+                    Action::Open
+                },
+                Action::ProgressUp,
+                Action::More,
+            ];
         }
         if self.saved_workflow_request
             && self.runner.is_none()
@@ -555,7 +726,11 @@ impl App {
             && !self.attention.as_ref().is_some_and(|state| {
                 matches!(
                     state.kind,
-                    attention::Kind::Owner | attention::Kind::Writes | attention::Kind::Observing
+                    attention::Kind::Owner
+                        | attention::Kind::Writes
+                        | attention::Kind::Observing
+                        | attention::Kind::ChildInput
+                        | attention::Kind::ChangedInputs
                 )
             })
         {
@@ -708,6 +883,18 @@ impl App {
     }
     pub(super) fn shell_actions(&self) -> Vec<Action> {
         let mut actions = self.footer_actions();
+        if self.compose.code.is_some() {
+            return actions;
+        }
+        if self.composer_active()
+            && self.conversing_with_child()
+            && self.decision_layer() == actions::DecisionLayer::Workspace
+        {
+            if self.compose.code.is_none() {
+                actions.extend(self.chat_header_actions());
+            }
+            return actions;
+        }
         if self.child_workspaces.pending.is_some() {
             return actions;
         }
@@ -794,6 +981,15 @@ impl App {
             && !matches!(
                 action,
                 Help | Mouse
+                    | CopyQuestion
+                    | ChatHistory
+                    | ConversationDetails
+                    | CopyCode
+                    | CopySelectedCode
+                    | CodeRow(_)
+                    | CloseCode
+                    | SaveText
+                    | Editor
                     | Caret(_, _)
                     | Close
                     | SendStep
@@ -813,6 +1009,128 @@ impl App {
             self.shell.more = false;
         }
         match action {
+            ConversationDetails => self.open_conversation_details(store)?,
+            ChatHistory => {
+                self.compose.show_history = !self.compose.show_history;
+                self.detail_scroll = 0;
+            }
+            CopyCode => {
+                let source = self.export_snapshot()?.text;
+                let blocks = exports::code_blocks(&source);
+                if blocks.is_empty() {
+                    self.notice =
+                        "No marked code blocks/spans; Copy question copies the full original text."
+                            .into();
+                } else {
+                    self.compose.code = Some(compose::CodePicker { blocks, index: 0 });
+                    self.detail_scroll = 0;
+                }
+            }
+            CodeRow(index) => {
+                if let Some(picker) = &mut self.compose.code {
+                    if index < picker.blocks.len() {
+                        picker.index = index;
+                        self.detail_scroll = 0;
+                    }
+                }
+            }
+            CloseCode => {
+                self.compose.code = None;
+                self.detail_scroll = 0;
+            }
+            CopySelectedCode => {
+                let code = self
+                    .compose
+                    .code
+                    .as_ref()
+                    .and_then(|p| p.blocks.get(p.index))
+                    .context("No code selected")?
+                    .clone();
+                self.copy_snapshot(Ok(exports::Snapshot {
+                    label: "selected code (not executed)".into(),
+                    text: code,
+                }));
+            }
+            SaveText => {
+                let source = if let Some(picker) = &self.compose.code {
+                    exports::Snapshot {
+                        label: "selected code".into(),
+                        text: picker
+                            .blocks
+                            .get(picker.index)
+                            .context("No code selected")?
+                            .clone(),
+                    }
+                } else {
+                    self.export_snapshot()?
+                };
+                let name = format!("text-export-{}.txt", uuid::Uuid::new_v4());
+                store.write_blob(&name, &source.text)?;
+                self.notice = format!(
+                    "Saved {} to {} · no command executed",
+                    source.label,
+                    store.directory.join("blobs").join(name).display()
+                );
+            }
+            Inbox => {
+                self.clear_diagnostic();
+                self.context_detail = None;
+                self.artifact_browser = None;
+                self.close_navigator();
+                self.refresh_inbox(store, true)?;
+                self.open_run_details(details::Page::Inbox, store);
+            }
+            RefreshInbox => {
+                self.refresh_inbox(store, true)?;
+            }
+            InboxScope => {
+                self.inbox.project = !self.inbox.project;
+                self.refresh_inbox(store, true)?;
+            }
+            InboxEvidence => {
+                let item = self.inbox.item().context("Select a request")?;
+                self.context_detail = Some(format!(
+                    "{}\n\n{}\n\nSession: {}\nBranch: {}",
+                    item.title, item.body, item.session, item.branch
+                ));
+                self.detail_scroll = 0;
+            }
+            InboxOpen => return self.open_inbox_item(root, store),
+            InboxRow(index) => {
+                self.inbox.selected = self.inbox.rows.get(index).map(|row| row.id.clone());
+                return self.open_inbox_item(root, store);
+            }
+            RawEvidence => {
+                let event = self.event().context("No selected record")?;
+                self.context_detail = Some(format!(
+                    "Raw event #{} · {}\n\n{}",
+                    event.id, event.kind, event.data
+                ));
+                self.detail_scroll = 0;
+            }
+            RawEvents => {
+                self.progress.raw = !self.progress.raw;
+                self.show_all = self.progress.raw;
+                self.progress.inspect_group = false;
+                self.refresh(store)?;
+            }
+            ExpandProgress => {
+                if let Some((group, _)) = self.progress.selected() {
+                    let id = group.id;
+                    if !self.progress.expanded.remove(&id) {
+                        self.progress.expanded.insert(id);
+                    }
+                    self.progress.index = self
+                        .progress
+                        .index
+                        .min(self.progress.rows().len().saturating_sub(1));
+                }
+            }
+            ProgressUp => self.progress_up(),
+            ProgressRow(index) => {
+                self.progress.index = index;
+                self.open_progress_selection(root, store)?;
+            }
             ContinueGuidance => {
                 let session = self.session().context("No selected session")?.id.clone();
                 match store.continue_after_guidance(root, &session) {
@@ -919,13 +1237,84 @@ impl App {
             | CancelWorkspace | WorkspaceRow(_) => {
                 self.workspace_action(action, root, store)?;
             }
-            Reviewers => self.open_run_details(details::Page::Reviewers, store),
+            AnswerPending => return self.open_pending_question(root, store),
+            Reviewers => {
+                self.artifact_browser = None;
+                self.context_detail = None;
+                self.clear_diagnostic();
+                self.open_run_details(details::Page::Reviewers, store);
+                self.location.tab = location::Tab::Activity;
+            }
             RefreshReviewers => {
                 self.details.reviewers = None;
                 self.details.reviewer_index = 0;
                 self.refresh_run_details(store);
             }
+            InspectAgent => self.open_run_details(details::Page::ReviewerReport, store),
+            DrillAgent => {
+                let selected = self.details.reviewers.as_ref().and_then(|s| {
+                    s.jobs()
+                        .get(self.details.reviewer_index)
+                        .map(|job| (job.id.clone(), s.checkpoint.attempt.clone()))
+                });
+                if let Some((child, attempt)) = selected {
+                    if let Some(group) = self
+                        .progress
+                        .groups
+                        .iter()
+                        .rev()
+                        .find(|g| g.child.as_ref() == Some(&child) && g.attempt == attempt)
+                    {
+                        let id = group.id;
+                        self.progress.zoom = group
+                            .parent
+                            .into_iter()
+                            .chain(std::iter::once(id))
+                            .collect();
+                        self.progress.index = 0;
+                        self.progress.inspect_group = false;
+                        self.details.close();
+                        self.clear_diagnostic();
+                        self.location.tab = location::Tab::Activity;
+                        self.set_content_view(View::Conversation);
+                        self.focus = Focus::Events;
+                        self.inspector_open = false;
+                        self.result_open = false;
+                        self.follow_activity = false;
+                    } else {
+                        self.notice="No scoped activity records available; open the exact agent transcript.".into();
+                    }
+                }
+            }
             OpenReviewer => {
+                if self.details.reviewers.as_ref().is_some_and(|snapshot| {
+                    snapshot.current
+                        && snapshot
+                            .jobs()
+                            .get(self.details.reviewer_index)
+                            .is_some_and(|job| job.report.is_none())
+                }) {
+                    let question = self.details.reviewers.as_ref().is_some_and(|s| {
+                        s.states
+                            .get(self.details.reviewer_index)
+                            .is_some_and(|state| state == "Waiting for your reply")
+                    });
+                    return self.activate(
+                        if question { ReplyChild } else { GuideReviewer },
+                        root,
+                        store,
+                    );
+                }
+
+                if self.details.reviewers.as_ref().is_some_and(|snapshot| {
+                    snapshot.current
+                        && snapshot
+                            .states
+                            .get(self.details.reviewer_index)
+                            .is_some_and(|state| state == "Waiting for your reply")
+                }) {
+                    return self.activate(ReplyChild, root, store);
+                }
                 if self
                     .details
                     .reviewers
@@ -933,7 +1322,7 @@ impl App {
                     .and_then(|s| s.jobs().get(self.details.reviewer_index))
                     .is_some()
                 {
-                    self.open_run_details(details::Page::ReviewerReport, store);
+                    self.open_run_details(details::Page::ChildConversation, store);
                 }
             }
             ChildConversation => {
@@ -987,6 +1376,20 @@ impl App {
                 self.refresh_run_details(store);
             }
             GuideReviewer | ReplyChild => {
+                if self.location.chat_return.is_none() {
+                    let child = self
+                        .details
+                        .reviewers
+                        .as_ref()
+                        .and_then(|s| s.jobs().get(self.details.reviewer_index))
+                        .map(|j| j.id.clone());
+                    self.location.chat_return = Some((
+                        self.location.tab,
+                        self.details.page.map(|_| details::Page::Reviewers),
+                        child,
+                    ));
+                }
+
                 let snapshot = self
                     .details
                     .reviewers
@@ -1031,10 +1434,32 @@ impl App {
                     self.notice="Existing draft belongs to another child, attempt or question; clear it before changing target.".into();
                     return Ok(false);
                 }
+                let session = self.session().cloned().context("No selected session")?;
+                self.compose.chat_state = self
+                    .details
+                    .reviewers
+                    .as_ref()
+                    .map(|s| {
+                        format!(
+                            "{} agent · {} · stage {}",
+                            target.job,
+                            s.states[self.details.reviewer_index],
+                            s.jobs()[self.details.reviewer_index]
+                                .agent
+                                .as_ref()
+                                .and_then(|a| a.source.as_ref())
+                                .map(|source| source.step.as_str())
+                                .unwrap_or(&s.checkpoint.step)
+                        )
+                    })
+                    .unwrap_or_default();
+                self.capture_child_chat(store, &session, &target)?;
+                let answering_question = target.question.is_some();
                 self.compose
                     .reviewer_targets
                     .insert(self.compose.scope.clone(), target);
                 self.details.close();
+                self.detail_scroll = if answering_question { 0 } else { u16::MAX };
                 self.focus_composer();
                 self.shell.actions_focus = false;
             }
@@ -1315,7 +1740,7 @@ impl App {
             }
             ManagerReplies => {
                 self.result_open = false;
-                self.view = View::Conversation;
+                self.set_content_view(View::Conversation);
                 self.activity_query = "manager.".into();
                 self.filter_activity();
                 self.commit_activity_filter();
@@ -1534,7 +1959,7 @@ impl App {
             Open => {
                 self.open_selection(root, store)?;
             }
-            Copy => {
+            Copy | CopyQuestion => {
                 self.start_copy();
             }
             Editor => {
@@ -1621,7 +2046,7 @@ impl App {
                         .is_some_and(|s| index < s.jobs().len())
                 {
                     self.details.reviewer_index = index;
-                    self.open_run_details(details::Page::ReviewerReport, store);
+                    return self.activate(OpenReviewer, root, store);
                 }
             }
             UsageRequest(index) => {
@@ -1644,6 +2069,12 @@ impl App {
                     self.select_end(true);
                 }
             }
+            McpOutcomes => {
+                self.clear_diagnostic();
+                self.context_detail = Some(store.mcp_report()?);
+                self.detail_scroll = 0;
+                self.shell.more = false;
+            }
             RerunTool => {
                 if self.runner.is_some() || self.manager_job.is_some() {
                     self.notice = "Stop execution before rerunning a tool.".into();
@@ -1660,6 +2091,7 @@ impl App {
                     return Ok(false);
                 }
                 store.ensure_no_pending_writes()?;
+                store.ensure_no_pending_mcp()?;
                 store.rerun_request(session, request)?;
                 self.runner = Some(tui_actions::rerun(
                     root.to_path_buf(),
@@ -1706,6 +2138,7 @@ impl App {
                 }
             }
             Event(id) => {
+                self.progress.inspect_group = false;
                 self.attention_return = false;
                 if let Some(i) = self.events.iter().position(|e| e.id == id) {
                     self.event_index = i;
@@ -1770,6 +2203,7 @@ impl App {
                     || self.approval_visible()
                     || self.edits.pending.is_some()
                     || self.child_workspaces.pending.is_some()
+                    || self.compose.code.is_some()
                     || self.restart_plan.is_some()
                 {
                     return Ok(false);
@@ -1865,7 +2299,14 @@ impl App {
     }
 }
 /// Selection in the main view tabs is separate from action-button focus.
-pub(super) fn tab(frame: &mut Frame, app: &App, area: Rect, action: Action, selected: bool) {
+pub(super) fn tab_label(
+    frame: &mut Frame,
+    app: &App,
+    area: Rect,
+    action: Action,
+    label: Line<'_>,
+    selected: bool,
+) {
     let style = if selected {
         Style::default()
             .fg(theme::FOCUS)
@@ -1875,7 +2316,7 @@ pub(super) fn tab(frame: &mut Frame, app: &App, area: Rect, action: Action, sele
         Style::default().fg(theme::TEXT).bg(theme::PANEL)
     };
     frame.render_widget(
-        Paragraph::new(action.label())
+        Paragraph::new(label)
             .alignment(ratatui::layout::Alignment::Center)
             .style(style),
         area,
@@ -1886,77 +2327,14 @@ pub(super) fn button(frame: &mut Frame, app: &App, area: Rect, action: Action, f
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let primary = matches!(
-        action,
-        Action::Report
-            | Action::New
-            | Action::Open
-            | Action::InspectAttention
-            | Action::RecoverOwner
-            | Action::WriteGuidance
-            | Action::SendStep
-            | Action::SendQuestion
-            | Action::SendCommand
-            | Action::SendReviewer
-            | Action::SendChildReply
-            | Action::SendConversation
-            | Action::Continue
-            | Action::StartWorkflow
-    );
-    // Primary action emphasis is independent from keyboard focus.
     let keyboard_focus = focused;
-    let active_overview = action == Action::Overview
-        && app.result_open
-        && app.view == View::Conversation
-        && !app.blocking_surface();
-    let base = if keyboard_focus {
+    let base = if focused {
         Style::default()
             .fg(theme::BACKGROUND)
             .bg(theme::FOCUS)
             .add_modifier(Modifier::BOLD)
-    } else if matches!(
-        action,
-        Action::ReviewPermission | Action::ReviewProviderRetry
-    ) {
-        Style::default()
-            .fg(theme::ATTENTION)
-            .bg(theme::PANEL)
-            .add_modifier(Modifier::BOLD)
-    } else if active_overview {
-        Style::default()
-            .fg(theme::FOCUS)
-            .bg(theme::PANEL)
-            .add_modifier(Modifier::BOLD)
     } else {
-        Style::default()
-            .fg(if primary { theme::FOCUS } else { theme::TEXT })
-            .bg(theme::PANEL)
-    };
-    let destructive_workspace = action == Action::ConfirmWorkspace
-        && app
-            .child_workspaces
-            .pending
-            .as_ref()
-            .is_some_and(|pending| {
-                matches!(
-                    pending.work,
-                    tui_actions::WorkspaceWork::Import { .. }
-                        | tui_actions::WorkspaceWork::Discard { .. }
-                )
-            });
-    let base = if destructive_workspace {
-        base.fg(if keyboard_focus {
-            theme::BACKGROUND
-        } else {
-            theme::ERROR
-        })
-        .bg(if keyboard_focus {
-            theme::ERROR
-        } else {
-            theme::PANEL
-        })
-    } else {
-        base
+        Style::default().fg(theme::TEXT).bg(theme::PANEL)
     };
     let available = area.width.saturating_sub(if area.height >= 3 {
         4
@@ -1969,8 +2347,14 @@ pub(super) fn button(frame: &mut Frame, app: &App, area: Rect, action: Action, f
         match action {
             Action::SendStep | Action::SendQuestion => "Send",
             Action::SendCommand => "Run",
-            Action::SendReviewer => "Queue",
-            Action::SendChildReply => "Reply",
+            Action::SendChildReply | Action::SendReviewer => "[Enter]",
+            Action::ConversationDetails => {
+                if available >= 11 {
+                    "[D] Details"
+                } else {
+                    "[D]"
+                }
+            }
             Action::SendConversation => "Send",
             Action::Recipient => "To",
             Action::StartWorkflow => "Start",
@@ -2053,14 +2437,8 @@ pub(super) fn button(frame: &mut Frame, app: &App, area: Rect, action: Action, f
         paragraph = paragraph.block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(if active_overview {
-                    ratatui::widgets::BorderType::Double
-                } else {
-                    ratatui::widgets::BorderType::Rounded
-                })
-                .border_style(Style::default().fg(if destructive_workspace {
-                    theme::ERROR
-                } else if focused || primary || active_overview {
+                .border_type(ratatui::widgets::BorderType::Rounded)
+                .border_style(Style::default().fg(if focused {
                     theme::FOCUS
                 } else {
                     theme::BORDER
@@ -2394,8 +2772,7 @@ mod tests {
             .unwrap();
         key(&mut app, root.path(), &store, KeyCode::Enter);
         assert!(app.shell.more);
-        key(&mut app, root.path(), &store, KeyCode::Tab);
-        key(&mut app, root.path(), &store, KeyCode::Enter);
+        key(&mut app, root.path(), &store, KeyCode::Char('2'));
         assert_eq!(app.view, View::Artifacts);
         assert!(!app.shell.more);
         key(&mut app, root.path(), &store, KeyCode::Char('h'));

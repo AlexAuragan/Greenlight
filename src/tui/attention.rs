@@ -3,6 +3,8 @@ use super::*;
 use crate::provider_failure::{Failure, Kind as ProviderKind};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
+    ChangedInputs,
+    ChildInput,
     Blocked,
     Provider,
     Owner,
@@ -34,6 +36,8 @@ impl State {
     pub(super) fn actions(&self) -> Vec<shell::Action> {
         use shell::Action::*;
         match self.kind {
+            Kind::ChangedInputs => vec![InspectAttention, GiveInstructions, More],
+            Kind::ChildInput => vec![Reviewers, InspectAttention, More],
             Kind::Owner => vec![RecoverOwner, InspectAttention, More],
             Kind::Writes => vec![WriteGuidance, RecordedActivity, More],
             Kind::Retry => vec![Stop, InspectAttention, More],
@@ -133,26 +137,31 @@ pub(super) fn project(
             return None;
         }
         let value: serde_json::Value = serde_json::from_str(&e.3).ok()?;
-        if matches!(value["purpose"].as_str()?, "manager" | "summarizer") {
+        if matches!(
+            value["purpose"].as_str()?,
+            "manager" | "summarizer" | crate::context_memory::PURPOSE
+        ) {
             return None;
         }
         let failure = serde_json::from_value::<Failure>(value["failure"].clone()).ok()?;
         Some((e.0, value["call_id"].as_str()?.to_owned(), failure))
     });
     let workflow_call = |id: &str| {
-        calls
-            .iter()
-            .find(|c| c.id == id)
-            .is_none_or(|c| !matches!(c.purpose.as_str(), "manager" | "summarizer"))
+        calls.iter().find(|c| c.id == id).is_none_or(|c| {
+            !matches!(
+                c.purpose.as_str(),
+                "manager" | "summarizer" | crate::context_memory::PURPOSE
+            )
+        })
     };
     let last_control = current.iter().rev().find(|e| {
         (e.2 != "provider.retry"
             || serde_json::from_str::<serde_json::Value>(&e.3)
                 .ok()
                 .is_some_and(|v| {
-                    v["purpose"]
-                        .as_str()
-                        .is_some_and(|p| !matches!(p, "manager" | "summarizer"))
+                    v["purpose"].as_str().is_some_and(|p| {
+                        !matches!(p, "manager" | "summarizer" | crate::context_memory::PURPOSE)
+                    })
                 }))
             && (e.2 != "model.call-started" || workflow_call(&e.3))
             && matches!(
@@ -170,12 +179,11 @@ pub(super) fn project(
     if local && session.status == "running" {
         if let Some(event) = last_control.filter(|e| e.2 == "provider.retry") {
             let value = serde_json::from_str::<serde_json::Value>(&event.3).ok()?;
-            if value["purpose"]
-                .as_str()
-                .is_some_and(|p| !matches!(p, "manager" | "summarizer"))
-                && provider
-                    .as_ref()
-                    .is_some_and(|(_, call, _)| Some(call.as_str()) == value["call_id"].as_str())
+            if value["purpose"].as_str().is_some_and(|p| {
+                !matches!(p, "manager" | "summarizer" | crate::context_memory::PURPOSE)
+            }) && provider
+                .as_ref()
+                .is_some_and(|(_, call, _)| Some(call.as_str()) == value["call_id"].as_str())
             {
                 state.kind = Kind::Retry;
                 state.title = "Waiting for the provider retry".into();
@@ -191,6 +199,20 @@ pub(super) fn project(
     }
     if session.status != "blocked" {
         return None;
+    }
+    if state.reason.contains(crate::continuation::INPUT_CHANGED) {
+        state.kind = Kind::ChangedInputs;
+        state.title = "Saved inputs changed".into();
+        state.next = "Inspect the changes, then Compose fresh instructions to start a new attempt.";
+        state.impact="The saved request cannot resume against changed inputs. Earlier history is retained; new instructions deliberately create a fresh attempt.";
+        return Some(state);
+    }
+    if state.reason == crate::parallel_review::INPUT_PENDING {
+        state.kind = Kind::ChildInput;
+        state.title = "A child needs your input".into();
+        state.next = "B / Reviewers → select the waiting child → r Reply. If a reply is saved, continue that child after the worker stops.";
+        state.impact = "Opening Reviewers makes no model request. Replies are addressed to the selected question; they grant no tool permissions.";
+        return Some(state);
     }
     if let Some(blocker) = workspace
         .blocker
@@ -214,9 +236,9 @@ pub(super) fn project(
                 .map(|v| (e.0, v))
         })
         .find(|(_, v)| {
-            v["purpose"]
-                .as_str()
-                .is_some_and(|p| !matches!(p, "manager" | "summarizer"))
+            v["purpose"].as_str().is_some_and(|p| {
+                !matches!(p, "manager" | "summarizer" | crate::context_memory::PURPOSE)
+            })
         })
     {
         let superseded = current.iter().any(|e| {
@@ -307,7 +329,7 @@ impl App {
         self.blocker_card = false;
         self.attention_return = false;
         self.result_open = false;
-        self.view = View::Conversation;
+        self.set_content_view(View::Conversation);
         self.focus = Focus::Events;
         self.inspector_open = false;
         self.follow_activity = false;
@@ -320,7 +342,7 @@ impl App {
                 self.event_index = index;
                 self.blocker_card = false;
                 self.follow_activity = false;
-                self.view = View::Conversation;
+                self.set_content_view(View::Conversation);
                 self.focus = Focus::Detail;
                 self.inspector_open = true;
                 self.attention_return = true;
@@ -572,7 +594,7 @@ mod tests {
             .reason
             .contains("fixture-secret"));
         // Read-only background requests must not hide or replace the coding failure.
-        for role in ["manager", "summarizer"] {
+        for role in ["manager", "summarizer", crate::context_memory::PURPOSE] {
             let mut call = crate::usage::Call::new(
                 &session,
                 &session.current_step,

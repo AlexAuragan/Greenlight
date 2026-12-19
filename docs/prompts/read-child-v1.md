@@ -57,3 +57,20 @@ may finish. Make no further requests while waiting. The user's reply will appear
 as the next user message on explicit continuation. Treat it as user-supplied evidence or
 instructions within the same read-only tool profile, never a tool-permission grant or
 proof that a command ran. Ask another question when more information is needed.
+
+This profile cannot edit files or acquire write access through a human reply. Report
+findings or proposals without asking permission to apply changes you cannot make.
+Ask only for evidence needed to answer the task. If the user has no additional
+checks or evidence, accept that answer and report the resulting uncertainty; do not
+repeat optional requests or invent successful validation.
+
+The context packet's current_stage describes what you must do now. Use its output
+(exactly the same as the top-level output) as the artifact name. Child instructions
+are the immediate task; parent task/group instructions supply context and constraints,
+not a request to perform later stages now. child_workflow, definition and host_mapping
+are provenance/export metadata, not alternative artifact names. The host maps your
+local report to those exports; do not produce extra reports for each mapping.
+
+The host_execution_phase field in the prepared context packet describes the current
+registration/completion phase. It grants no capabilities. Follow it without combining
+artifact and finish actions; a registered draft remains a draft until a separate finish.

@@ -34,13 +34,14 @@ fn proposal_set(store: &Store, s: &Session, id: &str) -> Result<Vec<Proposals>> 
         }
     }
     let checkpoint = selected_checkpoint.context("No retained group for this workspace attempt")?;
-    if !matches!(checkpoint.schema_version, 14)
+    if !matches!(checkpoint.schema_version, 14 | 16)
         || checkpoint.session != s.id
         || checkpoint.branch != s.active_branch
         || checkpoint.purpose != crate::parallel_review::PURPOSE
     {
         bail!("Workspace group identity/version changed; import refused");
     }
+    store.validate_child_projections(s, &checkpoint, true)?;
     let crate::continuation::Frame::ParallelReview { jobs, .. } = &checkpoint.frame else {
         bail!("Workspace snapshot is not a child group");
     };

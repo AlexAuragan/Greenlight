@@ -1,0 +1,13 @@
+Greenlight / project    ● ready · review
+
+[1] Act [2] Docs [3] Edits  [4] Inbox
+ [f] Sessions    [c] Details  [h] Help
+╭ Activity card · Enter returns ───────╮
+│Recorded error · inspect the exact    │
+│diagnostic below                      │
+│                                      │
+│▍ Child progress                      │
+╰──────────────────────────────────────╯
+╭───────────╮ ╭───────────╮ ╭──────────╮
+│  [Enter]  │ │    [i]    │ │ [.] More │
+╰───────────╯ ╰───────────╯ ╰──────────╯

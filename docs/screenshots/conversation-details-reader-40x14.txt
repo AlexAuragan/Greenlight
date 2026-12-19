@@ -1,0 +1,13 @@
+Greenlight / p…  ● blocked · investigate
+
+ [1] Act[2] Docs  [3] Edits [4] Inbox 2
+                              [h] Help
+Inbox / Conversation details
+╭ Conversation details · Esc returns to╮
+│Conversation details · correctness    │
+│agent                                 │
+│Read-only captured evidence. Includes │
+│recorded model inputs, outputs, tool  │
+│results and error feedback; no        │
+╰──────────────────────────────────────╯
+ [C] Copy  [w] Save…   [Esc]   [h] Help

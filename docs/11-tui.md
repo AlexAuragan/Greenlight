@@ -2,7 +2,7 @@
 
 Greenlight's Ratatui interface is a session conversation and a controller for **the existing Engine**. Both CLI and TUI use the same persisted histories, approval policy, workspace edit journal and fork/restore implementation.
 
-The first [manager Q&A stage](21-manager-qa.md) implements `/ask`, context preview, saved exchanges and validated **unexecuted** forwarding proposals. The composer now names its recipient: Ask manager is read-only; Send & resume delivers literal instructions to the selected ready/blocked step, even when `manager.enabled` is true. The setting suggests a manager question for a fresh draft; it never overrides an explicitly selected recipient. Navigation `/` opens a separate Commands editor for `/resume` and the other control commands. Executing manager routes and the [coordinator contract's](20-conversational-coordinator.md) live instruction inbox remain unimplemented.
+The first [manager Q&A stage](21-manager-qa.md) implements `/ask`, context preview, saved exchanges and validated **unexecuted** forwarding proposals. The composer now names its recipient: Ask manager is read-only; Send & resume delivers literal instructions to the selected ready/blocked step, even when `manager.enabled` is true. The setting suggests a manager question for a fresh draft; it never overrides an explicitly selected recipient. Navigation `/` opens a separate Commands editor for `/resume` and the other control commands. Default Conversation can accept validated forwards through the host, including supported attempt-scoped live delivery; Ask manager and CLI ask remain read-only. See the [coordinator contract](20-conversational-coordinator.md) and [guidance delivery](42-idle-manager-delivery.md). A unified chat-first home remains future GL-039 work.
 
 ```bash
 cargo run -- --root /path/to/project tui
@@ -17,7 +17,7 @@ Use `c` → Technical details, or enter `/context`, for a scrollable snapshot of
 
 Blocked sessions show a concise cause, impact and next-action overview; Inspect evidence opens the exact recorded cause and Full diagnostic preserves the complete message. `e` opens its exact event, `H` returns to activity, `b` reopens the card, `2` opens artifacts, `i` composes resume instructions, and `r` opens the guarded restart flow. These controls never automatically retry. A live external owner is observation-only; interrupted ownership needs `/recover`, and unfinished native writes need CLI `recover-writes`. Context and evidence remain scrollable with arrows; Escape closes context.
 
-Activity uses concise rows; Enter or a row click opens the selected event's evidence in the available pane, and Enter/Left/Escape returns to the list. Sidebar entries lead with the session goal. The session picker supports search and workflow creation as described below.
+Activity defaults to recorded workflow stages and named agents. Enter/click on a current unfinished agent opens its conversation; Right drills into boxed activity records and Left goes up. Space expands supporting records. Enter on a record opens exact evidence, and Enter/Left/Escape returns to the list. Sidebar entries lead with the session goal. The session picker supports search and workflow creation as described below.
 
 ## Finding and creating sessions
 
@@ -209,7 +209,7 @@ The compact workspace, focused readers, All-files/file cycling, revision-scoped 
 
 ## Rendered presentation and contextual controls
 
-The TUI uses a shared dark background/panel palette and rounded, framed action buttons, with an accent border/text for primary actions. Only the keyboard-focused control receives a solid cyan fill and a `›` marker. The active Overview button stays visible with bold cyan text and a double border; this current-view state is separate from keyboard focus. The active main tab uses a separate selection style. The bottom row depends on the current screen: results expose `[o] Read final report` (or `[e] Full result`), `[3] Review edits`, `[s] Overview` and `[.] More`; artifacts expose Open selected / Versions / More, or Back / Versions / More while reading. Sessions, Details and Help remain in the header, reachable through the same keyboard focus cycle. Artifact lists use one row per document, with producer and size columns when width allows. Full metadata and version references remain inspectable.
+The TUI uses a shared dark background/panel palette and rounded, framed action buttons, with the same neutral resting style for all actions. Only the keyboard-focused control receives a solid cyan fill and a `›` marker. The Overview button stays available; it receives the same neutral resting style as other buttons. The active main tab uses a separate selection style. The bottom row depends on the current screen: results expose `[o] Read final report` (or `[e] Full result`), `[3] Review edits`, `[s] Overview` and `[.] More`; artifacts expose Open selected / Versions / More, or Back / Versions / More while reading. Sessions, Details and Help remain in the header, reachable through the same keyboard focus cycle. Artifact lists use one row per document, with producer and size columns when width allows. Full metadata and version references remain inspectable.
 
 [Actual Ratatui captures](screenshots/README.md) show the current code at explicit cell dimensions. Completed proportional design studies have been removed; Git retains their history. Text snapshots guard the default 80×24 result and artifact list against accidental return to the older layout.
 
@@ -286,10 +286,71 @@ Usage and Technical details show configured session model budgets and accounted/
 The [GL-018 restore assessment](58-restore-failure-assessment.md) details partial application, publication/crash limits and inspection steps. Restore previews warn that files are applied one at a time; a failure is not automatically compensated.
 
 
-Targeted reviewer guidance: More → [B] Reviewers → arrows select an unfinished reviewer → [g] Guide selected reviewer. The composer identifies its recipient; Queue guidance records the note without inference. An in-flight reviewer finishes locally and pauses for explicit continuation; siblings continue independently. After it pauses, [t] Retry selected reviewer sends its updated saved messages. Stale targets retain the draft. See [delivery, limits and recovery](60-parallel-review-orchestration.md#targeted-reviewer-guidance--2026-12-09).
+Targeted reviewer guidance: More → [B] Agents → arrows select an unfinished agent → Enter to chat. The composer identifies its recipient; Queue guidance records the note without inference. An in-flight reviewer finishes locally and pauses for explicit continuation; siblings continue independently. After it pauses, [t] Retry selected reviewer sends its updated saved messages. Stale targets retain the draft. See [delivery, limits and recovery](60-parallel-review-orchestration.md#targeted-reviewer-guidance--2026-12-09).
 
 ### Child workspace review and imports
 
-Open **More → [w] Workspaces**, or select an eligible writer in **Reviewers → [w] Workspaces** to enable **[p] Prepare copy**. Bind and Continue are separate actions. Arrows browse copies/files; Enter opens a frozen diff; Space selects files; **[i] Review import** opens confirmation. Conflicts require **[o] Choose this copy** and then **[y] Confirm** or a fresh click; Enter is inert. Help remains available above the confirmation. The compact footer shows immediate actions and More holds secondary controls.
+Open **More → [w] Workspaces**, or select an eligible writer in **Agents → More → [w] Workspaces** to enable **[p] Prepare copy**. Bind and Continue are separate actions. Arrows browse copies/files; Enter opens a frozen diff; Space selects files; **[i] Review import** opens confirmation. Conflicts require **[o] Choose this copy** and then **[y] Confirm** or a fresh click; Enter is inert. Help remains available above the confirmation. The compact footer shows immediate actions and More holds secondary controls.
 
 **[u] Import status** explains durable partial results. **[R] Refresh** clears selections and captures a fresh proposal; passive polling never replaces the reviewed head. Switching session/branch clears the review. **[x] Discard copy** pins current permitted source bytes/identity and never reverts live imports. See the [complete workspace contract and recovery limits](65-child-execution-contract.md#tui-workspace-controls).
+
+### Readable child questions and replies
+
+A selected child's question opens as a styled Markdown message headed **[A] Assistant · CHILD**, with its current or historical state. Technical snapshot text stays out of that reader. Reply keeps the full captured question in a scrollable bubble above a separate blue **[U] You · Draft** editor. **PgUp/PgDn** scrolls the question while arrows continue to move the draft caret. Large questions use the existing bounded document reader; scrolling does not replace the question's identity or edit/send the draft.
+
+**Copy question** exports the complete original message body, including text outside the viewport, without role labels/IDs/profile metadata. **Editor** exports that same body while idle. In the draft, letters including C/E stay literal: click a button, or Tab to the action row and use its displayed key/Enter. Paste never sends. Sending is still bound to the exact saved child/question; a stale send keeps its draft. Existing queued/automatic-idle-continuation rules remain unchanged.
+
+**[4] Inbox** lists unresolved questions, human/tool decisions, provider pauses, recovery and manager clarifications. Enter/click opens the existing scoped conversation or decision; opening never answers, grants or retries. **[p] Scope** switches this-session/project scope and **[R] Refresh** reloads. Project scope loads up to 128 sessions with explicit truncation. Other-process live permissions have an unknown count and cannot be answered here. Expired selections clear rather than retargeting another request.
+
+Activity defaults to grouped recorded stages/children. **Space** expands records; **Enter** opens a current agent’s chat (or exact evidence for a record). **Right** makes the selected stage/agent the activity root; **Left** goes up. Tool requests, outputs, agent text and response-format errors have separately labelled cards. **More → Raw events [v]** switches to the technical stream; **Raw evidence [z]** opens the unchanged event. Filtering and partial-history views use individual records. These summaries count host records, not inferred plans, private reasoning or verification.
+
+In a question modal, **History [b]** toggles bounded previous Assistant/You exchanges, labelled saved versus delivered. **Copy code [c]** lists explicit marked code blocks/spans; arrows/click select and Enter copies the exact text. **Save text [w]** writes an exact snapshot under `.greenlight` state blobs when clipboard copying is unavailable. Neither operation runs commands. While typing, letters remain literal: click controls or Tab to their shortcuts. Esc from the code picker returns to the preserved draft. Full conversation/dump access remains under Details → More.
+
+When a step is blocked on child input, Needs attention exposes **[B] Agents**
+directly rather than generic Continue saved work. Its More menu also includes
+Reviewers, and displayed letter shortcuts work within that menu. Opening Reviewers
+clears any covering diagnostic/reader before showing the saved child panel; it
+makes no model request and preserves the existing question/answer checks. Select a
+waiting child: Enter/click now opens its reply conversation directly. A queued saved reply
+uses that selected child's Continue action when execution is idle.
+
+### Child answer notifications and direct conversation modal
+
+The selected session's current unanswered child questions produce a persistent
+amber **Answer needed** banner and an answer count in the header, even while a
+sibling runs. A new-question notice identifies the child once; background refresh
+does not steal focus or repeatedly announce the same question. **[a] Answer
+question**, or clicking the banner, opens the next pending child's conversation
+directly. Selecting an unanswered child in Reviewers also skips the intermediate
+report screen and opens that conversation.
+
+The conversation is a modal above the workspace. Its question, draft, copy/export
+and Send controls retain their captured question identity. Esc postpones without
+saving an answer or granting a permission; the unsent draft and pending indicator
+remain. Press a after dismissing to reopen it. The modal has its own visible Help
+control/focus cycle; Help's Esc returns to the modal. A newly arriving question
+never replaces a draft for another question. Existing send-time guards still
+refuse stale/answered requests and retain the draft. With several pending children,
+a opens the first in configured child order; Reviewers allows choosing another.
+An answered-but-queued reply is not counted as another unanswered question.
+
+The banner is the direct current-session question shortcut. The Inbox separately lists other request types and offers project scope. Reading/dismissing either surface does not resolve a request; only recorded host decisions do.
+
+### Screen banners and agent navigation
+
+Every main tab and its detail screens has a location banner describing the current screen, scope and available action. Short terminals use a compact banner. Inbox uses the same selected/inactive tab styling as Activity/Artifacts/Edits; its nonzero pending count is red, with an explicit unknown marker when needed. Esc restores the originating tab rather than deriving selection from an underlying hidden view.
+
+**Agents** shows who the stage created: for example, “correctness agent” and “safety agent.” Enter on an unfinished agent opens its conversation, including a paused agent with no outstanding question. That case shows the latest recorded pause/error and accepts guidance; it does not invent a question, retry, or execute a tool on open. Esc returns to the originating Inbox or agents/activity view with the draft intact. Reports, full technical transcripts, refresh, continuation and eligible workspace controls remain under More; the separate Guide button is removed from the primary row.
+
+Activity’s **Right** drill-down presents boxed agent responses, questions, user answers, tool requests/results and response errors. Enter opens an exact record without switching the entire view to raw events; Left returns to the previous level. Counters separate requested tools, known returned tools, failed tools and rejected model responses. Six response-format errors therefore do not imply that six tools failed. These counts describe host records, not inferred tool success or goal achievement.
+
+### Conversation details
+
+**[D] Conversation details** is a visible button in an agent chat and the grouped agent activity inspector. It reads the captured transcript for that agent and attempt, including the original role-labelled messages, exact prepared inputs for each attributable dispatch, returned model output, tools and repair feedback. This makes repeated outputs and feedback delivery inspectable without another model run. Missing payloads are labelled unavailable; current context is never substituted for a missing historical request. Esc returns to the same draft and scroll position. Copy/export retains the full captured source, even when the bounded UI preview is shorter. **Copy code** remains in the chat's top controls; letters stay literal while typing, so use a click or Tab/Enter to activate buttons.
+
+
+## MCP recovery and repeats
+
+More → **[Y] MCP outcomes** and `/mcp` open a project-wide read-only recovery report. An unresolved MCP call adds the action to the contextual toolbar. Inspect the service and stop/recover any owner before entering `/mcp-ack INTENT_ID what you checked`. Esc closes the report without deciding; acknowledgement records a note and keeps the workflow stopped. It does not prove success or perform a rerun.
+
+Select a correlated MCP activity/request and use **[R] Run tool again** for one explicit user-triggered call, without a second approval or saved grant. Remote effects may repeat. Current scope/schema, original immutable arguments and tool identity must still match. Changed identities and legacy records without an exact request link are refused. Detailed history keeps the source and new call separately. `[U]` retains its existing Edits behavior.

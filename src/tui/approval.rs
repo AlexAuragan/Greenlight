@@ -117,6 +117,18 @@ pub(super) fn approval_options(mode: ApprovalMode) -> Vec<Line<'static>> {
     if matches!(mode, ApprovalMode::Tool | ApprovalMode::Persistent) {
         options.push(approval_line('a', "Allow for this process", Color::Cyan));
     }
+    if mode == ApprovalMode::Mcp {
+        options.push(approval_line(
+            's',
+            "Review session tool grant",
+            Color::Yellow,
+        ));
+        options.push(approval_line(
+            'p',
+            "Review project tool grant",
+            Color::Yellow,
+        ));
+    }
     if mode == ApprovalMode::Persistent {
         options.push(approval_line('s', "Review session grant", Color::Yellow));
         options.push(approval_line('p', "Review project grant", Color::Yellow));
@@ -220,6 +232,7 @@ pub(super) fn draw(
     let choices_height = match prompt.mode {
         ApprovalMode::Human | ApprovalMode::ConfirmPersistent | ApprovalMode::ProviderRetry => 5,
         ApprovalMode::Tool => 6,
+        ApprovalMode::Mcp => 7,
         ApprovalMode::Persistent => 9,
     };
     let approval_areas =
@@ -395,5 +408,29 @@ mod tests {
         assert_eq!(rendered.lines[0].to_string(), "Command to execute");
         assert_eq!(rendered.lines[1].to_string(), "printf '\\u{1b}[2J'");
         assert!(!rendered.to_string().contains('\u{1b}'));
+    }
+}
+
+#[cfg(test)]
+mod mcp_choices_tests {
+    use super::*;
+    #[test]
+    fn mcp_approval_offers_only_once_session_project_and_deny() {
+        let mode = ApprovalMode::Mcp;
+        for key in ['y', 's', 'p', 'n'] {
+            assert!(mode.accepts(key));
+        }
+        for key in ['a', 'g', '\n', '\r'] {
+            assert!(!mode.accepts(key));
+        }
+        let text = approval_options(mode)
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(text.contains("Review session tool grant"));
+        assert!(text.contains("Review project tool grant"));
+        assert!(!text.contains("global"));
+        assert!(!text.contains("process"));
     }
 }

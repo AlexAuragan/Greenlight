@@ -1,0 +1,39 @@
+Greenlight / project                                                                             ● blocked · investigate
+
+[1] Activity  [2] Artifacts [3] Edits [4] Inbox 2                                                             [h] Help
+
+╭ Inbox / Requests ────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│Requests waiting for you · this session                                                                               │
+│Enter opens the selected conversation or decision · Esc returns                                                       │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+› Review the implementation plan · correctness agent · Paused
+  Action-format recovery paused. No rejected action was executed.
+  Review the implementation plan · safety agent · Paused
+  Action-format recovery paused. No rejected action was executed.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+╭──────────────────────╮ ╭─────────────────────╮ ╭───────────────────────╮ ╭───────────────────╮ ╭──────╮
+│ [Enter] Open request │ │ [e] Inspect request │ │ [p] Session / project │ │ [R] Refresh Inbox │ │ Back │
+╰──────────────────────╯ ╰─────────────────────╯ ╰───────────────────────╯ ╰───────────────────╯ ╰──────╯

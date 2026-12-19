@@ -13,6 +13,12 @@ No permissions are saved by this action. Agent-issued calls retain normal permis
 
 A rerun in a completed session leaves it blocked/awaiting review; the previous completion does not verify newly executed work. The current workflow step is unchanged, even if the selected call came from an earlier step. Continuing uses the current step.
 
+## CLI and MCP calls
+
+`greenlight rerun-tool SESSION --request EVENT [--branch BRANCH]` authorizes the same fresh, stopped-workflow execution as the TUI action. It adds no model request or saved permission.
+
+For MCP, inspect **[Y] MCP outcomes** (or `greenlight mcp-outcomes --text`) first. Stop/recover an owner and acknowledge an uncertain original outcome with `/mcp-ack INTENT what you checked` or `greenlight mcp-acknowledge INTENT --note 'what you checked'`. Acknowledgement never performs the rerun. Then `[R]` or the explicit CLI command sends a new request only if the registered binding, selected tool definition and original arguments still match and the current schema/scope permits it. Remote effects can repeat and do not enter native Edits/revert. Legacy MCP records without a durable request/intent link cannot be rerun by inference. Credentials come from the inherited host snapshot; restart to change them. See [MCP recovery](75-mcp-capability-and-permission-design.md#mcp-3c-delivery--recovery-and-explicit-user-reruns).
+
 ## History and interruption
 
 A new `tool.request` and `tool.rerun` link are committed together before execution. The link contains the original request ID, new request ID and `initiator: user`. The original failure/output remains unchanged. Results use normal `tool.result`/`tool.error` and `tool.finished` correlations; cards label the output **User rerun**. Native writes also appear in Edits. `tool.rerun-completed` means the execution's outcome was recorded, including when it failed; it is not a verification or workflow-completion event.

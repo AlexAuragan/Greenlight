@@ -169,7 +169,16 @@ impl Dump {
         let mut requests = HashSet::new();
         let mut responses = HashSet::new();
         for event in &events {
-            if matches!(event.kind.as_str(), "model.request" | "model.response") {
+            if matches!(
+                event.kind.as_str(),
+                "model.request"
+                    | "model.response"
+                    | "context.plan"
+                    | "context.child-plan"
+                    | "context.memory"
+                    | "context.projection-linked"
+                    | "context.child-projection-linked"
+            ) {
                 match serde_json::from_str::<Value>(&event.data) {
                     Ok(value) => {
                         if let Some(call) = value["call_id"].as_str() {
@@ -179,7 +188,7 @@ impl Dump {
                                 responses.insert(call.to_owned());
                             }
                         }
-                        let refs: Vec<&str> = if event.kind == "model.request" {
+                        let mut refs: Vec<&str> = if event.kind != "model.response" {
                             value["messages"]
                                 .as_array()
                                 .map(|a| a.iter().filter_map(Value::as_str).collect())
@@ -187,6 +196,16 @@ impl Dump {
                         } else {
                             value["message"].as_str().into_iter().collect()
                         };
+                        if event.kind == "context.child-plan" {
+                            refs.extend(
+                                value["retained_messages"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(Value::as_str),
+                            );
+                            refs.extend(value["supervisor"].as_str());
+                        }
                         for id in refs {
                             if !messages.contains_key(id) {
                                 // Size-check before loading so an oversized trace is not misreported

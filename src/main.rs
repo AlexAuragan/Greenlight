@@ -22,6 +22,16 @@ mod child_review;
 mod child_workflow;
 mod child_workspace;
 mod config;
+#[cfg(test)]
+mod context_benchmark;
+mod context_child;
+mod context_child_controller;
+mod context_child_projection;
+mod context_controller;
+mod context_evidence;
+mod context_measurement;
+mod context_memory;
+mod context_plan;
 mod continuation;
 mod conversation_dump;
 mod credentials;
@@ -39,6 +49,8 @@ mod manager;
 mod manager_delivery;
 mod manager_inbox;
 mod markdown;
+mod mcp;
+mod mcp_journal;
 mod model_budget;
 mod parallel_review;
 mod paths;
@@ -46,9 +58,13 @@ mod pricing;
 mod project;
 mod project_execution;
 mod project_inspection;
+mod project_search;
+#[cfg(test)]
+mod protocol_benchmark;
 mod provider;
 mod provider_diagnostic;
 mod provider_failure;
+mod provider_routes;
 mod resource_limits;
 mod restore;
 mod review_workflow;
@@ -100,6 +116,28 @@ fn build_version() -> &'static str {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Validate requested MCP aliases against the user registry without connecting or loading project dotenv
+    McpInspect,
+    /// Explicitly discover registered MCP tool catalogs; no execution or model calls
+    McpDiscover,
+    /// Inspect recorded MCP dispatch intents and uncertain remote outcomes
+    McpOutcomes {
+        /// Show readable recovery evidence instead of JSON
+        #[arg(long)]
+        text: bool,
+    },
+    /// Revoke this tool's saved project grant, or its grant in the selected session
+    McpRevoke {
+        tool: String,
+        #[arg(long)]
+        session: Option<String>,
+    },
+    /// Record explicit recovery without rerunning a remote call or claiming rollback
+    McpAcknowledge {
+        intent: String,
+        #[arg(long)]
+        note: String,
+    },
     /// Initialize project-local settings and bundled workflows without overwriting files
     Init,
     /// Validate a workflow and referenced step files
@@ -159,6 +197,14 @@ enum Commands {
         goal: String,
         #[arg(long)]
         model: Option<String>,
+    },
+    /// Explicitly repeat an immutable recorded tool call; partial effects may repeat
+    RerunTool {
+        session: String,
+        #[arg(long)]
+        request: i64,
+        #[arg(long)]
+        branch: Option<String>,
     },
     /// Continue a stopped session (user may add instructions)
     Resume {
@@ -226,6 +272,22 @@ enum Commands {
         scope: usage::Scope,
         #[arg(long)]
         json: bool,
+    },
+    /// Inspect an advisory root/child context plan and verify original source links; no inference
+    ContextPlan {
+        session: String,
+        /// Exact branch-visible plan event; omit to inspect the latest
+        #[arg(long)]
+        event: Option<i64>,
+    },
+    /// Generate a read-only bounded memory candidate; does not activate compaction
+    ContextMemory {
+        session: String,
+        #[arg(long, required_unless_present = "inspect", conflicts_with = "inspect")]
+        plan: Option<i64>,
+        /// Verify and inspect a saved candidate without inference
+        #[arg(long)]
+        inspect: Option<String>,
     },
     /// Show model metadata, discovering supported public provider rates when needed
     ModelInfo {
@@ -427,6 +489,8 @@ enum Commands {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    approvals::capture_environment();
+    mcp::capture_environment();
     let cli = Cli::parse();
     let command = cli.command.unwrap_or(Commands::Tui { session: None });
     if let Commands::SandboxBenchmark {
@@ -466,8 +530,56 @@ async fn main() -> Result<()> {
     }
     let cwd = std::env::current_dir()?;
     let root = project::resolve_root(cli.root.as_deref(), &cwd, matches!(command, Commands::Init))?;
-    project::load_environment(&root)?;
+    if !matches!(
+        command,
+        Commands::McpInspect
+            | Commands::McpDiscover
+            | Commands::McpOutcomes { .. }
+            | Commands::McpRevoke { .. }
+            | Commands::McpAcknowledge { .. }
+    ) {
+        project::load_environment(&root)?;
+    }
     match command {
+        Commands::McpRevoke { tool, session } => {
+            let mut approvals = approvals::ApprovalStore::open(&root)?;
+            let scope = if let Some(id) = session {
+                let selected = store::Store::open(&root)?.session(&id)?;
+                approvals.bind_session(&selected.id)?;
+                approvals::Scope::Session
+            } else {
+                approvals::Scope::Project
+            };
+            approvals.revoke_mcp(scope, &tool)?;
+            println!(
+                "Saved {scope:?} grant revoked for {tool}; other scopes and tools are unchanged."
+            );
+        }
+        Commands::McpOutcomes { text } => {
+            let store = store::Store::open(&root)?;
+            if text {
+                println!("{}", store.mcp_report()?);
+            } else {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &serde_json::json!({"records":store.mcp_intents()?,"limit":100,"order":"unresolved first, then newest; older records remain in conversation history","note":"Dispatched without a definitive response is uncertain, even if a send may not have reached the server. No automatic replay."})
+                    )?
+                );
+            }
+        }
+        Commands::McpAcknowledge { intent, note } => {
+            let store = store::Store::open(&root)?;
+            store.acknowledge_mcp(&intent, &note)?;
+            println!("Recovery recorded. No remote call was rerun; this does not establish remote success or rollback.");
+        }
+        Commands::McpDiscover => println!(
+            "{}",
+            serde_json::to_string_pretty(&mcp::discover(&root).await?)?
+        ),
+        Commands::McpInspect => {
+            println!("{}", serde_json::to_string_pretty(&mcp::inspect(&root)?)?)
+        }
         Commands::Init => {
             println!("{}", project::init(&root)?);
         }
@@ -599,6 +711,32 @@ async fn main() -> Result<()> {
                 print!("{}", report.display());
             }
         }
+        Commands::ContextPlan { session, event } => {
+            let store = store::Store::open(&root)?;
+            let plan = store.context_plan(&store.session(&session)?, event)?;
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+        }
+        Commands::ContextMemory {
+            session,
+            plan,
+            inspect,
+        } => {
+            if let Some(id) = inspect {
+                let store = store::Store::open(&root)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(
+                        &store.context_memory(&store.session(&session)?, &id)?
+                    )?
+                );
+            } else {
+                let engine = engine::Engine::open(&root)?;
+                let id = engine
+                    .generate_context_memory(&session, plan.context("Missing plan event")?)
+                    .await?;
+                println!("Memory candidate saved: {id}\nOriginal context/checkpoints unchanged. Inspect with context-memory {session} --inspect {id}");
+            }
+        }
         Commands::ModelInfo {
             model,
             refresh_pricing,
@@ -607,7 +745,8 @@ async fn main() -> Result<()> {
             let model = model.as_deref().unwrap_or(&cfg.provider.model);
             let metadata = pricing::resolve(&root, &cfg.provider, model, refresh_pricing).await;
             println!(
-                "Model: {model}\n{}",
+                "Provider profile: {}\nModel: {model}\n{}",
+                cfg.provider.profile_name.as_deref().unwrap_or("default"),
                 serde_json::to_string_pretty(&metadata)?
             );
             if let Some(p) = &metadata.pricing {
@@ -736,6 +875,17 @@ async fn main() -> Result<()> {
                 .create(&workflow, &goal, &wf.definition.start)?;
             println!("Session ID: {}", session.id);
             engine.run(&session.id, None, model.as_deref()).await?;
+        }
+        Commands::RerunTool {
+            session,
+            request,
+            branch,
+        } => {
+            let mut engine = engine::Engine::open(&root)?;
+            let branch = branch.unwrap_or(engine.store.session(&session)?.active_branch);
+            println!("Explicit user rerun of request #{request}; partial/remote effects may repeat. No model inference is requested.");
+            engine.rerun_tool(&session, &branch, request).await?;
+            println!("Recorded the new tool outcome. Workflow remains stopped; inspect effects before continuing.");
         }
         Commands::Resume {
             session,
@@ -1252,6 +1402,15 @@ async fn main() -> Result<()> {
         }
         Commands::Models { pricing } => {
             let engine = engine::Engine::open(&root)?;
+            eprintln!(
+                "Provider profile: {}",
+                engine
+                    .cfg
+                    .provider
+                    .profile_name
+                    .as_deref()
+                    .unwrap_or("default")
+            );
             for m in engine.provider.models().await? {
                 println!("{m}");
                 if pricing {

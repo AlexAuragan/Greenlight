@@ -7,3 +7,5 @@
 !.greenlight/.env.example
 *.db
 __pycache__/
+/examples/mcp4/node_modules/
+/examples/mcp4/results/

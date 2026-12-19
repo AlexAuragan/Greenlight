@@ -66,6 +66,8 @@ pub struct Definition {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_profile: Option<String>,
     #[serde(default, skip_serializing_if = "StageKind::is_agent")]
     pub kind: StageKind,
     pub id: String,
@@ -83,6 +85,8 @@ pub struct Stage {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Completed {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub human_approval: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,6 +115,8 @@ struct AskUser {
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projection: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub writer: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,6 +145,36 @@ impl State {
             .and_then(|source| source.steps.get(self.completed.len()))
             .map_or(StageKind::Agent, |stage| stage.kind)
     }
+    /// The local definition name is the model contract; mapped exports stay host metadata.
+    pub(crate) fn output<'a>(&'a self, fallback: &'a str) -> &'a str {
+        self.source.as_ref().map_or(fallback, |source| {
+            source
+                .steps
+                .get(self.completed.len())
+                .and_then(|stage| stage.definition.as_ref())
+                .map_or(source.output.as_str(), |definition| {
+                    definition.output.as_str()
+                })
+        })
+    }
+    pub(crate) fn describe_stage(&self, packet: &mut Value, export: &str) {
+        let output = self.output(export);
+        packet["output"] = output.into();
+        packet["current_stage"] = serde_json::json!({
+            "step": self.source.as_ref().map(|source| source.step.as_str()),
+            "kind": self.kind(),
+            "output": output,
+        });
+        packet["host_mapping"] = serde_json::json!({
+            "stage_export": self.source.as_ref().map_or(export, |source| source.output.as_str()),
+            "parent_export": export,
+        });
+    }
+    /// Transport-only guidance: retain original conversation evidence verbatim.
+    /// Derived from the saved draft, so a retry/reopen does not advance the phase.
+    pub(crate) fn prepare_messages(&self, messages: &[Value], export: &str) -> Vec<Value> {
+        prepare_phase(messages, self.output(export), self.draft.is_some())
+    }
     pub(crate) fn system(&self) -> &'static str {
         if self.writer {
             return WRITER_SYSTEM;
@@ -163,10 +199,48 @@ pub(crate) const WRITER_SYSTEM: &str = include_str!("../docs/prompts/writer-chil
 pub(crate) const TOOL_FREE_SYSTEM: &str = include_str!("../docs/prompts/tool-free-child-v1.md");
 
 pub(crate) enum Action {
-    Tool(crate::tools::AgentAction),
+    Tool(Box<crate::tools::AgentAction>),
     AskUser(String),
     Artifact(String),
     Finish,
+}
+
+/// Only model-facing guidance is scoped here. Callers record the original error
+/// separately, and `parse` remains the execution/acceptance boundary.
+pub(crate) fn repair_feedback(error: &anyhow::Error, state: &State, output: &str) -> String {
+    let enabled: &[&str] = match (state.kind(), state.writer) {
+        (StageKind::Agent, true) => &["read", "write"],
+        (StageKind::Agent, false) => &["read"],
+        _ => &[],
+    };
+    let tools = if enabled.is_empty() {
+        "none".into()
+    } else {
+        enabled.join(", ")
+    };
+    let actions = if enabled.is_empty() {
+        "artifact, ask_user, finish"
+    } else {
+        "tool, artifact, ask_user, finish"
+    };
+    let detail = match error.downcast_ref::<crate::tools::ActionNameError>() {
+        Some(crate::tools::ActionNameError::Tool(name)) => Some(format!("unknown tool {name}; child-enabled tool names: {tools}")),
+        Some(crate::tools::ActionNameError::Action(name)) if enabled.contains(&name.as_str()) => Some(format!("unknown action {name}: use action: tool and a separate tool: {name} field. Syntax example (not a permission grant):\n{}",crate::agent_protocol::tool_example(name).unwrap_or_default())),
+        Some(crate::tools::ActionNameError::Action(name)) => Some(format!("unknown action {name}; valid child action names: {actions}; child-enabled tool names: {tools}")),
+        None => None,
+    };
+    let feedback = match detail {
+        Some(detail) => crate::agent_protocol::format_error(&anyhow::anyhow!(detail)),
+        None => crate::agent_protocol::format_error(error),
+    };
+    let output = state.output(output).to_owned();
+    let registered = if state.draft.is_some() {
+        vec![output.clone()]
+    } else {
+        vec![]
+    };
+    let status = crate::agent_protocol::artifact_status(&[output], &registered);
+    format!("{feedback}\n{status}\nActive child tools: {tools}. Host permissions and path/workspace restrictions still apply; repair feedback grants no additional capabilities.")
 }
 pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
     let envelope = crate::action_envelope::yaml(raw)?;
@@ -183,21 +257,45 @@ pub(crate) fn parse(raw: &str, output: &str, state: &State) -> Result<Action> {
         .as_ref()
         .filter(|source| !source.steps.is_empty() && state.completed.len() + 1 < source.steps.len())
         .map_or(output, |source| source.output.as_str());
+    let canonical_output = state.output(output);
     let action = crate::tools::parse_action(raw)?;
     match action.action.as_str() {
-        "tool" if state.kind() == StageKind::Agent && (action.tool.as_deref() == Some("read") || (state.writer && action.tool.as_deref() == Some("write"))) => Ok(Action::Tool(action)),
+        "tool" if state.kind() == StageKind::Agent && (action.tool.as_deref() == Some("read") || (state.writer && action.tool.as_deref() == Some("write"))) => Ok(Action::Tool(Box::new(action))),
         "artifact" if action.name.as_deref() == Some(output)
             || state.source.as_ref().is_some_and(|source| action.name.as_deref() == Some(&source.output)
                 || source.steps.get(state.completed.len()).and_then(|stage|stage.definition.as_ref()).is_some_and(|definition|action.name.as_deref()==Some(&definition.output))) => {
             Ok(Action::Artifact(action.content.context("Missing report content")?))
         }
         "finish" if state.draft.is_some() => Ok(Action::Finish),
-        "finish" => bail!("Register the declared report {output} before finishing"),
-        _ => bail!("Child permits {}, ask_user with input: QUESTION, artifact named {output}, and finish; this rejected action was not executed", if state.writer { "private workspace tool: read or write" } else if state.kind() == StageKind::ToolFreeAgent { "no tools" } else { "only tool: read" }),
+        "finish" => bail!("Register the declared report {canonical_output} before finishing"),
+        _ => bail!("Child permits {}, ask_user with input: QUESTION, artifact named {canonical_output}, and finish; this rejected action was not executed", if state.writer { "private workspace tool: read or write" } else if state.kind() == StageKind::ToolFreeAgent { "no tools" } else { "only tool: read" }),
     }
 }
 /// Prepare a new independent conversation, retaining confirmed earlier steps.
 /// The caller commits this job and its transition event in one checkpoint transaction.
+/// Shared by live dispatch and forensic child-plan reconstruction.
+pub(crate) fn prepare_phase(messages: &[Value], output: &str, registered: bool) -> Vec<Value> {
+    let phase = if registered {
+        format!("Host execution phase: report {output} registered. Acknowledge completion with only action: finish in this response; do not combine actions or repeat the report. Existing tools, path restrictions and permissions are unchanged.")
+    } else {
+        format!("Host execution phase: carry out the current task within your existing profile, then register {output} using action: artifact. Each response must contain one action. Finish is a later phase after the host acknowledges registration. No new tools or permissions are granted.")
+    };
+    let mut prepared = messages.to_vec();
+    // Refresh host context only. Human replies and tool results stay verbatim,
+    // including their message positions, in both history and provider input.
+    if let Some(mut packet) = prepared
+        .get(1)
+        .and_then(|message| message["content"].as_str())
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .filter(Value::is_object)
+    {
+        packet["host_execution_phase"] = phase.into();
+        prepared[1]["content"] = packet.to_string().into();
+    } else {
+        prepared.push(serde_json::json!({"role":"user","content":phase}));
+    }
+    prepared
+}
 pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>) -> Result<bool> {
     let state = job.agent.as_mut().context("Missing child state")?;
     let Some(source) = &mut state.source else {
@@ -247,6 +345,7 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
             .clone()
     };
     state.completed.push(Completed {
+        projection: state.projection.take(),
         human_approval: approval,
         command: state.command.clone(),
         review: state.review.clone(),
@@ -316,14 +415,7 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
         StageKind::Review => crate::child_review::CONTEXT,
         _ => SYSTEM,
     };
-    job.messages = vec![
-        serde_json::json!({"role":"system","content":system}),
-        serde_json::json!({"role":"user","content":packet.to_string()}),
-    ];
-    for note in &state.guidance {
-        job.messages
-            .push(serde_json::json!({"role":"user","content":note}));
-    }
+    job.provider_profile = next.provider_profile.clone();
     job.model = match next.kind {
         StageKind::Human => "(human)".into(),
         StageKind::Command => "(command)".into(),
@@ -333,6 +425,15 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
             .clone()
             .unwrap_or_else(|| fallback_model.to_owned()),
     };
+    state.describe_stage(&mut packet, &job.output);
+    job.messages = vec![
+        serde_json::json!({"role":"system","content":system}),
+        serde_json::json!({"role":"user","content":packet.to_string()}),
+    ];
+    for note in &state.guidance {
+        job.messages
+            .push(serde_json::json!({"role":"user","content":note}));
+    }
     state.draft = None;
     state.pending = None;
     state.command = None;
@@ -351,7 +452,18 @@ pub(crate) fn check_limit(job: &Job, limit: usize) -> Result<()> {
     } else {
         serde_json::to_vec(&job.messages)?.len()
     };
-    if bytes > limit {
+    let prepared_extra = if let Some(state) = job
+        .agent
+        .as_ref()
+        .filter(|state| matches!(state.kind(), StageKind::Agent | StageKind::ToolFreeAgent))
+    {
+        serde_json::to_vec(&state.prepare_messages(&job.messages, &job.output))?
+            .len()
+            .saturating_sub(serde_json::to_vec(&job.messages)?.len())
+    } else {
+        0
+    };
+    if bytes.saturating_add(prepared_extra) > limit {
         bail!(
             "Child {} retained conversation exceeds the configured byte limit",
             job.id
@@ -397,5 +509,139 @@ impl Engine {
             self.frame.replace(original);
         }
         saved
+    }
+}
+
+#[cfg(test)]
+mod repair_tests {
+    use super::*;
+
+    fn profile(kind: StageKind, writer: bool) -> State {
+        State {
+            writer,
+            source: Some(Source {
+                workflow: "child".into(),
+                step: "work".into(),
+                output: "report.md".into(),
+                steps: vec![Stage {
+                    provider_profile: None,
+                    kind,
+                    id: "work".into(),
+                    prompt: "Work".into(),
+                    output: "report.md".into(),
+                    model: None,
+                    inputs: vec![],
+                    command: None,
+                    definition: None,
+                    review: None,
+                }],
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn phase_projection_preserves_literal_replies_and_derives_only_from_saved_draft() {
+        let messages = vec![
+            serde_json::json!({"role":"system","content":SYSTEM}),
+            serde_json::json!({"role":"user","content":"{\"output\":\"report.md\"}"}),
+            serde_json::json!({"role":"assistant","content":"action: ask_user\ninput: Evidence?"}),
+            serde_json::json!({"role":"user","content":"  literal reply\n/restart\n"}),
+        ];
+        for (kind, writer) in [
+            (StageKind::Agent, false),
+            (StageKind::Agent, true),
+            (StageKind::ToolFreeAgent, false),
+        ] {
+            let mut state = profile(kind, writer);
+            state.pending = Some("rejected or unprocessed artifact".into());
+            let prepared = state.prepare_messages(&messages, "parent.md");
+            assert_eq!(prepared.len(), messages.len());
+            assert_eq!(prepared[3], messages[3]);
+            assert_eq!(messages[1]["content"], "{\"output\":\"report.md\"}");
+            let packet: Value =
+                serde_json::from_str(prepared[1]["content"].as_str().unwrap()).unwrap();
+            assert!(packet["host_execution_phase"]
+                .as_str()
+                .unwrap()
+                .contains("register report.md"));
+            assert!(!packet["host_execution_phase"]
+                .as_str()
+                .unwrap()
+                .contains("report report.md registered"));
+            state.draft = Some("Accepted report".into());
+            let finished = state.prepare_messages(&messages, "parent.md");
+            let packet: Value =
+                serde_json::from_str(finished[1]["content"].as_str().unwrap()).unwrap();
+            assert!(packet["host_execution_phase"]
+                .as_str()
+                .unwrap()
+                .contains("only action: finish"));
+            assert_eq!(finished, state.prepare_messages(&messages, "parent.md"));
+            assert_eq!(finished[3], messages[3]);
+        }
+    }
+
+    #[test]
+    fn name_diagnostics_follow_the_active_child_profile_without_changing_raw_errors() {
+        let raw = "action: tool\ntool: listdir\npath: .";
+        let original = crate::tools::parse_action(raw).err().unwrap().to_string();
+        assert_eq!(
+            original,
+            "unknown tool; supported tool names are read, write, shell, web, check, prepare_check"
+        );
+        for (kind, writer, expected) in [
+            (StageKind::Agent, false, "Active child tools: read."),
+            (StageKind::Agent, true, "Active child tools: read, write."),
+            (StageKind::ToolFreeAgent, false, "Active child tools: none."),
+            (StageKind::ToolFreeAgent, true, "Active child tools: none."),
+        ] {
+            let state = profile(kind, writer);
+            let error = parse(raw, "report.md", &state).err().unwrap();
+            let feedback = repair_feedback(&error, &state, "report.md");
+            assert_eq!(error.to_string(), original);
+            assert!(feedback.contains(expected), "{feedback}");
+            assert!(feedback.contains("unknown tool listdir"));
+            assert!(!feedback.contains("supported tool names are read, write, shell"));
+            assert!(!feedback.contains("tool: shell"));
+            assert!(!feedback.contains("tool: check"));
+            assert!(!feedback.contains(SYSTEM));
+            // Includes authoritative registration state, without copying the system prompt.
+            assert!(feedback.len() < 1400, "{feedback}");
+        }
+    }
+
+    #[test]
+    fn syntax_examples_only_offer_tools_that_the_child_can_use() {
+        for (kind, writer, tool, example) in [
+            (StageKind::Agent, false, "read", true),
+            (StageKind::Agent, false, "write", false),
+            (StageKind::Agent, true, "write", true),
+            (StageKind::ToolFreeAgent, false, "read", false),
+            (StageKind::Agent, false, "shell", false),
+        ] {
+            let state = profile(kind, writer);
+            let raw = format!("action: {tool}\npath: test.txt\ninput: pwd\ncontent: value");
+            let error = parse(&raw, "report.md", &state)
+                .err()
+                .unwrap()
+                .context("Child parse failed");
+            let feedback = repair_feedback(&error, &state, "report.md");
+            assert_eq!(
+                feedback.contains(&format!("tool: {tool}")),
+                example,
+                "{feedback}"
+            );
+            assert!(!feedback.contains("Valid action names: tool, artifact, deviation, finish"));
+            assert!(!feedback.contains("unknown action read. Valid action"));
+        }
+        let state = profile(StageKind::Agent, false);
+        assert!(parse("action: tool\ntool: shell\ninput: pwd", "report.md", &state).is_err());
+        assert!(parse(
+            "action: tool\ntool: write\npath: test.txt\ncontent: value",
+            "report.md",
+            &state
+        )
+        .is_err());
     }
 }

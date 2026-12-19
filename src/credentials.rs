@@ -35,6 +35,22 @@ pub(crate) struct Credential {
     pub summary: Summary,
 }
 impl Credential {
+    pub fn for_provider(cfg: &crate::config::ProviderConfig) -> Self {
+        if cfg.auth == crate::config::ProviderAuth::None {
+            Self {
+                value: None,
+                summary: Summary {
+                    name: "[not used]".into(),
+                    masked: "[not required; auth: none]".into(),
+                    source: "Explicit keyless provider configuration; no environment key loaded"
+                        .into(),
+                },
+            }
+        } else {
+            Self::capture(&cfg.api_key_env)
+        }
+    }
+
     pub fn capture(name: &str) -> Self {
         let raw = std::env::var(name).ok();
         let value = raw

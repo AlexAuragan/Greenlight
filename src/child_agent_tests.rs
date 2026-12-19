@@ -1658,7 +1658,22 @@ async fn child_human_gate_guidance_during_wait_requires_fresh_review_before_adva
         let prompt = prompts.recv_timeout(Duration::from_secs(5)).unwrap();
         let store = crate::store::Store::open(&path).unwrap();
         let s = store.session(&id).unwrap();
-        let cp = store.pending_continuation(&s, false).unwrap().unwrap();
+        // A sibling finishing replaces the checkpoint ID. Wait for that expected
+        // write before choosing the live target; retain the old approval prompt
+        // so the test still proves that guidance requires a fresh review.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let cp = loop {
+            let cp = store.pending_continuation(&s, false).unwrap().unwrap();
+            if matches!(&cp.frame, Frame::ParallelReview { jobs, .. } if jobs.iter().filter(|job| job.id != "correctness").all(|job| job.report.is_some()))
+            {
+                break cp;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Sibling report was not retained"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
         store
             .queue_reviewer_guidance(
                 &path,
@@ -2383,3 +2398,259 @@ mod workspaces;
 
 #[path = "child_writer_tests.rs"]
 mod writers;
+
+#[tokio::test]
+async fn child_format_repair_keeps_failed_output_and_exact_error_without_repeating_system_prompt() {
+    const FAILED: &str =
+        "```yaml\naction: artifact\nname: correctness.md\ncontent: rejected draft\n";
+    fn repair(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] == SYSTEM {
+            return Ok("SIBLING_REPORT".into());
+        }
+        match messages.len() {
+            2 => Ok(FAILED.into()),
+            4 => {
+                assert_eq!(messages[2]["content"], FAILED);
+                let feedback = messages[3]["content"].as_str().unwrap();
+                assert!(feedback.contains("missing closing YAML fence"));
+                assert!(feedback.contains("exactly one valid YAML action"));
+                assert!(!feedback.contains(crate::child_agent::SYSTEM));
+                assert!(feedback.contains("no artifact was stored by it"));
+                assert!(feedback.contains("pending required outputs = [\"correctness.md\"]"));
+                assert!(feedback.len() < 1400, "{feedback}");
+                Ok("action: artifact\nname: correctness.md\ncontent: Repaired report".into())
+            }
+            6 => Ok("action: finish".into()),
+            _ => panic!("Unexpected messages"),
+        }
+    }
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(repair);
+    engine.run(&s.id, None, None).await.unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let history = engine.store.history(&done).unwrap();
+    assert!(history.iter().any(|e| e.2 == "parallel.child-response"
+        && serde_json::from_str::<Value>(&e.3).unwrap()["response"] == FAILED));
+    assert!(history
+        .iter()
+        .any(|e| e.2 == "parallel.child-turn" && e.3.contains("missing closing YAML fence")));
+    assert!(history.iter().any(|e| e.2 == "parallel.child-turn"
+        && serde_json::from_str::<Value>(&e.3).unwrap()["validation_error"]
+            == "missing closing YAML fence"));
+    assert!(!history
+        .iter()
+        .any(|e| e.2 == "parallel.child-tool-requested"));
+    assert_eq!(calls.lock().unwrap().requests.len(), 4);
+}
+
+#[tokio::test]
+async fn child_unknown_tool_repair_is_profile_scoped_and_retains_original_diagnostic() {
+    const FAILED: &str = "action: tool\ntool: listdir\npath: .";
+    fn response(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] == SYSTEM {
+            return Ok("SIBLING_REPORT".into());
+        }
+        match messages.len() {
+            2 => Ok(FAILED.into()),
+            4 => {
+                assert_eq!(messages[2]["content"], FAILED);
+                let feedback = messages[3]["content"].as_str().unwrap();
+                assert!(feedback.contains("child-enabled tool names: read"));
+                assert!(feedback.contains("Active child tools: read."));
+                assert!(!feedback.contains("write, shell, web, check"));
+                Ok("action: tool\ntool: read\npath: probe.txt".into())
+            }
+            6 => {
+                assert!(messages[5]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("NATIVE_READ_EVIDENCE"));
+                Ok(
+                    "action: artifact\nname: correctness.md\ncontent: Report from native read"
+                        .into(),
+                )
+            }
+            8 => Ok("action: finish".into()),
+            _ => panic!("Unexpected prepared child conversation"),
+        }
+    }
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    fs::write(root.path().join("probe.txt"), "NATIVE_READ_EVIDENCE").unwrap();
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let done = engine.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let history = engine.store.history(&done).unwrap();
+    let original = crate::tools::parse_action(FAILED)
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(history.iter().any(|e| e.2 == "parallel.child-response"
+        && serde_json::from_str::<Value>(&e.3).unwrap()["response"] == FAILED));
+    let rejected = history
+        .iter()
+        .filter(|e| e.2 == "parallel.child-turn")
+        .filter_map(|e| serde_json::from_str::<Value>(&e.3).ok())
+        .find(|v| v["validation_error"].is_string())
+        .unwrap();
+    assert_eq!(rejected["validation_error"], original);
+    assert!(rejected["result"]
+        .as_str()
+        .unwrap()
+        .contains("Active child tools: read."));
+    assert!(!rejected["result"]
+        .as_str()
+        .unwrap()
+        .contains("write, shell, web, check"));
+    let requests = history
+        .iter()
+        .filter(|e| e.2 == "parallel.child-tool-requested")
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), 1, "rejected listdir must not dispatch");
+    assert_eq!(
+        serde_json::from_str::<Value>(&requests[0].3).unwrap()["action"]["tool"],
+        "read"
+    );
+    assert_eq!(calls.lock().unwrap().requests.len(), 5);
+}
+
+#[tokio::test]
+async fn phased_child_rejects_combined_report_and_reopens_with_identical_completion_request() {
+    const COMBINED: &str = "```yaml\naction: artifact\nname: correctness.md\ncontent: rejected\n```\n```yaml\naction: finish\n```";
+    fn response(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] == SYSTEM {
+            return Ok("SIBLING_REPORT".into());
+        }
+        let packet: Value = serde_json::from_str(messages[1]["content"].as_str().unwrap()).unwrap();
+        let phase = packet["host_execution_phase"].as_str().unwrap();
+        match messages.len() {
+            2 => {
+                assert!(phase.contains("register correctness.md"));
+                Ok(COMBINED.into())
+            }
+            4 => {
+                assert_eq!(messages[2]["content"], COMBINED);
+                assert!(messages[3]["content"]
+                    .as_str()
+                    .unwrap()
+                    .contains("multiple fenced blocks"));
+                assert!(phase.contains("Finish is a later phase"));
+                Ok("action: artifact\nname: correctness.md\ncontent: |\n  # Findings\n  ```rust\n  let value = 1;\n  ```\n  Report retained without running code.".into())
+            }
+            6 => {
+                assert!(phase.contains("only action: finish"));
+                Err("fixture transport failure after registration".into())
+            }
+            _ => panic!("Unexpected prepared child input"),
+        }
+    }
+    let (root, mut engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(response);
+    engine.run(&s.id, None, None).await.unwrap();
+    let paused = engine.store.session(&s.id).unwrap();
+    assert_eq!(paused.status, "blocked");
+    let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
+    let child = &snapshot.jobs()[0];
+    let raw_bytes = serde_json::to_vec(&child.messages).unwrap().len();
+    assert!(crate::child_agent::check_limit(child, raw_bytes).is_err());
+    let prepared_bytes = serde_json::to_vec(
+        &child
+            .agent
+            .as_ref()
+            .unwrap()
+            .prepare_messages(&child.messages, &child.output),
+    )
+    .unwrap()
+    .len();
+    crate::child_agent::check_limit(child, prepared_bytes).unwrap();
+    assert!(child
+        .agent
+        .as_ref()
+        .unwrap()
+        .draft
+        .as_ref()
+        .unwrap()
+        .contains("```rust"));
+    assert!(!child.messages[1]["content"]
+        .as_str()
+        .unwrap()
+        .contains("host_execution_phase"));
+    let failed = calls
+        .lock()
+        .unwrap()
+        .requests
+        .iter()
+        .find(|messages| messages.len() == 6)
+        .unwrap()
+        .clone();
+    let mut reopened = Engine::open(root.path()).unwrap();
+    let resumed = script(&mut reopened, vec![Ok("action: finish")]);
+    reopened.resume_saved(&s.id).await.unwrap();
+    assert_eq!(resumed.lock().unwrap().requests[0], failed);
+    let done = reopened.store.session(&s.id).unwrap();
+    assert_eq!(done.status, "completed");
+    let artifacts = reopened.store.artifacts(&done, "session").unwrap();
+    assert!(artifacts
+        .iter()
+        .any(|artifact| artifact.name == "correctness.md" && artifact.content.contains("```rust")));
+    let history = reopened.store.history(&done).unwrap();
+    assert!(history.iter().any(
+        |event| event.2 == "parallel.child-turn" && event.3.contains("multiple fenced blocks")
+    ));
+    assert!(!history
+        .iter()
+        .any(|event| event.2 == "parallel.child-tool-requested"));
+}
+
+#[tokio::test]
+async fn changing_selected_provider_profile_blocks_saved_children_before_dispatch() {
+    fn pause(messages: &[Value]) -> std::result::Result<String, String> {
+        if messages[0]["content"] == SYSTEM {
+            Ok("SIBLING_REPORT".into())
+        } else {
+            Err("fixture pause before child report".into())
+        }
+    }
+    let (root, engine, s) = fixture();
+    declare_agents(root.path(), false);
+    let path = root.path().join("greenlight.yaml");
+    let original = fs::read_to_string(&path).unwrap();
+    let profiles = "\nprovider_profiles:\n  local-a:\n    model: fixture\n    auth: none\n    base_url: http://127.0.0.1:11434/v1\n  local-b:\n    model: fixture\n    auth: none\n    base_url: http://127.0.0.1:11434/v1\nprovider_profile: local-a\n";
+    let configured = format!("{original}{profiles}");
+    fs::write(&path, &configured).unwrap();
+    drop(engine);
+    let mut engine = Engine::open(root.path()).unwrap();
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(pause);
+    engine.run(&s.id, None, None).await.unwrap();
+    assert_eq!(engine.store.session(&s.id).unwrap().status, "blocked");
+    for changed in [
+        configured.replace("provider_profile: local-a", "provider_profile: local-b"),
+        configured.replace("11434", "11435"),
+        configured.replace("provider_profile: local-a", "provider_profile: default"),
+    ] {
+        fs::write(&path, changed).unwrap();
+        let mut reopened = Engine::open(root.path()).unwrap();
+        let calls = script(&mut reopened, vec![]);
+        assert!(reopened.resume_saved(&s.id).await.is_err());
+        assert!(calls.lock().unwrap().requests.is_empty());
+    }
+    fs::write(&path, &configured).unwrap();
+    let mut reopened = Engine::open(root.path()).unwrap();
+    script(
+        &mut reopened,
+        vec![
+            Ok("action: artifact\nname: correctness.md\ncontent: Report"),
+            Ok("action: finish"),
+        ],
+    );
+    reopened.resume_saved(&s.id).await.unwrap();
+    assert_eq!(reopened.store.session(&s.id).unwrap().status, "completed");
+}

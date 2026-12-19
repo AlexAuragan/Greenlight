@@ -260,11 +260,12 @@ pub(crate) fn capture_with_config(
         .model
         .as_deref()
         .or(cfg.model_roles.manager.as_deref())
-        .unwrap_or(&cfg.provider.model)
+        .unwrap_or(&cfg.provider_config(cfg.role_provider("manager"))?.model)
         .to_owned();
-    let provider = reqwest::Url::parse(&cfg.provider.base_url)
-        .map(|v| v.origin().ascii_serialization())
-        .unwrap_or_else(|_| "unknown provider".into());
+    let provider =
+        reqwest::Url::parse(&cfg.provider_config(cfg.role_provider("manager"))?.base_url)
+            .map(|v| v.origin().ascii_serialization())
+            .unwrap_or_else(|_| "unknown provider".into());
     let mut snapshot = Snapshot {
         snapshot_id: Uuid::new_v4().to_string(),
         message_id: message_id.into(),

@@ -115,3 +115,40 @@ Tier boundaries must be strictly increasing. Above a boundary (not at equality),
 Native-shaped usage separates uncached `input_tokens`, `cache_read_input_tokens` and `cache_creation_input_tokens`. The normalized total includes all three. Cost subtracts cached and created tokens from that total before applying the ordinary input rate, then adds cache reads, cache creation and output separately. A `cache_creation` usage breakdown with `ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` uses the matching TTL rates and must sum exactly to the reported creation total. Without a breakdown, a positive creation total requires `default_per_million`; the harness does not guess a TTL. Missing rates, invalid counts and unsupported categories leave cost unavailable. This normalization does not add an Anthropic-native request transport.
 
 Priority service: `provider.service_tier: priority` is optional and recorded in request notes. Token accounting remains available, but standard-tier catalog prices are not assumed to describe priority billing; these requests have unknown estimated cost.
+
+## Prepared context measurements (GL-022)
+
+New dispatches record an observation-only `context` snapshot in `usage SESSION_ID --json` and the existing TUI Request details reader. The correlated `context.measured` event is available in conversation dumps and technical activity, hidden from normal activity. Historical calls show unknown measurements; they are not backfilled.
+
+Each snapshot preserves the original input estimate/source before provider usage replaces accounting counts, ordered-message digest, serialized UTF-8 bytes/count, role byte breakdown and requested output reserve. Role labels do not identify semantic tool/host/user sections: several are carried in `user` messages. Message bytes plus array overhead equal the full serialized size. The digest covers compact serde_json message serialization, not the complete HTTP request or provider chat template. This adds no model/tokenizer/catalog request and changes no retry or byte/budget guard.
+
+Optional per-model metadata can describe the actual serving limit:
+
+```yaml
+provider:
+  # Retain your existing endpoint/model/auth settings.
+  model_metadata:
+    your-model-id:
+      context_window:
+        tokens: 32768
+        source: "Operator-confirmed serving context setting; illustrative value"
+        operating_cap: 24576  # optional, at most tokens
+        safety_margin: 1024  # defaults to zero; explicitly configured policy
+```
+
+The same metadata is supported independently inside each named provider profile. Values above are illustrative, not discovered model limits or recommended margins. Ollama's effective server context setting matters. No limit is guessed from a model name. Positive input allowance is effective capacity minus margin minus the selected transport's requested output cap, using checked arithmetic. Unknown capacity or exhausted allowance is labelled unavailable. This observation slice does not block dispatch or compact input on that basis; existing guards still apply. The input estimate remains approximate, especially for Qwen/DeepSeek chat templates, and cached tokens occupy context too.
+
+See the [compaction design and remaining gates](72-context-measurement-and-compaction.md). Compaction requires explicit root/read-agent thresholds and stays off by default; host progress is separate from extracted source quotations.
+
+Root advisory eligibility plans can be inspected with `greenlight context-plan SESSION_ID [--event EVENT_ID]`. This verifies source hashes and protected ranges without inference or activation. Plans are structural diagnostics, not condensed context; see the [scope and remaining gates](72-context-measurement-and-compaction.md#root-advisory-planner--2026-12-13).
+
+Explicit `context-memory SESSION_ID --plan PLAN_EVENT_ID` generation is recorded with purpose `context-compactor`, using the summarizer provider/model role and the same session budgets. It does not activate or replace coding input. `--inspect MEMORY_ID` verifies an archived candidate locally without inference. See [limits, provenance and version-15 linkage](72-context-measurement-and-compaction.md#bounded-memory-and-versioned-linkage--2026-12-13).
+
+
+Child dispatches optionally retain typed job/run/stage/member identity alongside actual provider accounting. Request details show this identity; conversation dumps retain exact child-plan prepared/retained inputs and supervisor references. Historical calls without this metadata remain unknown. Context plans do not change token counts or billing estimates.
+
+Explicit child memory generation uses the same summarizer role, budgets and accounting as root generation. Child candidates retain both phase-prepared and saved transcript projections; the CLI only generates/inspects them and never activates child compaction.
+
+When explicitly enabled, read-agent compaction dispatches retain the asking child's actor identity while using the summarizer provider/model role. They consume the same session budgets and reviewer inference slots; exact actor and prepared-input digest select the corresponding response when siblings run concurrently. Historical or explicit read-only calls without scoped actor metadata are not backfilled.
+
+Partial-prefix memory candidates record exact selected message ranges. Historical schemas 1/2 (full fit) and 3/4 (partial prefix) keep their original packet/projection contracts for inspection. Historical prompt-v2 candidates use root schema 5 / child schema 6. Historical prompt-v3 candidates use schemas 7/8 for exact quotations. Current prompt-v4 candidates use schemas 9/10 for short model-authored bullet extracts, plus separately reconstructed host receipts and scoped registration state, with optional selected ranges. Extracts are not exact-quotation or semantic-truth proof. Unselected messages remain in prepared execution input. Accounting measures the actual bounded request; versioning and selection do not imply a token-saving or cost claim.

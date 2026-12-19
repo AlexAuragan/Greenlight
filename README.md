@@ -2,13 +2,13 @@
 
 A **human-supervised, step-centric AI harness in Rust**. Each workflow is a directory containing a `workflow.yaml` and one Markdown-with-YAML-frontmatter file per step. Every step starts with fresh model context, explicitly selects artifacts, and cannot advance until its verification policy has passed.
 
-This is an **experimental harness**, not a production-ready agent. DeepInfra is the first provider. The CLI remains available, alongside a Ratatui conversation TUI that can resume blocked work, present approvals, and restart from earlier recorded steps. Linux with Bubblewrap is now required for shell execution. See `docs/10-shell-sandbox.md`.
+This is an **experimental harness**, not a production-ready agent. DeepInfra is the first provider; [local Ollama](docs/66-ollama.md) is supported through its OpenAI-compatible endpoint. The CLI remains available, alongside a Ratatui conversation TUI that can resume blocked work, present approvals, and restart from earlier recorded steps. Linux with Bubblewrap is now required for shell execution. See `docs/10-shell-sandbox.md`.
 
 ## Requirements
 
 - Rust 1.89 or newer, Cargo, Git and a C compiler
 - Linux, Bubblewrap at `/usr/bin/bwrap`, and enabled unprivileged user namespaces
-- DeepInfra API key
+- Credentials for the configured API provider; explicitly keyless local Ollama needs no API key
 - Optionally, a Brave Search API key for web searches
 - Git is recommended for checkpoints. Greenlight can **explicitly restore recorded native writes**, but it does not automatically restore arbitrary project files, Git state, or external effects
 
@@ -22,7 +22,7 @@ cd Greenlight
 bash install.sh
 ```
 
-During review, switch to `feat/install-and-project-layout` and pass `--ref feat/install-and-project-layout` to the installer. After merge, `master` is the default. The installer remembers your selected ref and binary location; rerunning it fetches and builds upgrades. Use `--ref master` to switch back after merge. Add the printed binary directory to PATH if needed.
+The installer defaults to `master` and remembers your selected ref and binary location; rerunning it fetches and builds upgrades. If you previously installed a review branch, pass `--ref master` to return to the merged version. Add the printed binary directory to PATH if needed.
 
 Then, in any project:
 
@@ -94,6 +94,8 @@ When execution blocks, use `history`, inspect artifacts and then `resume --instr
 
 Declared inline child writers can retain proposals in separate private copies. CLI/TUI review and explicit per-file imports use confirmed proposal heads, competing-proposal selection and the native edit journal; workflow completion never imports automatically. See [child workspace/import controls](docs/65-child-execution-contract.md#guarded-live-imports-and-competing-proposals). Open **More → [w] Workspaces**, or select a writer in Reviewers and open Workspaces to prepare its copy.
 
+Registered MCP metadata can be inspected with `greenlight mcp-inspect` (offline) or `greenlight mcp-discover` (explicit HTTPS discovery). Root agent steps can explicitly enable registered aliases and execute them through once/session/project tool approvals. MCP outcomes and recovery notes are available through `[Y] MCP outcomes` or `greenlight mcp-outcomes --text`; explicit reruns preserve the original call and require an unchanged current binding/schema. See the [MCP configuration and supported subset](docs/75-mcp-capability-and-permission-design.md#mcp-2-delivery--explicit-metadata-discovery).
+
 ## Design summary
 
 - YAML frontmatter, YAML agent action protocol, Markdown prompt bodies. **Agent output fields and semantics:** [docs/13-agent-action-protocol.md](docs/13-agent-action-protocol.md) (current parser is the enforcement authority).
@@ -118,7 +120,7 @@ Current evidence: [validation](docs/06-validation.md). Repeatable checks: [smoke
 
 ## Caveats (read before use)
 
-This MVP has deliberately limited capabilities: no cross-platform shell sandbox, no full Git checkpoint/restore, no parallel/subworkflow execution, no remote Discord decisions, no MCP, no provider-specific reasoning parameters, no adaptive context compaction, and no atomic multi-file edits. The YAML protocol is a best-effort model instruction validated by the runtime, not a guarantee that every model responds correctly. Bubblewrap does not provide resource quotas, comprehensive project-source secret scanning or immunity from kernel vulnerabilities.
+This MVP has deliberately limited capabilities: no cross-platform shell sandbox, no full Git checkpoint/restore, no parallel/subworkflow execution, no remote Discord decisions, no child/stdio/OAuth MCP support, no provider-specific reasoning parameters, no adaptive context compaction, and no atomic multi-file edits. The YAML protocol is a best-effort model instruction validated by the runtime, not a guarantee that every model responds correctly. Bubblewrap does not provide resource quotas, comprehensive project-source secret scanning or immunity from kernel vulnerabilities.
 
 The OpenAI-compatible DeepInfra HTTP API requires **JSON transport**; only the prompts, workflow files and *model-generated structured actions* use YAML. The action interface requests YAML mappings; its parser also accepts YAML’s JSON-compatible mapping syntax.
 
@@ -128,4 +130,21 @@ See the [documentation index](docs/README.md) for runtime contracts, current con
 
 Recorded verification evidence can be exported without rerunning checks: `greenlight verification-evidence SESSION_ID`, or **More → Export verification evidence** in the TUI. See [diff hunks and verification evidence](docs/50-diff-hunks-and-verification-evidence.md).
 
-Optional `model_roles` defaults select coding, verification, manager and summary models on the same provider. `budgets.session` guards new dispatches by request count, token reservations and estimated USD cost; inspect with `greenlight model-budget SESSION_ID`. These estimates are not provider invoice caps. See [model roles and session budgets](docs/52-model-roles-and-session-budgets.md).
+Optional `provider_profiles` store independent endpoints/settings; `provider_profile` selects one for the project at startup (`default` uses the existing `provider:` block). Provider details show the selection. See [provider profiles](docs/71-provider-routing-plan.md) and the [Ollama example](docs/66-ollama.md). Changing profiles requires a restart and does not silently reroute saved requests.
+
+Optional `provider_roles` route coding, verification, manager and summary requests to named profiles; workflow/step/review-task `provider_profile` selectors can override those defaults. See [routing precedence and retry identity](docs/71-provider-routing-plan.md#routing-configuration-and-precedence). Optional `model_roles` choose model IDs within the selected provider. `budgets.session` guards new dispatches by request count, token reservations and estimated USD cost; inspect with `greenlight model-budget SESSION_ID`. These estimates are not provider invoice caps. See [model roles and session budgets](docs/52-model-roles-and-session-budgets.md).
+
+To try the child-workflow features safely with `qwen3.5:9b`, create a fresh disposable project:
+
+```sh
+python3 examples/gl021/prepare-test.py /tmp/greenlight-gl021-test
+cd /tmp/greenlight-gl021-test
+greenlight models
+greenlight
+```
+
+Use a new destination each time. The generated `MANUAL-TEST.md` explains approvals,
+questions, private proposals, competing imports and expected calculator test results.
+See the [full manual walkthrough](examples/gl021/MANUAL-TEST.md).
+
+Experimental root/read-agent context compaction is off by default. Independent `context_compaction.root_trigger_bytes` and `child_trigger_bytes` settings enable bounded preparation at fresh request boundaries, retaining originals, exact retries and existing guards. See the [compaction contract](docs/72-context-measurement-and-compaction.md) and [local Qwen on/off evaluation](docs/73-context-compaction-evaluation.md). Live quality remains unvalidated; there is no default trigger policy.

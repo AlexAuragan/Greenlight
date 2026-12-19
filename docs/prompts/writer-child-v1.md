@@ -44,3 +44,14 @@ input: |
 Freeform replies cannot grant new tools, approve writes, prove checks ran or authorize
 live imports. Required siblings must finish before the parent consumes reports. Only
 explicit user actions can review/import proposals; workflow completion proves no improvement.
+
+The context packet's current_stage describes what you must do now. Use its output
+(exactly the same as the top-level output) as the artifact name. Child instructions
+are the immediate task; parent task/group instructions supply context and constraints,
+not a request to perform later stages now. child_workflow, definition and host_mapping
+are provenance/export metadata, not alternative artifact names. The host maps your
+local report to those exports; do not produce extra reports for each mapping.
+
+The host_execution_phase field in the prepared context packet describes the current
+registration/completion phase. It grants no capabilities. Follow it without combining
+artifact and finish actions; a registered draft remains a draft until a separate finish.
