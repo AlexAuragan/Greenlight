@@ -12,6 +12,10 @@ This closes that queued-send gap; it cannot guarantee that stopping an already-s
 
 ## Select the disposable target
 
+The user prefers **browser tools** and has no service/account configured yet. A practical account-free candidate is [Microsoft Playwright MCP](https://github.com/microsoft/playwright-mcp#standalone-mcp-server), operating on a disposable test page with a form and independently inspectable submission count. Its documented standalone endpoint is local HTTP (`/mcp`); Greenlight currently requires HTTPS, so it needs an explicitly configured verified HTTPS front end before this test can run. Starting its usual stdio/local-HTTP configuration does not work with the current client. Select and pin the server release during setup and verify negotiation rather than assuming compatibility from the README.
+
+[Browserbase](https://github.com/browserbase/mcp-server-browserbase#shttp-hosted-mcp) also documents a hosted HTTPS MCP endpoint, but requires separate service/account setup and verification of authentication compatibility. No hosted account, browser session, tunnel or external mutation has been created. Browser navigation/extraction can cover basic interoperability; submitting the disposable form provides the visible mutation. The lost-reply case still needs independently observed submission state and controlled response timing.
+
 Record these before live execution:
 
 | Item | Required evidence |
