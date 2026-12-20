@@ -377,7 +377,8 @@ fn creation_and_recipient_editors_render_real_context_and_actions() {
     let mut app = App::new(None);
     app.shell.project = "bar-project".into();
     app.refresh(&store).unwrap();
-    app.new_form(root.path()).unwrap();
+    app.new_form(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.new_session.as_mut().unwrap().cursor = app
         .new_session
         .as_ref()

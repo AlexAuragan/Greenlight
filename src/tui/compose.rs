@@ -470,8 +470,14 @@ impl App {
             }
         }
     }
-    pub(super) fn new_form(&mut self, root: &Path) -> Result<()> {
-        let mut form = crate::session_picker::NewSession::discover(root)?;
+    pub(super) fn new_form(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
+        let mut form = super::creation::Form {
+            workflows: application.workflows()?,
+            ..Default::default()
+        };
         if let Some(index) = form
             .workflows
             .iter()
@@ -1237,7 +1243,8 @@ mod tests {
         crate::project::init(root.path()).unwrap();
         let store = Store::open(root.path()).unwrap();
         let mut app = App::new(None);
-        app.new_form(root.path()).unwrap();
+        app.new_form(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.on_key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             root.path(),
@@ -1258,7 +1265,8 @@ mod tests {
             .unwrap();
         assert!(app.new_session.is_none());
         assert!(store.list().unwrap().is_empty());
-        app.new_form(root.path()).unwrap();
+        app.new_form(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(
             app.new_session.as_ref().unwrap().goal.as_deref(),
             Some("Retained creation goal")
@@ -1272,7 +1280,8 @@ mod tests {
             .unwrap();
         app.activate(shell::Action::Cancel, root.path(), &store)
             .unwrap();
-        app.new_form(root.path()).unwrap();
+        app.new_form(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.new_session.as_ref().unwrap().goal.is_none());
     }
     #[test]

@@ -205,6 +205,10 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    StartSession {
+        target: Target,
+        step: String,
+    },
     ReviewArtifact {
         target: Target,
         name: String,
@@ -234,7 +238,8 @@ pub enum Command {
 impl Command {
     pub fn target(&self) -> &Target {
         match self {
-            Self::ReviewArtifact { target, .. }
+            Self::StartSession { target, .. }
+            | Self::ReviewArtifact { target, .. }
             | Self::StopReviewer { target, .. }
             | Self::Workspace { target, .. }
             | Self::ChildMessage { target, .. }
@@ -267,6 +272,8 @@ impl Submission {
     }
 }
 pub trait Application {
+    fn workflows(&self) -> Result<Vec<crate::session_picker::WorkflowChoice>>;
+    fn create_session(&self, workflow: &str, goal: &str) -> Result<Session>;
     fn project(&self) -> Result<ProjectState>;
     fn sessions(&self) -> Result<SessionCatalog>;
     fn generation(&self) -> Result<(u64, i64)>;
@@ -290,6 +297,24 @@ impl<'a> LiveApplication<'a> {
     }
 }
 impl Application for LiveApplication<'_> {
+    fn workflows(&self) -> Result<Vec<crate::session_picker::WorkflowChoice>> {
+        let root = self
+            .store
+            .directory
+            .parent()
+            .and_then(std::path::Path::parent)
+            .context("Application project root unavailable")?;
+        crate::session_picker::discover(root)
+    }
+    fn create_session(&self, workflow: &str, goal: &str) -> Result<Session> {
+        let root = self
+            .store
+            .directory
+            .parent()
+            .and_then(std::path::Path::parent)
+            .context("Application project root unavailable")?;
+        crate::session_picker::create_session(root, self.store, workflow, goal)
+    }
     fn project(&self) -> Result<ProjectState> {
         let mcp_pending = self.store.has_pending_mcp()?;
         let ownership = self
@@ -452,6 +477,22 @@ impl Application for LiveApplication<'_> {
             .context("Application project root unavailable")?
             .to_path_buf();
         match command {
+            Command::StartSession { target, step } => {
+                if session.status != "ready" || session.current_step != step {
+                    bail!(
+                        "Session is {}; starting requires the newly created ready state",
+                        session.status
+                    )
+                }
+                self.store.ensure_project_available()?;
+                self.store.ensure_no_pending_writes()?;
+                Ok(Submission::Worker(tui_actions::start_created(
+                    root,
+                    target.session,
+                    target.branch,
+                    step,
+                )))
+            }
             Command::ReviewArtifact {
                 name,
                 source,

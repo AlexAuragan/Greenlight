@@ -10,9 +10,9 @@ fn initialized_project_is_self_contained_and_all_embedded_workflows_render() {
     assert!(root.path().join(".greenlight/config.yaml").is_file());
     assert!(root.path().join(".greenlight/state").is_dir());
     assert!(!root.path().join(".greenlight/.env").exists());
-    let choices = crate::session_picker::NewSession::discover(root.path()).unwrap();
-    assert_eq!(choices.workflows.len(), 3);
-    for choice in choices.workflows {
+    let choices = crate::session_picker::discover(root.path()).unwrap();
+    assert_eq!(choices.len(), 3);
+    for choice in choices {
         assert!(choice.error.is_none(), "{:?}", choice.error);
         let wf = config::load_workflow(root.path(), &choice.id).unwrap();
         assert!(wf

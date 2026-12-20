@@ -82,15 +82,23 @@ impl Store {
     }
 
     pub fn claim_execution(&self, id: &str, instruction: Option<&str>) -> Result<ExecutionOwner> {
-        self.claim_owner(id, instruction, None, None)
+        self.claim_owner(id, instruction, None, None, None)
     }
 
     pub fn claim_tool_execution(&self, id: &str, branch: &str) -> Result<ExecutionOwner> {
-        self.claim_owner(id, None, Some(branch), None)
+        self.claim_owner(id, None, Some(branch), None, None)
     }
 
     pub(crate) fn claim_routed_execution(&self, id: &str, message: &str) -> Result<ExecutionOwner> {
-        self.claim_owner(id, None, None, Some(message))
+        self.claim_owner(id, None, None, Some(message), None)
+    }
+    pub(crate) fn claim_created_execution(
+        &self,
+        id: &str,
+        branch: &str,
+        step: &str,
+    ) -> Result<ExecutionOwner> {
+        self.claim_owner(id, None, None, None, Some((branch, step)))
     }
     fn claim_owner(
         &self,
@@ -98,6 +106,7 @@ impl Store {
         instruction: Option<&str>,
         rerun_branch: Option<&str>,
         route: Option<&str>,
+        created: Option<(&str, &str)>,
     ) -> Result<ExecutionOwner> {
         let initial = self.session(id)?;
         let project = self.acquire_project(
@@ -112,6 +121,13 @@ impl Store {
         self.ensure_no_pending_writes()?;
         self.ensure_no_pending_mcp()?;
         let mut session = self.session(id)?;
+        if created.is_some_and(|(branch, step)| {
+            session.active_branch != branch
+                || session.current_step != step
+                || session.status != "ready"
+        }) {
+            bail!("Created session target/state changed before execution claim; no work started");
+        }
         if initial.active_branch != session.active_branch {
             bail!("Session branch changed before execution claim");
         }

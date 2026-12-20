@@ -45,7 +45,7 @@ The legacy-chat fallback now explicitly requires the selected step as well as se
 
 ## Injectable application port — first consumers
 
-`application::Application` has synchronous scoped `query` and `submit` operations plus project-bound `project`, `sessions` and `generation` reads; project discovery does not invent a session/branch target. `LiveApplication` binds an existing Store/project; `FakeApplication` supplies owned fixture values and records commands, holding channel endpoints for deterministic worker completion. There is no new HTTP service, scheduler or injection framework. The historical `tui_actions` module name remains, but its worker transport is toolkit-independent and is reused unchanged.
+`application::Application` has synchronous scoped `query` and `submit` operations plus project-bound `project`, `workflows`, `sessions` and `generation` reads and `create_session` persistence; project discovery does not invent a session/branch target. `LiveApplication` binds an existing Store/project; `FakeApplication` supplies owned fixture values and records commands, holding channel endpoints for deterministic worker completion. There is no new HTTP service, scheduler or injection framework. The historical `tui_actions` module name remains, but its worker transport is toolkit-independent and is reused unchanged.
 
 | Surface | Current contract |
 | --- | --- |
@@ -121,7 +121,17 @@ The TUI no longer reads project ownership, pending MCP status or viewer configur
 
 The existing provider screen still prefers an active worker's captured connection and key summary, including paused retries, over current viewer settings. Metadata refresh does not reload worker credentials or substitute another process's key. Native project ownership and config selection remain in the backend; drafts, focus, notices and presentation stay in the TUI. Real/fake regressions cover empty-session loading, live ownership, unchanged history, config-file refresh, absent settings and masked/origin-only provider data.
 
-Workflow discovery/session creation, remaining execution/decision commands and further technical/history inspection remain separate migration work. Whole-frontend injection and shared-label/import-boundary cleanup are still required before GL-038 closes.
+Remaining execution/decision commands and further technical/history inspection remain separate migration work. Whole-frontend injection and shared-label/import-boundary cleanup are still required before GL-038 closes.
+
+### Workflow discovery, creation and initial startup delivery
+
+Project-bound `Application::workflows` returns owned workflow choices, including invalid/child-only diagnostics. Selection, goal editing and form errors now live in `tui/creation::Form`; `session_picker` retains native discovery and validated persistence functions without frontend form state. Empty-project setup hints use the adapter catalog. No root path, loaded workflow definition or tool plan comes from presentation when creating a session.
+
+`Application::create_session` persists a ready session using the bound project, reloading the selected root workflow at submission, rejecting invalid/child-only definitions, trimming the goal as before and retaining pending-write guards. It does not start execution. `Command::StartSession` separately carries the saved session/branch and start step. The adapter preflights availability; the existing worker transport calls the shared engine lifecycle with a created-session claim that rechecks branch/step/ready state under native project/session locks before publishing ownership. No second scheduler or permission mechanism was added.
+
+Creation rejection keeps the workflow/goal draft. Once persistence succeeds, a refresh or startup rejection reports the saved session as created but not started, rather than inviting duplicate creation. Explicit startup retry addresses the saved target; local active work prevents another dispatch. A busy project still allows saving the ready session and blocks its startup, matching previous behavior. Editor/back/cancel behavior and goal restoration remain presentation-owned.
+
+Real/fake adapter tests cover changed definitions after discovery, empty/literal goals, read-only catalogs, ready-state persistence without attempts, stale claim rejection with no ownership/history publication, project-busy startup and captured startup payloads. Existing child-only discovery and TUI creation/navigation regressions remain required. Remaining execution/decision commands, further inspections, whole-frontend injection and shared-label/import-boundary cleanup keep GL-038 open.
 
 ### Remaining GL-038 delivery
 
@@ -135,10 +145,11 @@ Workflow discovery/session creation, remaining execution/decision commands and f
 - [x] Replace executable reviewer snapshots with neutral inspection data; migrate their question/transcript/workspace/stop/retry consumers and preserve archived conversation identity.
 - [x] Route artifact draft preparation and literal revision/comment publication through the adapter, retaining native no-op, ownership and recovery semantics.
 - [x] Move project ownership/pending-MCP observation and restricted viewer settings/directory/capability metadata behind a project-level read, usable without a selected session.
+- [x] Move workflow catalogs and validated session persistence to project-bound adapter methods, keep form state in presentation, and submit captured initial startup separately with native locked target checks.
 - [ ] Migrate remaining inspection/opening/decision paths and command families; finish separating backend facts from presentation labels and inject the application at the whole-frontend entry point. The TUI still calls Store in these paths today.
 - [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is workflow discovery/session creation and remaining command/inspection families, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is remaining execution/decision commands and technical/history inspections, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 

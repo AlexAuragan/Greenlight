@@ -1131,7 +1131,7 @@ impl App {
                         .modifiers
                         .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
                 {
-                    self.submit_new_session(root, store)?;
+                    self.submit_new_session(store)?;
                 }
                 KeyCode::Down if self.new_session.as_ref().unwrap().goal.is_none() => {
                     let form = self.new_session.as_mut().unwrap();

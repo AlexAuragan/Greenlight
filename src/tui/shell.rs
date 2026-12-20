@@ -1709,7 +1709,7 @@ impl App {
                 self.restore_instruction();
             }
             Continue | StartWorkflow => {
-                self.submit_new_session(root, store)?;
+                self.submit_new_session(store)?;
             }
             Cancel | Close => {
                 self.close_surface(store)?;
@@ -1906,7 +1906,9 @@ impl App {
                 if self.runner.is_some() {
                     self.notice =
                         "Wait for the active worker before creating another session.".into();
-                } else if let Err(error) = self.new_form(root) {
+                } else if let Err(error) =
+                    self.new_form(&crate::application::LiveApplication::new(store))
+                {
                     self.raise_diagnostic(format!("Cannot list workflows: {error:#}"));
                 }
             }

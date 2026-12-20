@@ -75,6 +75,9 @@ pub struct Runner {
     pub answers: Sender<crate::approval_prompt::ApprovalReply>,
 }
 
+pub fn start_created(root: PathBuf, session_id: String, branch: String, step: String) -> Runner {
+    start(root, session_id, Work::Created(branch, step))
+}
 pub fn resume(root: PathBuf, session_id: String, instruction: String) -> Runner {
     start(root, session_id, Work::Resume(instruction))
 }
@@ -108,6 +111,7 @@ pub fn workspace_action(
     start(root, session, Work::Workspace(branch, work))
 }
 enum Work {
+    Created(String, String),
     Workspace(String, WorkspaceWork),
     Reviewer(String, String),
     Route(String),
@@ -143,6 +147,9 @@ fn start(root: PathBuf, session_id: String, work: Work) -> Runner {
                 .enable_all()
                 .build()?;
             match work {
+                Work::Created(branch, step) => {
+                    runtime.block_on(engine.run_created(&session_id, &branch, &step))
+                }
                 Work::Workspace(branch, action) => {
                     let selected = engine.store.session(&session_id)?;
                     if selected.active_branch != branch {

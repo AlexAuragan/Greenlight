@@ -14,86 +14,68 @@ pub struct WorkflowChoice {
     pub child_only: bool,
     pub summary: String,
 }
-#[derive(Default)]
-pub struct NewSession {
-    pub workflows: Vec<WorkflowChoice>,
-    pub cursor: usize,
-    pub goal: Option<String>,
-    pub error: Option<String>,
-}
-impl NewSession {
-    pub fn discover(root: &Path) -> Result<Self> {
-        let directory = crate::paths::workflows_directory(root)?;
-        let mut workflows = Vec::new();
-        match std::fs::read_dir(&directory) {
-            Ok(entries) => {
-                for entry in entries {
-                    let entry = entry?;
-                    if !entry.file_type()?.is_dir() {
-                        continue;
-                    }
-                    let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
-                        continue;
-                    };
-                    let (title, error, summary, child_only) = match config::load_workflow(root, &id)
-                    {
+pub fn discover(root: &Path) -> Result<Vec<WorkflowChoice>> {
+    let directory = crate::paths::workflows_directory(root)?;
+    let mut workflows = Vec::new();
+    match std::fs::read_dir(&directory) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?;
+                if !entry.file_type()?.is_dir() {
+                    continue;
+                }
+                let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
+                    continue;
+                };
+                let (title, error, summary, child_only) = match config::load_workflow(root, &id) {
+                    Ok(wf) => (
+                        wf.definition.title,
+                        None,
+                        wf.definition.steps.join(" → "),
+                        false,
+                    ),
+                    Err(error) => match config::load_workflow_inner(
+                        root,
+                        &id,
+                        &[],
+                        config::WorkflowUse::ExecutableChild,
+                    ) {
                         Ok(wf) => (
                             wf.definition.title,
-                            None,
-                            wf.definition.steps.join(" → "),
-                            false,
-                        ),
-                        Err(error) => match config::load_workflow_inner(
-                            root,
-                            &id,
-                            &[],
-                            config::WorkflowUse::ExecutableChild,
-                        ) {
-                            Ok(wf) => (
-                                wf.definition.title,
-                                Some(
-                                    "Reusable child definition; start its parent workflow instead."
-                                        .into(),
-                                ),
-                                "Reusable child definition · started by a parent".into(),
-                                true,
+                            Some(
+                                "Reusable child definition; start its parent workflow instead."
+                                    .into(),
                             ),
-                            Err(_) => {
-                                (id.clone(), Some(format!("{error:#}")), String::new(), false)
-                            }
-                        },
-                    };
-                    workflows.push(WorkflowChoice {
-                        id,
-                        title,
-                        error,
-                        summary,
-                        child_only,
-                    });
-                }
+                            "Reusable child definition · started by a parent".into(),
+                            true,
+                        ),
+                        Err(_) => (id.clone(), Some(format!("{error:#}")), String::new(), false),
+                    },
+                };
+                workflows.push(WorkflowChoice {
+                    id,
+                    title,
+                    error,
+                    summary,
+                    child_only,
+                });
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
         }
-        workflows.sort_by(|a, b| a.id.cmp(&b.id));
-        Ok(Self {
-            workflows,
-            ..Self::default()
-        })
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
-    pub fn create(&self, root: &Path, store: &Store) -> Result<Session> {
-        let Some(choice) = self.workflows.get(self.cursor) else {
-            bail!("No workflow selected")
-        };
-        let goal = self.goal.as_deref().unwrap_or("").trim();
-        if goal.is_empty() {
-            bail!("Enter a goal before creating a session")
-        }
-        // Reload at submission: workflow files may have changed while the form was open.
-        let wf = config::load_workflow(root, &choice.id)?;
-        store.ensure_no_pending_writes()?;
-        store.create(&choice.id, goal, &wf.definition.start)
+    workflows.sort_by(|a, b| a.id.cmp(&b.id));
+    Ok(workflows)
+}
+pub fn create_session(root: &Path, store: &Store, workflow: &str, goal: &str) -> Result<Session> {
+    let goal = goal.trim();
+    if goal.is_empty() {
+        bail!("Enter a goal before creating a session")
     }
+    // Reload on submission; discovery is not authority to execute a definition.
+    let definition = config::load_workflow(root, workflow)?;
+    store.ensure_no_pending_writes()?;
+    store.create(workflow, goal, &definition.definition.start)
 }
 
 pub type Activity = HashMap<String, (i64, String)>;
@@ -170,21 +152,13 @@ mod tests {
     #[test]
     fn reusable_child_is_labelled_and_cannot_start_as_a_root_workflow() {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/gl021");
-        let mut picker = NewSession::discover(&examples).unwrap();
-        let index = picker
-            .workflows
-            .iter()
-            .position(|w| w.id == "gl021-worker")
-            .unwrap();
-        assert!(picker.workflows[index].child_only);
-        assert!(picker.workflows[index]
-            .summary
-            .contains("started by a parent"));
-        picker.cursor = index;
-        picker.goal = Some("Should not start".into());
+        let picker = discover(&examples).unwrap();
+        let index = picker.iter().position(|w| w.id == "gl021-worker").unwrap();
+        assert!(picker[index].child_only);
+        assert!(picker[index].summary.contains("started by a parent"));
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
-        assert!(picker.create(&examples, &store).is_err());
+        assert!(create_session(&examples, &store, &picker[index].id, "Should not start").is_err());
         assert!(store.list().unwrap().is_empty());
     }
     #[test]
@@ -193,18 +167,15 @@ mod tests {
         workflow(root.path());
         std::fs::create_dir_all(root.path().join("workflows/broken")).unwrap();
         let store = Store::open(root.path()).unwrap();
-        let mut form = NewSession::discover(root.path()).unwrap();
-        assert_eq!(form.workflows.len(), 2);
-        assert!(form.workflows[0].error.is_some());
-        form.cursor = 1;
-        form.goal = Some("   ".into());
-        assert!(form.create(root.path(), &store).is_err());
-        form.goal = Some("  A clear goal  ".into());
+        let choices = discover(root.path()).unwrap();
+        assert_eq!(choices.len(), 2);
+        assert!(choices[0].error.is_some());
+        assert!(create_session(root.path(), &store, "demo", "   ").is_err());
         std::fs::remove_file(root.path().join("workflows/demo/work.md")).unwrap();
-        assert!(form.create(root.path(), &store).is_err());
+        assert!(create_session(root.path(), &store, "demo", "  A clear goal  ").is_err());
         assert!(store.list().unwrap().is_empty());
         workflow(root.path());
-        let session = form.create(root.path(), &store).unwrap();
+        let session = create_session(root.path(), &store, "demo", "  A clear goal  ").unwrap();
         assert_eq!(session.goal, "A clear goal");
         assert_eq!(session.status, "ready");
         assert_eq!(store.history(&session).unwrap().len(), 1);
@@ -213,10 +184,7 @@ mod tests {
     #[test]
     fn empty_project_has_no_workflows_and_no_side_effects() {
         let root = tempfile::tempdir().unwrap();
-        assert!(NewSession::discover(root.path())
-            .unwrap()
-            .workflows
-            .is_empty());
+        assert!(discover(root.path()).unwrap().is_empty());
         assert!(!root.path().join("workflows").exists());
     }
 }

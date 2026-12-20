@@ -673,3 +673,67 @@ fn application_project_metadata_is_read_only_refreshes_settings_and_exposes_only
     assert!(!format!("{unavailable:?}").contains(secret));
     std::env::remove_var(&variable);
 }
+
+#[test]
+fn application_creation_discovers_and_revalidates_definitions_without_starting_work() {
+    let root = tempfile::tempdir().unwrap();
+    let directory = root.path().join("workflows/demo");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join("workflow.yaml"),
+        "id: demo\ntitle: Demo\nstart: work\nsteps: [work]\n",
+    )
+    .unwrap();
+    let step = "---\nid: work\nverification: {type: none}\n---\nWork\n";
+    std::fs::write(directory.join("work.md"), step).unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let backend = LiveApplication::new(&store);
+    let choices = backend.workflows().unwrap();
+    assert_eq!(choices.len(), 1);
+    assert_eq!(choices[0].id, "demo");
+    assert!(store.list().unwrap().is_empty());
+    std::fs::remove_file(directory.join("work.md")).unwrap();
+    assert!(backend.create_session("demo", "literal goal").is_err());
+    assert!(store.list().unwrap().is_empty());
+    std::fs::write(directory.join("work.md"), step).unwrap();
+    assert!(backend.create_session("demo", "  ").is_err());
+    let created = backend
+        .create_session("demo", "  /restart is a goal\nnot a command  ")
+        .unwrap();
+    assert_eq!(created.goal, "/restart is a goal\nnot a command");
+    assert_eq!(created.status, "ready");
+    assert!(store.attempts(&created).unwrap().is_empty());
+    let before = store.history(&created).unwrap();
+    assert_eq!(before.len(), 1);
+    assert!(store
+        .claim_created_execution(&created.id, &created.active_branch, "different-step")
+        .is_err());
+    assert!(store
+        .claim_created_execution(&created.id, "different-branch", "work")
+        .is_err());
+    assert_eq!(store.history(&created).unwrap(), before);
+    assert!(store.project_status().unwrap().is_none());
+    let other = store.create("demo", "owner", "work").unwrap();
+    let owner = store.claim_execution(&other.id, None).unwrap();
+    assert!(backend
+        .submit(Command::StartSession {
+            target: Target::from(&created),
+            step: "work".into()
+        })
+        .is_err());
+    assert_eq!(store.session(&created.id).unwrap().status, "ready");
+    assert_eq!(store.history(&created).unwrap(), before);
+    store.finish_execution(&other.id, &owner, None).unwrap();
+    drop(owner);
+    let owner = store
+        .claim_created_execution(&created.id, &created.active_branch, "work")
+        .unwrap();
+    store.finish_execution(&created.id, &owner, None).unwrap();
+    drop(owner);
+    assert_eq!(store.session(&created.id).unwrap().status, "blocked");
+    let blocked = store.history(&created).unwrap();
+    assert!(store
+        .claim_created_execution(&created.id, &created.active_branch, "work")
+        .is_err());
+    assert_eq!(store.history(&created).unwrap(), blocked);
+}

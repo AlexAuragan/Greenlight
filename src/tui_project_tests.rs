@@ -83,9 +83,10 @@ fn creating_while_busy_retains_the_goal_as_an_idle_session_and_never_starts_a_wo
     let owner = store.claim_execution(&a.id, None).unwrap();
     let mut app = App::new(Some(&a.id));
     app.refresh(&store).unwrap();
-    app.new_form(root.path()).unwrap();
+    app.new_form(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.new_session.as_mut().unwrap().goal = Some("My saved goal".into());
-    app.submit_new_session(root.path(), &store).unwrap();
+    app.submit_new_session(&store).unwrap();
     let new = app.session().unwrap();
     assert_ne!(new.id, a.id);
     assert_eq!(new.goal, "My saved goal");

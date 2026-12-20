@@ -26,6 +26,7 @@ mod checkpoint;
 mod child_notifications;
 mod compose;
 mod conversation_details;
+mod creation;
 mod details;
 mod editor;
 mod edits;
@@ -178,7 +179,7 @@ struct App {
     searching: bool,
     session_total: usize,
     session_activity: crate::session_picker::Activity,
-    new_session: Option<crate::session_picker::NewSession>,
+    new_session: Option<creation::Form>,
     drafts: HashMap<compose::Scope, String>,
     composer_session: Option<String>,
     follow_activity: bool,
@@ -543,10 +544,11 @@ impl App {
         if self.session_total == 0 && self.navigation.error.is_none() {
             if self.details.configured_model.is_none() {
                 self.navigation.setup = Some("Project configuration unavailable. Run greenlight init or inspect the project configuration before starting.".into());
-            } else if let Some(root) = store.directory.parent().and_then(Path::parent) {
-                self.navigation.setup = match crate::session_picker::NewSession::discover(root) {
-                    Ok(form) if form.workflows.is_empty() => Some("No workflows available. Run greenlight init or add a workflow before starting.".into()),
-                    Ok(form) if form.workflows.iter().all(|workflow| workflow.error.is_some()) => Some("No valid workflows available. Inspect workflow definitions before starting.".into()),
+            } else {
+                use crate::application::Application;
+                self.navigation.setup = match crate::application::LiveApplication::new(store).workflows() {
+                    Ok(form) if form.is_empty() => Some("No workflows available. Run greenlight init or add a workflow before starting.".into()),
+                    Ok(form) if form.iter().all(|workflow| workflow.error.is_some()) => Some("No valid workflows available. Inspect workflow definitions before starting.".into()),
                     Err(error) => Some(format!("Workflow discovery unavailable: {error:#}")),
                     _ => None,
                 };

@@ -426,56 +426,6 @@ impl Action {
 }
 
 impl App {
-    pub(super) fn submit_new_session(&mut self, root: &Path, store: &Store) -> Result<()> {
-        if self.new_session.is_none() {
-            return Ok(());
-        }
-        let form = self.new_session.as_mut().unwrap();
-        if form.goal.is_none() {
-            if let Some(choice) = form.workflows.get(form.cursor) {
-                if let Some(error) = &choice.error {
-                    form.error = Some(error.clone());
-                } else {
-                    form.goal = Some(self.compose.creation_goal.clone());
-                    self.goal_editor.reset();
-                    form.error = None;
-                }
-            }
-        } else {
-            match form.create(root, store) {
-                Ok(session) => {
-                    self.new_session = None;
-                    self.session_query.clear();
-                    self.requested_session = Some(session.id.clone());
-                    self.diagnostic = None;
-                    self.context_detail = None;
-                    self.details.close();
-                    self.refresh(store)?;
-                    self.focus = Focus::Events;
-                    let project_busy = match store.ensure_project_available() {
-                        Ok(()) => None,
-                        Err(error) => Some(format!("Created; not started — {error:#}")),
-                    };
-                    if project_busy.is_none() {
-                        self.runner = Some(tui_actions::resume(
-                            root.to_path_buf(),
-                            session.id,
-                            String::new(),
-                        ));
-                    }
-                    self.set_content_view(View::Conversation);
-                    self.follow_activity = true;
-                    self.activity_query.clear();
-                    self.compose.creation_goal.clear();
-                    self.compose.creation_workflow.clear();
-                    self.notice = project_busy.unwrap_or_else(|| "Starting workflow. Model output and approval requests will appear here.".into());
-                }
-                Err(error) => form.error = Some(format!("Cannot create session: {error:#}")),
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn open_selection(&mut self, root: &Path, store: &Store) -> Result<()> {
         if self.permission_popup_visible() {
             return Ok(());
@@ -483,7 +433,7 @@ impl App {
         if self.human_review().is_some() {
             self.checkpoint_open(store);
         } else if self.new_session.is_some() {
-            self.submit_new_session(root, store)?;
+            self.submit_new_session(store)?;
         } else if self.searching {
             self.searching = false;
             self.refresh(store)?;

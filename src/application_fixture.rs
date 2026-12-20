@@ -3,6 +3,11 @@ use super::*;
 use std::{cell::RefCell, collections::VecDeque, sync::mpsc};
 #[derive(Default)]
 pub(crate) struct FakeApplication {
+    pub workflow_catalogs:
+        RefCell<VecDeque<std::result::Result<Vec<crate::session_picker::WorkflowChoice>, String>>>,
+    pub workflow_reads: std::cell::Cell<usize>,
+    pub creations: RefCell<Vec<(String, String)>>,
+    pub created: RefCell<VecDeque<std::result::Result<Session, String>>>,
     pub generation: std::cell::Cell<(u64, i64)>,
     pub projects: RefCell<VecDeque<std::result::Result<ProjectState, String>>>,
     pub project_reads: std::cell::Cell<usize>,
@@ -20,6 +25,24 @@ pub(crate) struct FakeWorker {
     _answers: mpsc::Receiver<crate::approval_prompt::ApprovalReply>,
 }
 impl Application for FakeApplication {
+    fn workflows(&self) -> Result<Vec<crate::session_picker::WorkflowChoice>> {
+        self.workflow_reads.set(self.workflow_reads.get() + 1);
+        self.workflow_catalogs
+            .borrow_mut()
+            .pop_front()
+            .context("No fixture workflow catalog")?
+            .map_err(anyhow::Error::msg)
+    }
+    fn create_session(&self, workflow: &str, goal: &str) -> Result<Session> {
+        self.creations
+            .borrow_mut()
+            .push((workflow.into(), goal.into()));
+        self.created
+            .borrow_mut()
+            .pop_front()
+            .context("No fixture created session")?
+            .map_err(anyhow::Error::msg)
+    }
     fn project(&self) -> Result<ProjectState> {
         self.project_reads.set(self.project_reads.get() + 1);
         self.projects

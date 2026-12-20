@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 workflow discovery, creation and initial startup
+
+**984 ordinary tests pass**: 979 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions cover catalog reads, definition revalidation after discovery, empty/literal goals, draft retention after rejected creation, ready-session persistence without attempts, created-but-not-started feedback and captured startup commands without duplicate persistence. Native locked-claim checks reject stale branch/step/state without publishing ownership or modifying history; busy-project startup leaves the saved session ready.
+
+Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass. Existing child-only/root validation, discovery, goal editing/restoration, creation/navigation and busy-project UI tests remain intact. Discovery/persistence use the bound adapter root; initial startup uses the existing worker and shared engine lifecycle. Reads and persistence cause no model dispatch, and this slice requires no paid inference. Remaining execution/decision commands, technical/history inspections and whole-frontend injection keep [GL-038 open](69-chat-first-ui-boundary.md#remaining-gl-038-delivery).
+
 ## GL-038 project ownership and viewer metadata
 
 **982 ordinary tests pass**: 977 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions exercise metadata loading without a session, live ownership, unchanged execution history, changed/invalid settings, unavailable metadata and retained drafts/view state on read failure. Provider metadata exposes only origin/masked-key data; raw credentials, URL secrets and configuration parse-error excerpts are excluded. Existing provider-screen tests retain active-worker versus viewer credential precedence.
