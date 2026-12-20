@@ -148,7 +148,7 @@ impl App {
         })();
         self.notice = match result {
             Ok(crate::application::Submission::Saved { .. }) => "Reviewer cancellation requested; wait for acknowledgement. Its sibling continues; completion/billing may be uncertain.".into(),
-            Ok(crate::application::Submission::Worker(_)) => "Unexpected cancellation outcome; inspect current state before retrying.".into(),
+            Ok(_) => "Unexpected cancellation outcome; inspect current state before retrying.".into(),
             Err(error) => format!("Reviewer stop not requested: {error:#}"),
         };
     }

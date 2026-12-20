@@ -38,6 +38,7 @@ impl Application for FakeApplication {
     }
     fn submit(&self, command: Command) -> Result<Submission> {
         let session_id = command.target().session.clone();
+        let artifact_review = matches!(&command, Command::ReviewArtifact { .. });
         let message = matches!(
             &command,
             Command::ChildMessage { .. } | Command::StopReviewer { .. }
@@ -48,6 +49,9 @@ impl Application for FakeApplication {
         }
         if let Some(error) = self.submit_error.borrow().as_ref() {
             bail!("{error}");
+        }
+        if artifact_review {
+            return Ok(Submission::ArtifactReviewed { changed: true });
         }
         if message {
             return Ok(Submission::Saved { continuation: None });

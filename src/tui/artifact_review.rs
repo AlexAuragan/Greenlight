@@ -12,6 +12,34 @@ pub(super) struct Job {
     directory: tempfile::TempDir,
 }
 impl Job {
+    fn publish(
+        &self,
+        application: &dyn crate::application::Application,
+        text: String,
+    ) -> Result<bool> {
+        use crate::application::{ArtifactChange, Command, Submission, Target};
+        if text == self.original || self.comment && text.trim().is_empty() {
+            return Ok(false);
+        }
+        let change = if self.comment {
+            ArtifactChange::Comment { text }
+        } else {
+            ArtifactChange::Revision {
+                latest: self.latest,
+                content: text,
+            }
+        };
+        let result = application.submit(Command::ReviewArtifact {
+            target: Target::from(&self.session),
+            name: self.name.clone(),
+            source: self.source,
+            change,
+        })?;
+        let Submission::ArtifactReviewed { changed } = result else {
+            bail!("Unexpected artifact publication outcome; inspect saved history before retrying")
+        };
+        Ok(changed)
+    }
     pub(super) fn edit(&self) -> Result<String> {
         let setting = std::env::var("VISUAL")
             .ok()
@@ -43,10 +71,16 @@ impl Job {
 }
 impl App {
     pub(super) fn prepare_artifact_review(&mut self, store: &Store, comment: bool) -> Result<()> {
+        self.prepare_artifact_draft(&crate::application::LiveApplication::new(store), comment)
+    }
+    fn prepare_artifact_draft(
+        &mut self,
+        application: &dyn crate::application::Application,
+        comment: bool,
+    ) -> Result<()> {
         if self.runner.is_some() || self.manager_job.is_some() || self.summary_running() {
             bail!("Stop active workers before opening an artifact draft");
         }
-        store.ensure_project_available()?;
         let session = self.session().cloned().context("No session selected")?;
         let (name, source) = if let Some(browser) = &self.artifact_browser {
             if browser.session != session.id || browser.branch != session.active_branch {
@@ -64,28 +98,26 @@ impl App {
             let selected = self.artifact().context("No selected artifact")?;
             (selected.name.clone(), selected.event_id)
         };
-        let latest = super::artifact_browser::versions(
-            &crate::application::LiveApplication::new(store),
-            &session,
-            &name,
-        )?
-        .first()
-        .context("No latest version")?
-        .event_id;
-        let artifact = super::artifact_browser::artifact(
-            &crate::application::LiveApplication::new(store),
-            &session,
-            &name,
-            source,
-        )?;
-        let original = if comment {
-            String::new()
-        } else {
-            artifact.content
+        use crate::application::{Query, Target, Value};
+        let target = Target::from(&session);
+        let (_, value) = application
+            .query(
+                &target,
+                Query::ArtifactDraft {
+                    name: name.clone(),
+                    source,
+                    comment,
+                },
+            )?
+            .unpack(&target)?;
+        let Value::ArtifactDraft(draft) = value else {
+            bail!("Unexpected artifact draft snapshot")
         };
-        if original.len() > crate::artifact_review::EDIT_BYTES {
-            bail!("Artifact exceeds the 1 MiB edit limit");
+        if draft.name != name || draft.source != source {
+            bail!("Artifact draft identity changed")
         }
+        let latest = draft.latest;
+        let original = draft.content;
         let directory = tempfile::Builder::new()
             .prefix("greenlight-artifact-review-")
             .tempdir()?;
@@ -110,17 +142,8 @@ impl App {
         job: Job,
         edited: Result<String>,
     ) {
-        let result = edited.and_then(|text| {
-            if text == job.original || job.comment && text.trim().is_empty() {
-                return Ok(false);
-            }
-            // The store also checks branch identity under the project control lease.
-            if job.comment {
-                store.comment_artifact(&job.session, &job.name, job.source, &text)
-            } else {
-                store.edit_artifact(&job.session, &job.name, job.source, job.latest, &text)
-            }
-        });
+        let result = edited
+            .and_then(|text| job.publish(&crate::application::LiveApplication::new(store), text));
         match result {
             Ok(saved) => {
                 let comment = job.comment;
@@ -339,5 +362,110 @@ mod tests {
                 .len(),
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod application_tests {
+    use super::*;
+    use crate::application::{
+        fixture::FakeApplication, ArtifactChange, ArtifactDraft, Command, Snapshot, Submission,
+        Target, Value,
+    };
+    #[test]
+    fn application_artifact_review_prepares_and_submits_literal_drafts_without_store_or_workers() {
+        let session = Session {
+            id: "fixture".into(),
+            workflow: "demo".into(),
+            goal: "Goal".into(),
+            active_branch: "branch".into(),
+            current_step: "plan".into(),
+            status: "blocked".into(),
+        };
+        let fake = FakeApplication::default();
+        let mut app = App::new(Some(&session.id));
+        app.sessions = vec![session.clone()];
+        app.artifacts = vec![crate::store::ArtifactMetadata {
+            name: "plan.md".into(),
+            step: "plan".into(),
+            event_id: 10,
+            bytes: Some(9),
+            blob: "unused".into(),
+        }];
+        app.artifact_body = Some(Artifact {
+            name: "plan.md".into(),
+            step: "plan".into(),
+            event_id: 10,
+            content: "original\n".into(),
+        });
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: Target::from(&session),
+            revision: (1, 20),
+            value: Value::ArtifactDraft(ArtifactDraft {
+                name: "plan.md".into(),
+                source: 10,
+                latest: 20,
+                content: "original\n".into(),
+            }),
+        }));
+        app.prepare_artifact_draft(&fake, false).unwrap();
+        let path = app
+            .pending_artifact_review
+            .as_ref()
+            .unwrap()
+            .directory
+            .path()
+            .join("draft.md");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original\n");
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: Target {
+                session: session.id.clone(),
+                branch: "foreign".into(),
+            },
+            revision: (1, 21),
+            value: Value::ArtifactDraft(ArtifactDraft {
+                name: "plan.md".into(),
+                source: 10,
+                latest: 21,
+                content: "wrong draft".into(),
+            }),
+        }));
+        assert!(app.prepare_artifact_draft(&fake, false).is_err());
+        assert_eq!(
+            app.pending_artifact_review
+                .as_ref()
+                .unwrap()
+                .directory
+                .path()
+                .join("draft.md"),
+            path
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "original\n");
+        let mut job = app.pending_artifact_review.take().unwrap();
+        assert!(!job.publish(&fake, job.original.clone()).unwrap());
+        assert!(fake.commands.borrow().is_empty());
+        let literal = "  /restart is literal\nkeep trailing space  ";
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Err("latest version changed".into()));
+        assert!(job.publish(&fake, literal.into()).is_err());
+        assert!(path.exists());
+        assert!(
+            matches!(&fake.commands.borrow()[0], Command::ReviewArtifact { target, name, source: 10, change: ArtifactChange::Revision { latest: 20, content } } if target == &Target::from(&session) && name == "plan.md" && content == literal)
+        );
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Ok(Submission::ArtifactReviewed { changed: false }));
+        assert!(!job.publish(&fake, literal.into()).unwrap());
+        job.comment = true;
+        job.original.clear();
+        let count = fake.commands.borrow().len();
+        assert!(!job.publish(&fake, " \n ".into()).unwrap());
+        assert_eq!(fake.commands.borrow().len(), count);
+        assert!(job.publish(&fake, literal.into()).unwrap());
+        assert!(
+            matches!(fake.commands.borrow().last().unwrap(), Command::ReviewArtifact { source: 10, change: ArtifactChange::Comment { text }, .. } if text == literal)
+        );
+        assert!(fake.workers.borrow().is_empty());
     }
 }

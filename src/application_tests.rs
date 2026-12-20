@@ -515,3 +515,112 @@ fn application_grouped_inspection_preserves_frozen_history_and_native_branch_che
     assert!(!inherited.contains("+later"));
     assert!(!root.path().join("clock.py").exists());
 }
+
+#[test]
+fn application_artifact_review_keeps_native_version_guards_comments_and_noop_results() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let mut session = store.create("demo", "goal", "plan").unwrap();
+    store
+        .add_artifact(&session, "plan", "plan.md", "original\n")
+        .unwrap();
+    let source = store.artifact_versions(&session, "plan.md").unwrap()[0].event_id;
+    let target = Target::from(&session);
+    let backend = LiveApplication::new(&store);
+    let history = store.history(&session).unwrap();
+    let Value::ArtifactDraft(draft) = backend
+        .query(
+            &target,
+            Query::ArtifactDraft {
+                name: "plan.md".into(),
+                source,
+                comment: false,
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("draft")
+    };
+    assert_eq!(draft.source, source);
+    assert_eq!(draft.latest, source);
+    assert_eq!(draft.content, "original\n");
+    assert_eq!(store.history(&session).unwrap(), history);
+    let revision = |latest, content: &str| Command::ReviewArtifact {
+        target: target.clone(),
+        name: "plan.md".into(),
+        source,
+        change: ArtifactChange::Revision {
+            latest,
+            content: content.into(),
+        },
+    };
+    assert!(matches!(
+        backend.submit(revision(source, "original\n")).unwrap(),
+        Submission::ArtifactReviewed { changed: false }
+    ));
+    let literal = "  /restart is document content\nkeep whitespace  ";
+    assert!(matches!(
+        backend.submit(revision(source, literal)).unwrap(),
+        Submission::ArtifactReviewed { changed: true }
+    ));
+    let before_rejection = store.history(&session).unwrap();
+    assert!(backend.submit(revision(source, "stale draft")).is_err());
+    assert_eq!(store.history(&session).unwrap(), before_rejection);
+    assert!(matches!(
+        backend
+            .submit(Command::ReviewArtifact {
+                target: target.clone(),
+                name: "plan.md".into(),
+                source,
+                change: ArtifactChange::Comment {
+                    text: "  exact old-version comment\n".into()
+                }
+            })
+            .unwrap(),
+        Submission::ArtifactReviewed { changed: true }
+    ));
+    assert!(store
+        .artifact_comments(&session, "plan.md", source)
+        .unwrap()
+        .contains("  exact old-version comment\n"));
+    assert_eq!(
+        store
+            .artifact_version(&session, "plan.md", source)
+            .unwrap()
+            .content,
+        "original\n"
+    );
+    assert_eq!(
+        store.artifact_versions(&session, "plan.md").unwrap().len(),
+        2
+    );
+    let Value::ArtifactDraft(comment) = backend
+        .query(
+            &target,
+            Query::ArtifactDraft {
+                name: "plan.md".into(),
+                source,
+                comment: true,
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("comment")
+    };
+    assert!(comment.content.is_empty());
+    assert_ne!(comment.latest, source);
+    store.fork(&mut session, source, "plan").unwrap();
+    assert!(backend.submit(revision(source, "wrong branch")).is_err());
+    assert!(backend
+        .query(
+            &target,
+            Query::ArtifactDraft {
+                name: "plan.md".into(),
+                source,
+                comment: false
+            }
+        )
+        .is_err());
+}

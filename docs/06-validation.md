@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 artifact draft/publication command boundary
+
+**980 ordinary tests pass**: 975 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions cover scoped draft preparation, exact original/source/latest identity, literal revision/comment payloads, native no-op results, stale latest/branch rejection and private draft retention after errors. Existing editor, symlink, size-limit, ownership/control and post-save cleanup/refresh behavior remains covered by the full suite. Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass.
+
+The TUI no longer directly calls native artifact edit/comment methods or project-availability checks for draft preparation. Private editor/recovery files remain frontend-owned. Publication reuses native control leases and authority checks, returns changed/no-op distinctly and starts no worker or model request. Remaining command families, project/configuration metadata and whole-frontend injection keep [GL-038 open](69-chat-first-ui-boundary.md#remaining-gl-038-delivery). No paid inference is needed.
+
 ## GL-038 neutral reviewer inspector and controls
 
 **978 ordinary tests pass**: 973 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new fake-adapter regressions cover neutral inspector and captured transcript loading, malformed/wrong-scope rejection, exact stop/retry command targets, draft/inspection retention on rejection and historical/uncertain continuation refusal. Extended real-adapter coverage reads frozen archived transcripts across sibling checkpoint progress and a later attempt, rejects foreign attempt captures and refuses cancellation without a live owner. Existing reviewer, Inbox/question, transcript and workspace interaction regressions pass through the migrated paths.

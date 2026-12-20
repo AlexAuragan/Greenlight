@@ -94,8 +94,25 @@ pub struct ChildConversation {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Debug)]
+pub struct ArtifactDraft {
+    pub name: String,
+    pub source: i64,
+    pub latest: i64,
+    pub content: String,
+}
+#[derive(Clone, Debug)]
+pub enum ArtifactChange {
+    Revision { latest: i64, content: String },
+    Comment { text: String },
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
+    ArtifactDraft {
+        name: String,
+        source: i64,
+        comment: bool,
+    },
     ReviewerInspection,
     ReviewerTranscript {
         capture: ReviewerCapture,
@@ -134,6 +151,7 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    ArtifactDraft(ArtifactDraft),
     ReviewerInspection(Option<Box<ReviewerInspection>>),
     ReviewerTranscript(String),
     GroupedEdits(Box<crate::edit_groups::Review>),
@@ -169,6 +187,12 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    ReviewArtifact {
+        target: Target,
+        name: String,
+        source: i64,
+        change: ArtifactChange,
+    },
     StopReviewer {
         target: Target,
         checkpoint: String,
@@ -192,7 +216,8 @@ pub enum Command {
 impl Command {
     pub fn target(&self) -> &Target {
         match self {
-            Self::StopReviewer { target, .. }
+            Self::ReviewArtifact { target, .. }
+            | Self::StopReviewer { target, .. }
             | Self::Workspace { target, .. }
             | Self::ChildMessage { target, .. }
             | Self::ContinueReviewer { target, .. } => target,
@@ -205,6 +230,9 @@ pub struct ReviewerContinuation {
     pub job: String,
 }
 pub enum Submission {
+    ArtifactReviewed {
+        changed: bool,
+    },
     Worker(Runner),
     Saved {
         continuation: Option<ReviewerContinuation>,
@@ -214,8 +242,8 @@ impl Submission {
     pub fn into_worker(self) -> Result<Runner> {
         match self {
             Self::Worker(worker) => Ok(worker),
-            Self::Saved { .. } => {
-                bail!("Application command saved input without starting a worker")
+            Self::ArtifactReviewed { .. } | Self::Saved { .. } => {
+                bail!("Application command did not start a worker")
             }
         }
     }
@@ -258,6 +286,34 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::ArtifactDraft {
+                name,
+                source,
+                comment,
+            } => {
+                self.store.ensure_project_available()?;
+                let latest = self
+                    .store
+                    .artifact_versions(&session, &name)?
+                    .first()
+                    .context("No latest artifact version")?
+                    .event_id;
+                let artifact = self.store.artifact_version(&session, &name, source)?;
+                let content = if comment {
+                    String::new()
+                } else {
+                    artifact.content
+                };
+                if content.len() > crate::artifact_review::EDIT_BYTES {
+                    bail!("Artifact exceeds the 1 MiB edit limit")
+                }
+                Value::ArtifactDraft(ArtifactDraft {
+                    name,
+                    source,
+                    latest,
+                    content,
+                })
+            }
             Query::ReviewerInspection => {
                 Value::ReviewerInspection(self.read_reviewer_inspection(&session)?.map(Box::new))
             }
@@ -345,6 +401,22 @@ impl Application for LiveApplication<'_> {
             .context("Application project root unavailable")?
             .to_path_buf();
         match command {
+            Command::ReviewArtifact {
+                name,
+                source,
+                change,
+                ..
+            } => {
+                let changed = match change {
+                    ArtifactChange::Revision { latest, content } => self
+                        .store
+                        .edit_artifact(&session, &name, source, latest, &content)?,
+                    ArtifactChange::Comment { text } => self
+                        .store
+                        .comment_artifact(&session, &name, source, &text)?,
+                };
+                Ok(Submission::ArtifactReviewed { changed })
+            }
             Command::StopReviewer {
                 checkpoint, job, ..
             } => {
