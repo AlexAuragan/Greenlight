@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 artifact and native-edit inspections
+
+**974 ordinary tests pass**: 969 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Three new regressions exercise real-adapter artifact identity/visibility and native-edit kept/gap facts, fake-backed artifact diff endpoint selection and failed-refresh handling, and native-file selection across reordered lists. Existing immutable-version, missing-body, provenance, lazy blob loading, branch-cutoff and guarded restore regressions run through the migrated query paths. Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass.
+
+The artifact browser is now presentation code consuming the application port; native edit aggregation is a transaction-backed plain backend projection. Reads emit no commands or workers and need no live model calls. Reviewer inspectors, grouped historical edit review, remaining decisions/writes and whole-frontend injection remain open in [GL-038](69-chat-first-ui-boundary.md#remaining-gl-038-delivery).
+
 ## GL-038 child decisions and accounting migration
 
 **971 ordinary tests pass**: 966 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass. Two new fake-adapter regressions cover draft retention after save rejection, literal command payloads, successful persistence followed by continuation failure, guidance without automatic continuation and scoped accounting without request substitution. Extended real-adapter tests save literal answers across sibling checkpoint progress, reject stale guidance and verify reads/saving do not dispatch inference.

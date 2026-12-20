@@ -911,19 +911,22 @@ impl App {
     pub(super) fn open_artifact_mode(
         &mut self,
         store: &Store,
-        mode: crate::artifact_history::Mode,
+        mode: crate::tui::artifact_browser::Mode,
     ) -> Result<()> {
         let session = self.session().cloned().context("No selected session")?;
         if self.artifact_browser.is_none() {
             let artifact = self.artifact().context("No selected artifact")?;
-            let mut browser =
-                crate::artifact_history::Browser::open(store, &session, &artifact.name)?;
+            let mut browser = crate::tui::artifact_browser::Browser::open(
+                &crate::application::LiveApplication::new(store),
+                &session,
+                &artifact.name,
+            )?;
             browser.index = browser
                 .versions
                 .iter()
                 .position(|v| v.event_id == artifact.event_id)
                 .context("Selected artifact version unavailable")?;
-            browser.load(store, &session);
+            browser.load(&crate::application::LiveApplication::new(store), &session);
             self.artifact_browser = Some(browser);
         }
         let browser = self.artifact_browser.as_mut().unwrap();
@@ -931,8 +934,8 @@ impl App {
             bail!("Artifact session/branch changed")
         }
         browser.mode = mode;
-        browser.reading = mode != crate::artifact_history::Mode::Content;
-        browser.load(store, &session);
+        browser.reading = mode != crate::tui::artifact_browser::Mode::Content;
+        browser.load(&crate::application::LiveApplication::new(store), &session);
         self.detail_scroll = 0;
         Ok(())
     }
@@ -1793,14 +1796,18 @@ impl App {
                     .and_then(|r| r.report.clone())
                     .context("No final report recorded")?;
                 let session = self.session().context("No selected session")?;
-                let mut browser = crate::artifact_history::Browser::open(store, session, &name)?;
+                let mut browser = crate::tui::artifact_browser::Browser::open(
+                    &crate::application::LiveApplication::new(store),
+                    session,
+                    &name,
+                )?;
                 browser.index = browser
                     .versions
                     .iter()
                     .position(|v| v.event_id == id)
                     .context("Final report version no longer visible")?;
                 browser.reading = true;
-                browser.load(store, session);
+                browser.load(&crate::application::LiveApplication::new(store), session);
                 self.artifact_browser = Some(browser);
                 self.detail_scroll = 0;
             }
@@ -1875,16 +1882,16 @@ impl App {
                 }
             }
             ArtifactComments => {
-                self.open_artifact_mode(store, crate::artifact_history::Mode::Comments)?;
+                self.open_artifact_mode(store, crate::tui::artifact_browser::Mode::Comments)?;
             }
             Versions => {
-                self.open_artifact_mode(store, crate::artifact_history::Mode::Content)?;
+                self.open_artifact_mode(store, crate::tui::artifact_browser::Mode::Content)?;
             }
             Provenance => {
-                self.open_artifact_mode(store, crate::artifact_history::Mode::Provenance)?;
+                self.open_artifact_mode(store, crate::tui::artifact_browser::Mode::Provenance)?;
             }
             Compare => {
-                self.open_artifact_mode(store, crate::artifact_history::Mode::Diff)?;
+                self.open_artifact_mode(store, crate::tui::artifact_browser::Mode::Diff)?;
             }
             Sessions => {
                 if self.shell.sessions {

@@ -19,6 +19,7 @@ use ratatui::{
 mod actions;
 mod activity;
 mod approval;
+pub(crate) mod artifact_browser;
 mod artifact_review;
 mod attention;
 mod checkpoint;
@@ -182,7 +183,7 @@ struct App {
     help: bool,
     rendered_scroll: Cell<Option<(u16, u16)>>,
     viewport: (u16, u16),
-    artifact_browser: Option<crate::artifact_history::Browser>,
+    artifact_browser: Option<crate::tui::artifact_browser::Browser>,
     reader: reader::Reader,
     activity_cards: crate::activity_cards::Projection,
     activity_generation: Option<ActivityGeneration>,
@@ -357,9 +358,14 @@ impl App {
         self.artifact_body_key = key;
         self.artifact_body = None;
         self.artifact_error = None;
-        if let Some(meta) = selected {
-            match store.read_blob(&meta.blob) {
-                Ok(content) => self.artifact_body = Some(Artifact {name:meta.name.clone(),step:meta.step.clone(),event_id:meta.event_id,content}),
+        if let Some((meta, session)) = selected.zip(self.session()) {
+            match artifact_browser::artifact(
+                &crate::application::LiveApplication::new(store),
+                session,
+                &meta.name,
+                meta.event_id,
+            ) {
+                Ok(artifact) => self.artifact_body = Some(artifact),
                 Err(error) => self.artifact_error = Some(format!("Artifact body unavailable: {error:#}. The saved body was not truncated. Check limits.blob_bytes and restart after changing it.")),
             }
         }
@@ -598,7 +604,11 @@ impl App {
                         .collect();
                     self.filter_activity();
                     self.event_index = self.event_index.min(self.events.len().saturating_sub(1));
-                    self.artifacts = store.artifact_metadata(&session, "session")?;
+                    self.artifacts = artifact_browser::metadata(
+                        &crate::application::LiveApplication::new(store),
+                        &session,
+                        "session",
+                    )?;
                     self.artifact_index = self
                         .artifact_index
                         .min(self.artifacts.len().saturating_sub(1));
@@ -868,7 +878,11 @@ impl App {
             }
             let artifact_generation = (session.id.clone(), session.active_branch.clone(), revision);
             if self.artifact_generation.as_ref() != Some(&artifact_generation) {
-                self.artifacts = match store.artifact_metadata(&session, "session") {
+                self.artifacts = match artifact_browser::metadata(
+                    &crate::application::LiveApplication::new(store),
+                    &session,
+                    "session",
+                ) {
                     Ok(artifacts) => artifacts,
                     Err(error) => {
                         let message = format!("Artifact loading failed: {error:#}\nHistory remains available. Inspect the state directory before retrying.");
@@ -975,7 +989,8 @@ impl App {
         if let Some(mut browser) = self.artifact_browser.take() {
             if let Some(session) = self.session() {
                 if browser.session == session.id && browser.branch == session.active_branch {
-                    match browser.refresh(store, session) {
+                    match browser.refresh(&crate::application::LiveApplication::new(store), session)
+                    {
                         Ok(()) => self.artifact_browser = Some(browser),
                         Err(error) => self.notice = format!("Version browser closed: {error:#}"),
                     }

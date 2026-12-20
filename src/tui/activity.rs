@@ -66,14 +66,18 @@ impl App {
             return Ok(());
         };
         let session = self.session().context("No session selected")?;
-        let mut browser = crate::artifact_history::Browser::open(store, session, &event.data)?;
+        let mut browser = crate::tui::artifact_browser::Browser::open(
+            &crate::application::LiveApplication::new(store),
+            session,
+            &event.data,
+        )?;
         browser.index = browser
             .versions
             .iter()
             .position(|v| v.event_id == event.id)
             .context("artifact creation event is no longer branch-visible")?;
         browser.reading = true;
-        browser.load(store, session);
+        browser.load(&crate::application::LiveApplication::new(store), session);
         self.artifact_browser = Some(browser);
         self.follow_activity = false;
         self.detail_scroll = 0;

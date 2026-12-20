@@ -280,3 +280,97 @@ async fn application_reads_child_requests_keep_question_identity_and_filter_reco
         "Read models add no inference"
     );
 }
+
+#[test]
+fn application_inspections_keep_exact_artifact_identity_and_native_edit_facts() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let session = store.create("demo", "goal", "work").unwrap();
+    store
+        .add_artifact(&session, "work", "report.md", "original")
+        .unwrap();
+    let original = store.artifact_versions(&session, "report.md").unwrap()[0].event_id;
+    store
+        .add_artifact(&session, "work", "report.md", "replacement")
+        .unwrap();
+    store
+        .add_change(&session, "work", "clock.py", Some("base"), "first")
+        .unwrap();
+    store
+        .add_change(&session, "work", "clock.py", Some("external"), "second")
+        .unwrap();
+    let latest = store
+        .workspace_edits(&session)
+        .unwrap()
+        .last()
+        .unwrap()
+        .event_id;
+    store.event(&session, None, "edits.kept", &serde_json::json!({"session":session.id,"branch":session.active_branch,"files":[{"path":"clock.py","event":latest}]}).to_string()).unwrap();
+    let target = Target::from(&session);
+    let backend = LiveApplication::new(&store);
+    let before = store.history(&session).unwrap();
+    let Value::Artifact(body) = backend
+        .query(
+            &target,
+            Query::Artifact {
+                name: "report.md".into(),
+                event: original,
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("artifact")
+    };
+    assert_eq!(body.content, "original");
+    assert!(backend
+        .query(
+            &target,
+            Query::Artifact {
+                name: "other.md".into(),
+                event: original
+            }
+        )
+        .is_err());
+    for query in [
+        Query::ArtifactComments {
+            name: "report.md".into(),
+            event: original,
+        },
+        Query::ArtifactProvenance {
+            name: "report.md".into(),
+            event: original,
+        },
+        Query::Artifacts {
+            step: "session".into(),
+        },
+        Query::ArtifactVersions {
+            name: "report.md".into(),
+        },
+    ] {
+        backend.query(&target, query).unwrap();
+    }
+    let Value::NativeEdits(edits) = backend.query(&target, Query::NativeEdits).unwrap().value
+    else {
+        panic!("native edits")
+    };
+    assert_eq!(edits.cutoff, before.last().map(|event| event.0));
+    assert_eq!(edits.files.len(), 1);
+    let file = &edits.files[0];
+    assert_eq!(file.before.as_deref(), Some("base"));
+    assert_eq!(file.after.as_deref(), Some("second"));
+    assert!(file.gap && file.kept);
+    assert_eq!(file.writes, 2);
+    assert_eq!(file.revision, latest);
+    assert_eq!(store.history(&session).unwrap(), before);
+    let foreign = store.create("demo", "other", "work").unwrap();
+    assert!(backend
+        .query(
+            &Target::from(&foreign),
+            Query::Artifact {
+                name: "report.md".into(),
+                event: original
+            }
+        )
+        .is_err());
+}

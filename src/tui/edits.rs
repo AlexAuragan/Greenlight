@@ -1,20 +1,8 @@
 //! Branch-visible native edit review and guarded, explicit workspace-only undo.
 use super::*;
-use std::collections::BTreeMap;
+use crate::edit_review::{File, Review, Revision};
 
-pub(super) struct File {
-    pub path: String,
-    before: Option<String>,
-    after: Option<String>,
-    pub gap: bool,
-    pub writes: usize,
-    pub revision: i64,
-    pub kept: bool,
-}
 impl File {
-    pub fn changed(&self) -> bool {
-        self.before != self.after
-    }
     pub fn label(&self) -> &str {
         if self.gap {
             "history gap"
@@ -35,19 +23,6 @@ pub(super) struct Pending {
     session: String,
     branch: String,
     cutoff: Option<i64>,
-}
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Revision {
-    path: String,
-    event: i64,
-}
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Review {
-    session: String,
-    branch: String,
-    files: Vec<Revision>,
 }
 #[derive(Default)]
 pub(super) struct Edits {
@@ -78,12 +53,23 @@ impl Edits {
         let gaps = self.files.iter().filter(|file| file.gap).count();
         format!("Work incomplete · {changed} file(s) with net recorded native changes{} · [3] Edits\nEdits apply as tools run; stopping does not roll them back or establish verification. Shell/manual changes are outside this count.", if gaps > 0 { format!(" · {gaps} history gap(s); inspect before retrying") } else { String::new() })
     }
-    pub fn load(&mut self, store: &Store, session: &Session) -> Result<()> {
-        let history = store.history(session)?;
+    pub fn load(
+        &mut self,
+        application: &dyn crate::application::Application,
+        session: &Session,
+    ) -> Result<()> {
+        use crate::application::{Query, Target, Value};
+        let target = Target::from(session);
+        let (_, value) = application
+            .query(&target, Query::NativeEdits)?
+            .unpack(&target)?;
+        let Value::NativeEdits(snapshot) = value else {
+            bail!("Unexpected native edits snapshot")
+        };
         let generation = (
             session.id.clone(),
             session.active_branch.clone(),
-            history.last().map(|e| e.0),
+            snapshot.cutoff,
         );
         if !self.reload && self.generation.as_ref() == Some(&generation) {
             return Ok(());
@@ -97,46 +83,14 @@ impl Edits {
         } else {
             self.files.get(self.index).map(|f| f.path.clone())
         };
-        let mut files: BTreeMap<String, File> = BTreeMap::new();
-        for edit in store.workspace_edits(session)? {
-            let file = files.entry(edit.path.clone()).or_insert_with(|| File {
-                path: edit.path,
-                before: edit.before.clone(),
-                after: edit.before.clone(),
-                gap: false,
-                writes: 0,
-                revision: edit.event_id,
-                kept: false,
-            });
-            file.gap |= file.after != edit.before;
-            file.after = edit.after;
-            file.writes += 1;
-            file.revision = edit.event_id;
-        }
-        for (_, _, kind, raw) in &history {
-            if kind != "edits.kept" {
-                continue;
-            }
-            let review: Review =
-                serde_json::from_str(raw).context("Invalid saved edit review marker")?;
-            if review.session != session.id || review.branch != session.active_branch {
-                continue;
-            }
-            for mark in review.files {
-                if let Some(file) = files.get_mut(&mark.path) {
-                    if file.revision == mark.event {
-                        file.kept = true;
-                    }
-                }
-            }
-        }
+        let files = snapshot.files;
         if scope_changed {
             self.hunk = None;
             self.hunk_text.clear();
             self.index = 0;
-            self.overview = files.values().filter(|f| f.changed() || f.gap).count() != 1;
+            self.overview = files.iter().filter(|f| f.changed() || f.gap).count() != 1;
         }
-        self.files = files.into_values().collect();
+        self.files = files;
         self.index = selected
             .and_then(|path| self.files.iter().position(|f| f.path == path))
             .unwrap_or(self.index)
@@ -272,7 +226,7 @@ impl App {
                 bail!("Session, branch or recorded revision changed; review the refreshed edits first.");
             }
             let mut recorded = Edits::default();
-            recorded.load(store, &session)?;
+            recorded.load(&crate::application::LiveApplication::new(store), &session)?;
             if recorded.generation != self.edits.generation {
                 bail!("Recorded revisions changed during Keep; refresh and review again.");
             }
@@ -373,7 +327,10 @@ impl App {
             self.edits = Edits::default();
             return;
         };
-        if let Err(error) = self.edits.load(store, &session) {
+        if let Err(error) = self
+            .edits
+            .load(&crate::application::LiveApplication::new(store), &session)
+        {
             self.edits.files.clear();
             self.edits.text.clear();
             self.edits.error = Some(format!("Recorded edits unavailable: {error:#}"));
@@ -718,5 +675,67 @@ mod retained_notice_tests {
         assert!(edits
             .retained_changes_notice(&other)
             .contains("unavailable"));
+    }
+}
+
+#[cfg(test)]
+mod application_inspection_tests {
+    use super::*;
+    #[test]
+    fn application_inspections_edits_keep_file_selection_and_local_review_state() {
+        use crate::application::{fixture::FakeApplication, Snapshot, Target, Value};
+        let session = Session {
+            id: "fixture".into(),
+            workflow: "demo".into(),
+            goal: "Goal".into(),
+            active_branch: "branch".into(),
+            current_step: "work".into(),
+            status: "ready".into(),
+        };
+        let fake = FakeApplication::default();
+        let file = |path: &str, revision| File {
+            path: path.into(),
+            before: Some("before\n".into()),
+            after: Some("after\n".into()),
+            gap: false,
+            writes: 1,
+            revision,
+            kept: false,
+        };
+        for (cutoff, files) in [
+            (1, vec![file("z.py", 1)]),
+            (2, vec![file("a.py", 2), file("z.py", 1)]),
+        ] {
+            fake.responses.borrow_mut().push_back(Ok(Snapshot {
+                target: Target::from(&session),
+                revision: (1, cutoff),
+                value: Value::NativeEdits(crate::edit_review::Snapshot {
+                    cutoff: Some(cutoff),
+                    files,
+                }),
+            }));
+        }
+        let mut edits = Edits::default();
+        edits.load(&fake, &session).unwrap();
+        edits.overview = false;
+        edits.load(&fake, &session).unwrap();
+        assert_eq!(edits.files[edits.index].path, "z.py");
+        assert!(!edits.overview);
+        assert!(edits.text.contains("-before") && edits.text.contains("+after"));
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: Target {
+                session: session.id.clone(),
+                branch: "foreign".into(),
+            },
+            revision: (1, 3),
+            value: Value::NativeEdits(crate::edit_review::Snapshot {
+                cutoff: Some(3),
+                files: vec![],
+            }),
+        }));
+        assert!(edits.load(&fake, &session).is_err());
+        assert_eq!(edits.files[edits.index].path, "z.py");
+        assert!(fake.commands.borrow().is_empty());
+        assert!(fake.workers.borrow().is_empty());
     }
 }

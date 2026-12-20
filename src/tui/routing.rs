@@ -854,26 +854,26 @@ impl App {
                     self.detail_scroll = 0;
                 }
                 KeyCode::Char('d') => {
-                    browser.mode = crate::artifact_history::Mode::Diff;
-                    browser.load(store, &session);
+                    browser.mode = crate::tui::artifact_browser::Mode::Diff;
+                    browser.load(&crate::application::LiveApplication::new(store), &session);
                     browser.reading = true;
                     self.detail_scroll = 0;
                 }
                 KeyCode::Char('p') => {
-                    browser.mode = crate::artifact_history::Mode::Provenance;
-                    browser.load(store, &session);
+                    browser.mode = crate::tui::artifact_browser::Mode::Provenance;
+                    browser.load(&crate::application::LiveApplication::new(store), &session);
                     browser.reading = true;
                     self.detail_scroll = 0;
                 }
                 KeyCode::Char('m') => {
-                    browser.mode = crate::artifact_history::Mode::Content;
+                    browser.mode = crate::tui::artifact_browser::Mode::Content;
                     self.render_markdown = !self.render_markdown;
-                    browser.load(store, &session);
+                    browser.load(&crate::application::LiveApplication::new(store), &session);
                     self.detail_scroll = 0;
                 }
                 KeyCode::Char('o') => {
-                    browser.mode = crate::artifact_history::Mode::Content;
-                    browser.load(store, &session);
+                    browser.mode = crate::tui::artifact_browser::Mode::Content;
+                    browser.load(&crate::application::LiveApplication::new(store), &session);
                     browser.reading = true;
                     self.detail_scroll = 0;
                 }
@@ -885,12 +885,12 @@ impl App {
                 KeyCode::End if browser.reading => self.detail_scroll = u16::MAX,
                 KeyCode::Down => {
                     browser.index = move_index(browser.index, 1, browser.versions.len());
-                    browser.load(store, &session);
+                    browser.load(&crate::application::LiveApplication::new(store), &session);
                     self.detail_scroll = 0;
                 }
                 KeyCode::Up => {
                     browser.index = move_index(browser.index, -1, browser.versions.len());
-                    browser.load(store, &session);
+                    browser.load(&crate::application::LiveApplication::new(store), &session);
                     self.detail_scroll = 0;
                 }
                 _ => {}
@@ -1400,7 +1400,7 @@ impl App {
                         .map(|e| e.data.clone())
                 });
                 if let (Some(session), Some(name)) = (self.session(), name) {
-                    match crate::artifact_history::Browser::open(store, session, &name) {
+                    match crate::tui::artifact_browser::Browser::open(&crate::application::LiveApplication::new(store), session, &name) {
                         Ok(browser) => {
                             self.artifact_browser = Some(browser);
                             self.detail_scroll = 0;

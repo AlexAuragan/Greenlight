@@ -83,7 +83,7 @@ pub(super) fn summary(
             && (required.is_empty() && !crate::verification_workspace::is_generated_diff(&e.3)
                 || required.contains(&e.3))
     }) {
-        match store.artifact_version(session,name,*id) {
+        match super::artifact_browser::artifact(&crate::application::LiveApplication::new(store), session, name, *id) {
             Ok(report)=>{
                 let excerpt=report.content.chars().take(10000).collect::<String>();
                 out.push_str(&format!("\nFinal report · {} · event #{}\nModel-authored assessment; inspect its evidence.\n\n{}{}\n",report.name,report.event_id,excerpt,if excerpt.len()<report.content.len(){"\n[Preview truncated; open full report in 2 Artifacts / version history.]"}else{""}));

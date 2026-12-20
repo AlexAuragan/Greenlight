@@ -477,3 +477,9 @@ Reviewed supervisor lifetime/control pipe and quarantine, bounded pipeline resul
 Child-message persistence and worker startup are separate submission results. The application adapter owns native reply/guidance validation and optional continuation discovery; the TUI owns draft clearing, focus and notices. Optional observation after a successful save cannot turn that save into an error. Continuing remains a separate command using the returned checkpoint and the existing guarded worker. No scheduler or permission policy is duplicated.
 
 Usage inspections now query the adapter and validate both envelope and report scope. Exact selected request IDs remain presentation state; missing requests are never silently substituted. Tests cover save rejection, literal answers, stale guidance, sibling checkpoint progress, continuation failure after persistence and mismatched accounting scope. Remaining inspections, explicit opening/decision handlers and whole-frontend injection keep GL-038 open.
+
+## GL-038 artifact and native-edit inspections
+
+Artifact browser state moved out of the storage module into presentation. Its query inputs use exact name/event identity; metadata discovery and native visibility/body-budget checks remain backend-owned. Failed refresh no longer replaces the version list before discovering that the selected event disappeared. Selected bodies and final reports use the same scoped query path. Diff formatting and bounds remain unchanged.
+
+Native edit aggregation moved from TUI code into a transaction-backed plain projection. It retains ordered before/after chains, gaps, exact kept markers and write/revision counts; the TUI retains selection, labels and diffs. The adapter does not authorize or perform edit acceptance/restoration. Reviewer snapshots still carry executable checkpoints and need a separate neutral inspector contract; grouped-edit review and remaining write/decision handlers remain open. No new scheduler or model call.

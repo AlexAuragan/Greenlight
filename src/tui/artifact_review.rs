@@ -64,12 +64,20 @@ impl App {
             let selected = self.artifact().context("No selected artifact")?;
             (selected.name.clone(), selected.event_id)
         };
-        let latest = store
-            .artifact_versions(&session, &name)?
-            .first()
-            .context("No latest version")?
-            .event_id;
-        let artifact = store.artifact_version(&session, &name, source)?;
+        let latest = super::artifact_browser::versions(
+            &crate::application::LiveApplication::new(store),
+            &session,
+            &name,
+        )?
+        .first()
+        .context("No latest version")?
+        .event_id;
+        let artifact = super::artifact_browser::artifact(
+            &crate::application::LiveApplication::new(store),
+            &session,
+            &name,
+            source,
+        )?;
         let original = if comment {
             String::new()
         } else {
@@ -126,11 +134,15 @@ impl App {
                         return;
                     }
                     let mode = if comment {
-                        crate::artifact_history::Mode::Comments
+                        crate::tui::artifact_browser::Mode::Comments
                     } else {
-                        crate::artifact_history::Mode::Content
+                        crate::tui::artifact_browser::Mode::Content
                     };
-                    match crate::artifact_history::Browser::open(store, &session, &name) {
+                    match crate::tui::artifact_browser::Browser::open(
+                        &crate::application::LiveApplication::new(store),
+                        &session,
+                        &name,
+                    ) {
                         Ok(mut browser) => {
                             if comment {
                                 browser.index = browser
@@ -141,7 +153,8 @@ impl App {
                             }
                             browser.mode = mode;
                             browser.reading = true;
-                            browser.load(store, &session);
+                            browser
+                                .load(&crate::application::LiveApplication::new(store), &session);
                             self.artifact_browser = Some(browser);
                             self.detail_scroll = 0;
                         }
@@ -214,7 +227,7 @@ mod tests {
                 .content,
             "original"
         );
-        app.open_artifact_mode(&store, crate::artifact_history::Mode::Content)
+        app.open_artifact_mode(&store, crate::tui::artifact_browser::Mode::Content)
             .unwrap();
         let browser = app.artifact_browser.as_mut().unwrap();
         browser.index = browser
@@ -222,7 +235,7 @@ mod tests {
             .iter()
             .position(|v| v.event_id == base)
             .unwrap();
-        browser.load(&store, &session);
+        browser.load(&crate::application::LiveApplication::new(&store), &session);
         app.activate(shell::Action::CommentArtifact, root.path(), &store)
             .unwrap();
         let job = app.pending_artifact_review.take().unwrap();

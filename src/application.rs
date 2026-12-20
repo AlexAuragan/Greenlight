@@ -96,6 +96,12 @@ pub struct ChildConversation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
+    Artifacts { step: String },
+    ArtifactVersions { name: String },
+    Artifact { name: String, event: i64 },
+    ArtifactComments { name: String, event: i64 },
+    ArtifactProvenance { name: String, event: i64 },
+    NativeEdits,
     Usage,
     History,
     ExecutionState,
@@ -107,6 +113,12 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    Artifacts(Vec<crate::store::ArtifactMetadata>),
+    ArtifactVersions(Vec<crate::artifact_history::Version>),
+    Artifact(crate::store::Artifact),
+    ArtifactComments(String),
+    ArtifactProvenance(String),
+    NativeEdits(crate::edit_review::Snapshot),
     Usage(Box<crate::usage::Report>),
     History(HistoryView),
     ExecutionState(crate::session_execution::ExecutionState),
@@ -216,6 +228,30 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::Artifacts { step } => {
+                Value::Artifacts(self.store.artifact_metadata(&session, &step)?)
+            }
+            Query::ArtifactVersions { name } => {
+                Value::ArtifactVersions(self.store.artifact_versions(&session, &name)?)
+            }
+            Query::Artifact { name, event } => {
+                Value::Artifact(self.store.artifact_version(&session, &name, event)?)
+            }
+            Query::ArtifactComments { name, event } => {
+                Value::ArtifactComments(self.store.artifact_comments(&session, &name, event)?)
+            }
+            Query::ArtifactProvenance { name, event } => {
+                let version = self
+                    .store
+                    .artifact_versions(&session, &name)?
+                    .into_iter()
+                    .find(|version| version.event_id == event)
+                    .context("Artifact version no longer visible")?;
+                Value::ArtifactProvenance(self.store.artifact_provenance(&session, &version)?)
+            }
+            Query::NativeEdits => {
+                Value::NativeEdits(crate::edit_review::Snapshot::load(self.store, &session)?)
+            }
             Query::Usage => Value::Usage(Box::new(
                 self.store
                     .usage_report(&session, crate::usage::Scope::Session)?,

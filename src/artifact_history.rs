@@ -152,110 +152,10 @@ impl Store {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    Comments,
-    Content,
-    Provenance,
-    Diff,
-}
-pub struct Browser {
-    pub session: String,
-    pub branch: String,
-    pub name: String,
-    pub versions: Vec<Version>,
-    pub index: usize,
-    pub reading: bool,
-    pub mode: Mode,
-    pub text: String,
-    pub error: Option<String>,
-}
-impl Browser {
-    pub fn open(store: &Store, s: &Session, name: &str) -> Result<Self> {
-        let versions = store.artifact_versions(s, name)?;
-        if versions.is_empty() {
-            bail!("No visible versions for {name}")
-        }
-        let mut browser = Self {
-            session: s.id.clone(),
-            branch: s.active_branch.clone(),
-            name: name.into(),
-            versions,
-            index: 0,
-            reading: false,
-            mode: Mode::Content,
-            text: String::new(),
-            error: None,
-        };
-        browser.load(store, s);
-        Ok(browser)
-    }
-    pub fn load(&mut self, store: &Store, s: &Session) {
-        let result = (|| -> Result<String> {
-            let current = self
-                .versions
-                .get(self.index)
-                .context("No version selected")?;
-            match self.mode {
-                Mode::Comments => store.artifact_comments(s, &self.name, current.event_id),
-                Mode::Provenance => store.artifact_provenance(s, current),
-                Mode::Content => Ok(store
-                    .artifact_version(s, &self.name, current.event_id)?
-                    .content),
-                Mode::Diff => {
-                    let previous = self
-                        .versions
-                        .get(self.index + 1)
-                        .context("First visible version: no predecessor to compare")?;
-                    let old = store.artifact_version(s, &self.name, previous.event_id)?;
-                    let new = store.artifact_version(s, &self.name, current.event_id)?;
-                    if old.content == new.content {
-                        return Ok(format!(
-                            "Events #{} → #{}: identical content",
-                            previous.event_id, current.event_id
-                        ));
-                    }
-                    // Avoid expensive diffs of arbitrarily large stored artifacts. Never diff clipped text.
-                    if old.content.len() > 256 * 1024 || new.content.len() > 256 * 1024 {
-                        bail!("Diff exceeds the 256 KiB per-version limit; export the original versions for an external comparison")
-                    }
-                    Ok(format!(
-                        "Events #{} → #{}\n\n{}",
-                        previous.event_id,
-                        current.event_id,
-                        crate::changes::unified(&self.name, Some(&old.content), &new.content)
-                    ))
-                }
-            }
-        })();
-        match result {
-            Ok(text) => {
-                self.text = text;
-                self.error = None;
-            }
-            Err(error) => {
-                self.text.clear();
-                self.error = Some(format!("{error:#}"));
-            }
-        }
-    }
-    pub fn refresh(&mut self, store: &Store, s: &Session) -> Result<()> {
-        let selected = self.versions.get(self.index).map(|v| v.event_id);
-        self.versions = store.artifact_versions(s, &self.name)?;
-        self.index = selected
-            .and_then(|id| self.versions.iter().position(|v| v.event_id == id))
-            .context("Selected artifact version is no longer visible")?;
-        // Content/diffs are immutable; provenance and comments can gain records.
-        if matches!(self.mode, Mode::Provenance | Mode::Comments) {
-            self.load(store, s);
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tui::artifact_browser::{Browser, Mode};
     #[test]
     fn fork_cutoffs_exclude_future_and_unrelated_versions() {
         let root = tempfile::tempdir().unwrap();
@@ -283,9 +183,14 @@ mod tests {
             .is_err());
         let provenance = store.artifact_provenance(&s, &versions[1]).unwrap();
         assert!(provenance.contains("(inherited)"));
-        let mut browser = Browser::open(&store, &s, "report.md").unwrap();
+        let mut browser = Browser::open(
+            &crate::application::LiveApplication::new(&store),
+            &s,
+            "report.md",
+        )
+        .unwrap();
         browser.mode = Mode::Diff;
-        browser.load(&store, &s);
+        browser.load(&crate::application::LiveApplication::new(&store), &s);
         assert!(browser.text.contains("-ancestor"));
         assert!(browser.text.contains("+child"));
         assert!(!browser.text.contains("future"));
@@ -345,13 +250,18 @@ mod tests {
             .artifact_version(&s, "report.md", old.event_id)
             .is_err());
         assert!(store.artifact_provenance(&s, &old).is_ok());
-        let mut browser = Browser::open(&store, &s, "report.md").unwrap();
+        let mut browser = Browser::open(
+            &crate::application::LiveApplication::new(&store),
+            &s,
+            "report.md",
+        )
+        .unwrap();
         browser.mode = Mode::Diff;
-        browser.load(&store, &s);
+        browser.load(&crate::application::LiveApplication::new(&store), &s);
         assert!(browser.error.as_ref().unwrap().contains("body unavailable"));
         browser.index = 1;
         browser.mode = Mode::Provenance;
-        browser.load(&store, &s);
+        browser.load(&crate::application::LiveApplication::new(&store), &s);
         assert!(browser.error.is_none());
         assert!(browser.text.contains("Creation event:"));
     }
@@ -361,17 +271,24 @@ mod tests {
         let store = Store::open(root.path()).unwrap();
         let s = store.create("demo", "goal", "work").unwrap();
         store.add_artifact(&s, "work", "report.md", "one").unwrap();
-        let mut browser = Browser::open(&store, &s, "report.md").unwrap();
+        let mut browser = Browser::open(
+            &crate::application::LiveApplication::new(&store),
+            &s,
+            "report.md",
+        )
+        .unwrap();
         let selected = browser.versions[0].event_id;
         store.add_artifact(&s, "work", "report.md", "two").unwrap();
-        browser.refresh(&store, &s).unwrap();
+        browser
+            .refresh(&crate::application::LiveApplication::new(&store), &s)
+            .unwrap();
         assert_eq!(browser.versions[browser.index].event_id, selected);
         assert_eq!(browser.text, "one");
         browser.mode = Mode::Diff;
-        browser.load(&store, &s);
+        browser.load(&crate::application::LiveApplication::new(&store), &s);
         assert!(browser.error.as_ref().unwrap().contains("no predecessor"));
         browser.index = 0;
-        browser.load(&store, &s);
+        browser.load(&crate::application::LiveApplication::new(&store), &s);
         assert!(browser.text.contains("-one") && browser.text.contains("+two"));
     }
     #[test]
@@ -388,12 +305,17 @@ mod tests {
         store
             .event(&s, Some("work"), "context.inputs", "malformed")
             .unwrap();
-        let mut browser = Browser::open(&store, &s, "report.md").unwrap();
+        let mut browser = Browser::open(
+            &crate::application::LiveApplication::new(&store),
+            &s,
+            "report.md",
+        )
+        .unwrap();
         browser.mode = Mode::Provenance;
-        browser.load(&store, &s);
+        browser.load(&crate::application::LiveApplication::new(&store), &s);
         assert!(browser.text.contains("Malformed input manifest"));
         browser.mode = Mode::Diff;
-        browser.load(&store, &s);
+        browser.load(&crate::application::LiveApplication::new(&store), &s);
         assert!(browser.error.as_ref().unwrap().contains("256 KiB"));
         assert!(browser.text.is_empty());
     }
@@ -402,6 +324,7 @@ mod tests {
 #[cfg(test)]
 mod diff_tests {
     use super::*;
+    use crate::tui::artifact_browser::{Browser, Mode};
     #[test]
     fn identical_versions_and_eof_only_changes_are_explicit() {
         let root = tempfile::tempdir().unwrap();
@@ -411,16 +334,26 @@ mod diff_tests {
         store
             .add_artifact(&s, "work", "report.md", "line\n")
             .unwrap();
-        let mut browser = Browser::open(&store, &s, "report.md").unwrap();
+        let mut browser = Browser::open(
+            &crate::application::LiveApplication::new(&store),
+            &s,
+            "report.md",
+        )
+        .unwrap();
         browser.mode = Mode::Diff;
-        browser.load(&store, &s);
+        browser.load(&crate::application::LiveApplication::new(&store), &s);
         assert!(browser.text.contains("No newline at end of file"));
         store
             .add_artifact(&s, "work", "report.md", "line\n")
             .unwrap();
-        let mut browser = Browser::open(&store, &s, "report.md").unwrap();
+        let mut browser = Browser::open(
+            &crate::application::LiveApplication::new(&store),
+            &s,
+            "report.md",
+        )
+        .unwrap();
         browser.mode = Mode::Diff;
-        browser.load(&store, &s);
+        browser.load(&crate::application::LiveApplication::new(&store), &s);
         assert!(browser.text.contains("identical content"));
         assert!(browser.error.is_none());
     }

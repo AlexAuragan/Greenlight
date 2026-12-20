@@ -39,6 +39,7 @@ mod credentials;
 #[cfg(test)]
 mod deviation_tests;
 mod edit_groups;
+mod edit_review;
 mod engine;
 mod file_discovery;
 #[cfg(test)]

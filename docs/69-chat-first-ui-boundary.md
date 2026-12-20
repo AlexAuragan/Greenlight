@@ -1,6 +1,6 @@
 # Chat-first interaction and frontend/backend separation
 
-Recorded 2026-12-12 from user feedback. This is the delivery contract for GL-038 and the product brief for GL-039, not a committed replacement layout. GL-037 was accepted and merged. Scoped backend queries and the injectable application port with session/history, Inbox and child-chat read models are implemented on the current feature branch; complete frontend migration remains open.
+Recorded 2026-12-12 from user feedback. This is the delivery contract for GL-038 and the product brief for GL-039, not a committed replacement layout. GL-037 was accepted and merged. Scoped backend queries and the injectable application port now cover session/history, Inbox/chat, child-message decisions, accounting and artifact/native-edit inspections on the current feature branch; complete frontend migration remains open.
 
 ## Product direction — GL-039
 
@@ -50,7 +50,7 @@ The legacy-chat fallback now explicitly requires the selected step as well as se
 | Surface | Current contract |
 | --- | --- |
 | `Target` | Captured session ID and active branch; the real adapter resolves fresh storage state and refuses a changed branch. Historical read families will need explicit contracts rather than silently changing this target. |
-| Query families | Bounded attempts and event metadata, full/preview history, execution/workspace projections, current reviewer overview, captured child conversation and session usage/accounting. Legacy attempt windows are now internal to conversation projection, so the redundant public window query was removed. Existing Store scope/lineage/resource/error rules remain authoritative. Queries do not start a worker or dispatch provider/tool work. |
+| Query families | Bounded attempts and event metadata, full/preview history, execution/workspace projections, current reviewer overview, captured child conversation, session usage/accounting, artifact metadata/versions/bodies/notes/provenance and native edit facts. Legacy attempt windows are now internal to conversation projection, so the redundant public window query was removed. Existing Store scope/lineage/resource/error rules remain authoritative. Queries do not start a worker or dispatch provider/tool work. |
 | `Snapshot` | Owned plain value plus target and connection-local read generation. Consumers check target and expected value family before consumption; activity loading retains the previous model on failure. The generation is not a durable revision, an atomic composite snapshot or a command grant. The existing whole-refresh generation remains captured before loading dependent views. |
 | Command families | Workspace prepare/bind/import/discard retains checkpoint, child, workspace, head, selected files, choice and discard stamp. Child replies/guidance retain attempt/agent/question or checkpoint identity and literal text. Reviewer continuation carries checkpoint/agent identity. Commands never replace captured values with the latest selection. |
 | Real command execution | Fresh branch preflight, then native persistence (`Saved`) or the original worker (`Worker`). Workers retain native owner/checkpoint/head/stamp/permission checks after dispatch; preflight and continuation hints are not authorization. The project root comes from the bound backend Store, not a frontend-supplied command path. |
@@ -79,6 +79,14 @@ The command port now accepts captured child replies/guidance and explicit review
 
 Usage/accounting inspections use a session/branch-scoped query and retain selection by exact request ID. Missing requests are not replaced with the latest request. Fake-backed tests cover rejected saves, successful saves followed by continuation failure, guidance without automatic continuation and mismatched accounting scope. Real-adapter tests retain question identity across sibling progress, reject stale guidance and save literal answers without inference.
 
+### Artifact and native-edit inspection delivery
+
+The artifact browser now lives in presentation (`tui/artifact_browser.rs`). It consumes scoped metadata, version-list, exact-body, comments and provenance queries; native storage still owns lineage visibility, blob limits and source records. Provenance requests carry a name/event identity, never a caller-supplied storage version. Diff formatting and the existing 256 KiB per-version diff cap stay in presentation. Browser refresh preserves its captured event selection and leaves the previous version list intact if that event disappears; changed session/branch or mismatched body identity fails without substituting a latest body. Artifact lists, selected bodies, final-report reads and artifact-draft source loading use the same query port. Checkpoint approval and artifact-write guards remain native and are not replaced by inspection queries.
+
+Native-edit aggregation now lives in `edit_review`: ordered before/after chains, history gaps, revision IDs, write counts and exact `edits.kept` markers are backend facts read in one database transaction. The TUI consumes the owned snapshot and retains file selection, overview/hunk state, labels and diff formatting. This query does not stage, accept or revert anything. Restore previews, decisions and grouped historical review still require migration.
+
+Fake fixtures exercise exact artifact diff endpoints, identity/scope rejection, selection after failed refresh and native-file selection across reordered lists without a Store or worker. Real-adapter parity covers original versions despite replacements, foreign/name rejection, unchanged history and kept/gapped edit chains. Existing branch cutoff, body-limit, provenance, immutable-version and guarded undo regressions continue to run.
+
 ### Remaining GL-038 delivery
 
 - [x] Move audited production SQL into guarded backend queries; consume plain attempt records in activity grouping.
@@ -86,10 +94,11 @@ Usage/accounting inspections use a session/branch-scoped query and retain select
 - [x] Introduce the reusable injectable application query/command port with scoped read snapshots, workspace commands and first real/fake consumers, reusing existing worker/native guards.
 - [x] Feed project session discovery, full/preview history, workspace state, current reviewer/Inbox and child-chat loading through owned read models, with fake-backed Inbox rendering and captured question identities.
 - [x] Move child reply/guidance and automatic continuation decisions plus accounting inspections through the port, distinguishing saved input from worker startup.
+- [x] Move artifact browsing and native-edit fact aggregation through scoped queries; keep browser/diff/navigation state in presentation.
 - [ ] Migrate remaining inspection/opening/decision paths and command families; finish separating backend facts from presentation labels and inject the application at the whole-frontend entry point. The TUI still calls Store in these paths today.
 - [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is remaining reviewer/artifact/edit inspections and command families, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is reviewer inspectors, grouped-edit inspection and remaining command families, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 

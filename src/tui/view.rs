@@ -519,7 +519,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         let title = format!(" {} · {:?} ", inline_display(&browser.name), browser.mode);
         let source = browser.error.as_deref().unwrap_or(&browser.text);
         let markdown = browser.error.is_none()
-            && browser.mode == crate::artifact_history::Mode::Content
+            && browser.mode == crate::tui::artifact_browser::Mode::Content
             && app.render_markdown;
         reader::draw_document(
             frame,
