@@ -83,9 +83,17 @@ Usage/accounting inspections use a session/branch-scoped query and retain select
 
 The artifact browser now lives in presentation (`tui/artifact_browser.rs`). It consumes scoped metadata, version-list, exact-body, comments and provenance queries; native storage still owns lineage visibility, blob limits and source records. Provenance requests carry a name/event identity, never a caller-supplied storage version. Diff formatting and the existing 256 KiB per-version diff cap stay in presentation. Browser refresh preserves its captured event selection and leaves the previous version list intact if that event disappears; changed session/branch or mismatched body identity fails without substituting a latest body. Artifact lists, selected bodies, final-report reads and artifact-draft source loading use the same query port. Checkpoint approval and artifact-write guards remain native and are not replaced by inspection queries.
 
-Native-edit aggregation now lives in `edit_review`: ordered before/after chains, history gaps, revision IDs, write counts and exact `edits.kept` markers are backend facts read in one database transaction. The TUI consumes the owned snapshot and retains file selection, overview/hunk state, labels and diff formatting. This query does not stage, accept or revert anything. Restore previews, decisions and grouped historical review still require migration.
+Native-edit aggregation now lives in `edit_review`: ordered before/after chains, history gaps, revision IDs, write counts and exact `edits.kept` markers are backend facts read in one database transaction. The TUI consumes the owned snapshot and retains file selection, overview/hunk state, labels and diff formatting. This query does not stage, accept or revert anything. Restore previews and decisions still require migration; grouped historical review is covered below.
 
 Fake fixtures exercise exact artifact diff endpoints, identity/scope rejection, selection after failed refresh and native-file selection across reordered lists without a Store or worker. Real-adapter parity covers original versions despite replacements, foreign/name rejection, unchanged history and kept/gapped edit chains. Existing branch cutoff, body-limit, provenance, immutable-version and guarded undo regressions continue to run.
+
+### Grouped historical edit inspection delivery
+
+Grouped review now travels through `Query::GroupedEdits` as an owned snapshot. Native storage retains the transaction, lineage cutoff, durable attempt attribution, separate user-rerun/restore groups, continuity facts and materialization limits. Its diff formatting, explanatory labels and rendering budget enforcement live in `tui/grouped_edits.rs`; backend production code no longer formats grouped-review text. The consumer verifies both envelope and embedded session/branch scope. Reading and rendering neither stage changes nor authorize a restore.
+
+The snapshot remains immutable until explicitly reopened: later journal writes cannot rewrite an open historical diff. Fake-backed rendering covers both step/attempt grouping and scope rejection without Store/worker dependencies. Real-adapter tests retain read-only history, distinguish fresh reads from frozen snapshots, reject a stale branch and preserve inherited fork cutoffs. The original grouping, unknown attribution, interrupted history, missing-body and rendering-limit cases remain in the full suite.
+
+The reviewer inspector is the next coupled migration: its current `parallel_review::Snapshot` still exposes a checkpoint with executable frames to presentation. That snapshot also feeds agent selection, question opening, transcript refresh, workspace preparation, stop and explicit retry. Replace it with a neutral inspection DTO and captured identity together with these consumers. Keep native attempt/checkpoint/question/ownership checks authoritative; a displayed capability is not execution permission. Preserve historical conversation access and fail refresh without retargeting the selected agent. Do not merely return the existing executable snapshot through the port.
 
 ### Remaining GL-038 delivery
 
@@ -95,10 +103,11 @@ Fake fixtures exercise exact artifact diff endpoints, identity/scope rejection, 
 - [x] Feed project session discovery, full/preview history, workspace state, current reviewer/Inbox and child-chat loading through owned read models, with fake-backed Inbox rendering and captured question identities.
 - [x] Move child reply/guidance and automatic continuation decisions plus accounting inspections through the port, distinguishing saved input from worker startup.
 - [x] Move artifact browsing and native-edit fact aggregation through scoped queries; keep browser/diff/navigation state in presentation.
+- [x] Route immutable grouped historical edit snapshots through the port and move their formatting into presentation.
 - [ ] Migrate remaining inspection/opening/decision paths and command families; finish separating backend facts from presentation labels and inject the application at the whole-frontend entry point. The TUI still calls Store in these paths today.
 - [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is reviewer inspectors, grouped-edit inspection and remaining command families, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is the neutral reviewer inspector and its coupled opening/stop/retry paths, followed by remaining command families, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 

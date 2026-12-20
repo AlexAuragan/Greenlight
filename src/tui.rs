@@ -31,6 +31,7 @@ mod editor;
 mod edits;
 mod exports;
 mod focus;
+mod grouped_edits;
 mod help;
 mod inbox;
 mod location;

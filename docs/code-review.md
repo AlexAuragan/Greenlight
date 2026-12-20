@@ -483,3 +483,9 @@ Usage inspections now query the adapter and validate both envelope and report sc
 Artifact browser state moved out of the storage module into presentation. Its query inputs use exact name/event identity; metadata discovery and native visibility/body-budget checks remain backend-owned. Failed refresh no longer replaces the version list before discovering that the selected event disappeared. Selected bodies and final reports use the same scoped query path. Diff formatting and bounds remain unchanged.
 
 Native edit aggregation moved from TUI code into a transaction-backed plain projection. It retains ordered before/after chains, gaps, exact kept markers and write/revision counts; the TUI retains selection, labels and diffs. The adapter does not authorize or perform edit acceptance/restoration. Reviewer snapshots still carry executable checkpoints and need a separate neutral inspector contract; grouped-edit review and remaining write/decision handlers remain open. No new scheduler or model call.
+
+## GL-038 grouped historical edit inspection
+
+Grouped-edit storage now returns an owned application-port snapshot; labels and diff formatting moved into presentation. The backend still owns transaction consistency, lineage, attribution and read budgets. The snapshot carries its rendering budget rather than silently permitting larger diffs after the move. Scope validation checks both envelope and embedded session/branch. No staging, restore or permission behavior changes.
+
+Real/fake adapter tests distinguish a frozen open review from a fresh read after later journal changes, preserve fork cutoffs and reject scope changes. Reviewer inspectors remain coupled to executable checkpoint fields and their stop/retry/question/transcript consumers; their next migration must replace that entire read contract rather than expose the existing frame through the adapter.

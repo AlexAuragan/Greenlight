@@ -247,10 +247,9 @@ fn request_text(call: &Call) -> String {
 }
 impl App {
     pub(super) fn open_grouped_review(&mut self, store: &Store) {
-        let result = self
-            .session()
-            .context("No selected session")
-            .and_then(|s| store.grouped_edits(s));
+        let result = self.session().context("No selected session").and_then(|s| {
+            super::grouped_edits::read(&crate::application::LiveApplication::new(store), s)
+        });
         match result {
             Ok(review) => {
                 self.open_run_details(Page::GroupedEdits, store);

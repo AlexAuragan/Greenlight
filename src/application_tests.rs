@@ -374,3 +374,62 @@ fn application_inspections_keep_exact_artifact_identity_and_native_edit_facts() 
         )
         .is_err());
 }
+
+#[test]
+fn application_grouped_inspection_preserves_frozen_history_and_native_branch_checks() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let mut session = store.create("demo", "goal", "implement").unwrap();
+    store
+        .begin_attempt(&session, "implement", "definition", "fixture")
+        .unwrap();
+    store
+        .add_change(
+            &session,
+            "implement",
+            "clock.py",
+            Some("before\n"),
+            "first\n",
+        )
+        .unwrap();
+    let target = Target::from(&session);
+    let backend = LiveApplication::new(&store);
+    let before = store.history(&session).unwrap();
+    let Value::GroupedEdits(frozen) = backend.query(&target, Query::GroupedEdits).unwrap().value
+    else {
+        panic!("grouped edits")
+    };
+    assert_eq!(store.history(&session).unwrap(), before);
+    assert_eq!(frozen.cutoff, before.last().map(|event| event.0));
+    let text = frozen.text(false, 0).unwrap();
+    store
+        .add_change(
+            &session,
+            "implement",
+            "clock.py",
+            Some("first\n"),
+            "later\n",
+        )
+        .unwrap();
+    assert_eq!(frozen.text(false, 0).unwrap(), text);
+    let Value::GroupedEdits(next) = backend.query(&target, Query::GroupedEdits).unwrap().value
+    else {
+        panic!("grouped edits")
+    };
+    assert!(next.text(false, 0).unwrap().contains("+later"));
+    store
+        .fork(&mut session, frozen.cutoff.unwrap(), "implement")
+        .unwrap();
+    assert!(backend.query(&target, Query::GroupedEdits).is_err());
+    let Value::GroupedEdits(fork) = backend
+        .query(&Target::from(&session), Query::GroupedEdits)
+        .unwrap()
+        .value
+    else {
+        panic!("grouped edits")
+    };
+    let inherited = fork.text(false, 0).unwrap();
+    assert!(inherited.contains("(inherited)") && inherited.contains("+first"));
+    assert!(!inherited.contains("+later"));
+    assert!(!root.path().join("clock.py").exists());
+}

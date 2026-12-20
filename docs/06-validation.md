@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 grouped historical edit inspection
+
+**976 ordinary tests pass**: 971 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions verify frozen grouped-review rendering versus fresh reads, scoped rejection without replacing the open snapshot, native branch guards and inherited fork cutoffs. The original grouping tests retain separate rerun/restore/unknown attribution, history-gap handling, missing evidence and materialization/rendering limits. Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass.
+
+Grouped-edit queries emit no command or worker; presentation owns diff text and labels while native storage retains transaction/lineage/attribution. No live model calls are required. The neutral reviewer inspector and its coupled question/transcript/workspace/stop/retry consumers remain next in [GL-038](69-chat-first-ui-boundary.md#remaining-gl-038-delivery).
+
 ## GL-038 artifact and native-edit inspections
 
 **974 ordinary tests pass**: 969 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Three new regressions exercise real-adapter artifact identity/visibility and native-edit kept/gap facts, fake-backed artifact diff endpoint selection and failed-refresh handling, and native-file selection across reordered lists. Existing immutable-version, missing-body, provenance, lazy blob loading, branch-cutoff and guarded restore regressions run through the migrated query paths. Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass.

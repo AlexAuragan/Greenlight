@@ -96,6 +96,7 @@ pub struct ChildConversation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
+    GroupedEdits,
     Artifacts { step: String },
     ArtifactVersions { name: String },
     Artifact { name: String, event: i64 },
@@ -113,6 +114,7 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    GroupedEdits(Box<crate::edit_groups::Review>),
     Artifacts(Vec<crate::store::ArtifactMetadata>),
     ArtifactVersions(Vec<crate::artifact_history::Version>),
     Artifact(crate::store::Artifact),
@@ -228,6 +230,9 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::GroupedEdits => {
+                Value::GroupedEdits(Box::new(self.store.grouped_edits(&session)?))
+            }
             Query::Artifacts { step } => {
                 Value::Artifacts(self.store.artifact_metadata(&session, &step)?)
             }

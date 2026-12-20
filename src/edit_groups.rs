@@ -1,6 +1,6 @@
 //! Optional historical grouping of existing native journal records. No staging or writes.
 use crate::{
-    changes, resource_limits,
+    resource_limits,
     store::{Session, Store, WorkspaceEdit},
 };
 use anyhow::{bail, Context, Result};
@@ -8,33 +8,36 @@ use rusqlite::params;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Source {
+pub(crate) enum Source {
     Attempt(String),
     Unattributed,
     UserRerun(i64),
     Restore(i64),
     Step,
 }
-struct Row {
-    edit: WorkspaceEdit,
-    branch: String,
-    step: String,
-    source: Source,
+#[derive(Clone, Debug)]
+pub(crate) struct Row {
+    pub(crate) edit: WorkspaceEdit,
+    pub(crate) branch: String,
+    pub(crate) step: String,
+    pub(crate) source: Source,
 }
-struct Group {
-    branch: String,
-    step: String,
-    source: Source,
-    rows: Vec<usize>,
+#[derive(Clone, Debug)]
+pub(crate) struct Group {
+    pub(crate) branch: String,
+    pub(crate) step: String,
+    pub(crate) source: Source,
+    pub(crate) rows: Vec<usize>,
 }
+#[derive(Clone, Debug)]
 pub struct Review {
     pub session: Session,
     pub cutoff: Option<i64>,
-    rows: Vec<Row>,
-    latest: BTreeMap<String, i64>,
-    attempts: Vec<Group>,
-    steps: Vec<Group>,
-    limit: usize,
+    pub(crate) rows: Vec<Row>,
+    pub(crate) latest: BTreeMap<String, i64>,
+    pub(crate) attempts: Vec<Group>,
+    pub(crate) steps: Vec<Group>,
+    pub(crate) limit: usize,
 }
 impl Store {
     pub fn grouped_edits(&self, selected: &Session) -> Result<Review> {
@@ -159,142 +162,6 @@ impl Review {
             self.attempts.len()
         }
     }
-    pub fn text(&self, by_step: bool, index: usize) -> Result<String> {
-        let mut text = resource_limits::Text::new(self.limit);
-        text.push_str(&format!("Grouped native edit review · {} · group {} of {}\nSession: {}\nSelected branch: {} · history through {}\nRead-only historical snapshot. Writes are already applied; no staging, permissions, verification or live disk validation. Shell/manual changes are outside this journal.\n\n",if by_step {"by step"} else {"by attempt"},if self.len(by_step)>0{index+1}else{0},self.len(by_step),self.session.id,self.session.active_branch,self.cutoff.map(|e|format!("#{e}")).unwrap_or_else(||"no records".into())));
-        let groups = if by_step { &self.steps } else { &self.attempts };
-        let Some(group) = groups.get(index) else {
-            if groups.is_empty() {
-                text.push_str("No native journal writes or restores visible in this snapshot.\n");
-                return text
-                    .finish()
-                    .context("Grouped review exceeds the configured rendering budget");
-            }
-            bail!("Grouped review selection is unavailable");
-        };
-        let source = match &group.source {
-            Source::Attempt(id) => format!("Recorded attempt {id}"),
-            Source::Unattributed => {
-                "Unattributed native writes; no durable attempt ID (may include legacy retries)"
-                    .into()
-            }
-            Source::UserRerun(event) => format!("User-requested rerun · recorded marker #{event}"),
-            Source::Restore(event) => {
-                format!("Explicit workspace restore · event #{event}; not an agent attempt")
-            }
-            Source::Step => {
-                "Recorded step writes across attempts; reruns/restores remain separate".into()
-            }
-        };
-        text.push_str(&format!(
-            "Step: {}\nSource branch: {}{}\n{}\n{} journal record(s)\n",
-            if group.step.is_empty() {
-                "not recorded"
-            } else {
-                &group.step
-            },
-            group.branch,
-            if group.branch != self.session.active_branch {
-                " (inherited)"
-            } else {
-                ""
-            },
-            source,
-            group.rows.len()
-        ));
-        if group.source == Source::Step {
-            let attempts: std::collections::BTreeSet<&str> = group
-                .rows
-                .iter()
-                .filter_map(|index| {
-                    if let Source::Attempt(id) = &self.rows[*index].source {
-                        Some(id.as_str())
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            let unknown = group
-                .rows
-                .iter()
-                .filter(|index| self.rows[**index].source == Source::Unattributed)
-                .count();
-            text.push_str(&format!(
-                "Durable attempt IDs: {}\nUnattributed journal records: {unknown}\n",
-                if attempts.is_empty() {
-                    "none recorded".into()
-                } else {
-                    attempts.into_iter().collect::<Vec<_>>().join(", ")
-                }
-            ));
-        }
-        let mut paths: BTreeMap<&str, Vec<&Row>> = BTreeMap::new();
-        for index in &group.rows {
-            let row = &self.rows[*index];
-            paths.entry(&row.edit.path).or_default().push(row);
-        }
-        for (path, rows) in paths {
-            text.push_str(&format!(
-                "\nFile: {}\nJournal events: {}\n",
-                path.escape_debug(),
-                rows.iter()
-                    .map(|r| format!("#{}", r.edit.event_id))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ));
-            let first = &rows[0].edit;
-            let last = &rows[rows.len() - 1].edit;
-            if self
-                .latest
-                .get(path)
-                .is_some_and(|event| *event > last.event_id)
-            {
-                text.push_str("Later journal changes exist; this group is not the latest recorded file state.\n");
-            }
-            let continuous = rows
-                .windows(2)
-                .all(|pair| pair[0].edit.after == pair[1].edit.before);
-            if continuous {
-                text.push_str("Combined net recorded diff for this group:\n");
-                append_diff(
-                    &mut text,
-                    path,
-                    first.before.as_deref(),
-                    last.after.as_deref(),
-                );
-            } else {
-                text.push_str("History gap or intervening changes outside this group. No combined attribution; each recorded write follows separately.\n");
-                for row in rows {
-                    text.push_str(&format!("\nExact journal record #{}:\n", row.edit.event_id));
-                    append_diff(
-                        &mut text,
-                        path,
-                        row.edit.before.as_deref(),
-                        row.edit.after.as_deref(),
-                    );
-                }
-            }
-        }
-        text.finish().context(
-            "Grouped review exceeds the configured rendering budget; no partial diff available",
-        )
-    }
-}
-fn append_diff(
-    text: &mut resource_limits::Text,
-    path: &str,
-    before: Option<&str>,
-    after: Option<&str>,
-) {
-    if before == after {
-        text.push_str("No net content change within this continuous group.\n");
-        return;
-    }
-    let mut diff = changes::unified(path, before, after.unwrap_or(""));
-    if after.is_none() {
-        diff = diff.replacen(&format!("+++ b/{path}\n"), "+++ /dev/null\n", 1);
-    }
-    text.push_str(&diff);
 }
 
 #[cfg(test)]
