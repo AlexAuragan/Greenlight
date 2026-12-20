@@ -1,5 +1,13 @@
 # Validation
 
+## GL-038 initial injectable application port
+
+**965 ordinary tests pass**: 960 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Four focused adapter regressions pass; strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Real-adapter checks cover all three query families, read-only history, foreign/stale scope, database errors and reuse of the native worker's invalid-checkpoint rejection with no model request.
+
+Database-free frontend fixtures load activity through a fake adapter, preserve the old view on wrong-scope/type snapshots, propagate query failures without commands, and confirm workspace actions through a typed command sink. Competing imports still require explicit choice; immediate rejection retains captured intent; successful resubmission preserves exact session/branch/copy/head/files/choice and completion is emitted through fixture channels. No Store, worker thread, provider credentials or real files are used by these pure frontend tests.
+
+The full suite retains existing workspace/ownership/recovery behavior. This is the initial port and its first consumers, not a fully fake-backed TUI: session/history, Inbox/conversation, remaining commands/views and broader interaction/render cases are still tracked in [GL-038](69-chat-first-ui-boundary.md#injectable-application-port--first-consumers). No new scheduler, dependency framework, model inference or UI redesign.
+
 ## GL-038 first backend query slice
 
 **961 ordinary tests pass**: 956 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Three focused regressions pass: session/branch/current-step attempt-window scope and database-error propagation; metadata-only event lookup with fork cutoffs, foreign/unknown rejection and an oversized body; and activity grouping/navigation driven entirely by plain session/attempt/history snapshots without Store, SQLite, workers or providers.
