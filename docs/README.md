@@ -80,4 +80,4 @@ Files under [prompts](prompts/) are compiled runtime resources, not disposable p
 
 - [GL-037 UX/UI proposal](67-child-workspace-ux-plan.md) — semantic activity, Inbox, message bubbles, copying and focus cleanup; see the explicit partial-delivery status.
 
-- [Chat-first interaction and frontend/backend boundary](69-chat-first-ui-boundary.md) — GL-038 query-boundary delivery, injectable-port acceptance and the deferred GL-039 product direction; GL-037 is merged, GL-038 is in progress.
+- [Chat-first interaction and frontend/backend boundary](69-chat-first-ui-boundary.md) — GL-038 scoped queries, initial real/fake application port, remaining migration and deferred GL-039 product direction; GL-037 is merged, GL-038 is in progress.

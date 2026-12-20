@@ -1,0 +1,52 @@
+//! Deterministic test adapter: values and channel endpoints only, no Store.
+use super::*;
+use std::{cell::RefCell, collections::VecDeque, sync::mpsc};
+#[derive(Default)]
+pub(crate) struct FakeApplication {
+    pub queries: RefCell<Vec<(Target, Query)>>,
+    pub responses: RefCell<VecDeque<std::result::Result<Snapshot, String>>>,
+    pub commands: RefCell<Vec<Command>>,
+    pub submit_error: RefCell<Option<String>>,
+    pub workers: RefCell<Vec<FakeWorker>>,
+}
+pub(crate) struct FakeWorker {
+    pub finished: mpsc::Sender<std::result::Result<(), tui_actions::RunnerError>>,
+    _prompts: mpsc::Sender<crate::approval_prompt::ApprovalPrompt>,
+    _answers: mpsc::Receiver<crate::approval_prompt::ApprovalReply>,
+}
+impl Application for FakeApplication {
+    fn query(&self, target: &Target, query: Query) -> Result<Snapshot> {
+        self.queries.borrow_mut().push((target.clone(), query));
+        self.responses
+            .borrow_mut()
+            .pop_front()
+            .context("No fixture query response")?
+            .map_err(anyhow::Error::msg)
+    }
+    fn submit(&self, command: Command) -> Result<Runner> {
+        let Command::Workspace { target, .. } = &command;
+        let session_id = target.session.clone();
+        self.commands.borrow_mut().push(command);
+        if let Some(error) = self.submit_error.borrow().as_ref() {
+            bail!("{error}");
+        }
+        let (prompt_tx, prompts) = mpsc::channel();
+        let (finished_tx, finished) = mpsc::channel();
+        let (answers, answer_rx) = mpsc::channel();
+        self.workers.borrow_mut().push(FakeWorker {
+            finished: finished_tx,
+            _prompts: prompt_tx,
+            _answers: answer_rx,
+        });
+        Ok(Runner {
+            workspace_outcome: Some(Default::default()),
+            tool_rerun: false,
+            live: None,
+            cancel_retry: Some(Default::default()),
+            session_id: Some(session_id),
+            prompts,
+            finished,
+            answers,
+        })
+    }
+}

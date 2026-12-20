@@ -195,7 +195,14 @@ impl App {
             if !seen.insert(id.to_owned()) {
                 continue;
             }
-            let location = store.event_location(&s, event.0)?;
+            use crate::application::{Application, LiveApplication, Query, Target, Value};
+            let scope = Target::from(&s);
+            let (_, model) = LiveApplication::new(store)
+                .query(&scope, Query::EventLocation { event: event.0 })?
+                .unpack(&scope)?;
+            let Value::EventLocation(location) = model else {
+                bail!("Unexpected application event snapshot");
+            };
             if location.branch != s.active_branch {
                 continue;
             }
@@ -315,6 +322,57 @@ impl App {
             self.back_run_details(store);
         }
     }
+    pub(super) fn confirm_workspace(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
+        let s = self.session().cloned().context("No selected session")?;
+        if self.details.page != Some(details::Page::Workspaces)
+            || self.child_workspaces.scope.as_ref()
+                != Some(&(s.id.clone(), s.active_branch.clone()))
+        {
+            self.child_workspaces.pending = None;
+            bail!("Workspace view scope changed; reopen before acting");
+        }
+        if self.runner.is_some() || self.too_small() {
+            self.notice = "Wait for current work or enlarge the terminal before confirming.".into();
+            return Ok(());
+        }
+        let pending = self
+            .child_workspaces
+            .pending
+            .take()
+            .context("No workspace confirmation")?;
+        if pending.session != s.id || pending.branch != s.active_branch {
+            bail!("Workspace confirmation scope changed; nothing was applied");
+        }
+        if pending.conflicts && !pending.choose {
+            self.child_workspaces.pending = Some(pending);
+            self.notice = "Choose this copy with [o] before confirming competing proposals.".into();
+            return Ok(());
+        }
+        let mut work = pending.work.clone();
+        if let tui_actions::WorkspaceWork::Import { choose, .. } = &mut work {
+            *choose = pending.choose;
+        }
+        let command = crate::application::Command::Workspace {
+            target: crate::application::Target {
+                session: pending.session.clone(),
+                branch: pending.branch.clone(),
+            },
+            work,
+        };
+        match application.submit(command) {
+            Ok(runner) => self.runner = Some(runner),
+            Err(error) => {
+                self.child_workspaces.pending = Some(pending);
+                return Err(error);
+            }
+        }
+        self.notice="Updating private workspace/selected files. Import writes commit per file; k stops before the next file.".into();
+        Ok(())
+    }
+
     pub(super) fn workspace_action(
         &mut self,
         action: shell::Action,
@@ -431,36 +489,7 @@ impl App {
                 }
             }
             ConfirmWorkspace => {
-                if self.runner.is_some() || self.too_small() {
-                    self.notice =
-                        "Wait for current work or enlarge the terminal before confirming.".into();
-                    return Ok(());
-                }
-                let pending = self
-                    .child_workspaces
-                    .pending
-                    .take()
-                    .context("No workspace confirmation")?;
-                if pending.session != s.id || pending.branch != s.active_branch {
-                    bail!("Workspace confirmation scope changed; nothing was applied");
-                }
-                if pending.conflicts && !pending.choose {
-                    self.child_workspaces.pending = Some(pending);
-                    self.notice =
-                        "Choose this copy with [o] before confirming competing proposals.".into();
-                    return Ok(());
-                }
-                let mut work = pending.work;
-                if let tui_actions::WorkspaceWork::Import { choose, .. } = &mut work {
-                    *choose = pending.choose;
-                }
-                self.runner = Some(tui_actions::workspace_action(
-                    root.to_path_buf(),
-                    s.id,
-                    s.active_branch,
-                    work,
-                ));
-                self.notice="Updating private workspace/selected files. Import writes commit per file; k stops before the next file.".into();
+                self.confirm_workspace(&crate::application::LiveApplication::new(store))?
             }
             ContinueWorkspace => {
                 if self.runner.is_some() {

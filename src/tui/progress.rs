@@ -102,6 +102,24 @@ impl App {
             && !self.partial_history
             && !self.progress.groups.is_empty()
     }
+    pub(super) fn load_progress(
+        &mut self,
+        application: &dyn crate::application::Application,
+        session: &Session,
+        history: &[(i64, String, String, String)],
+    ) -> Result<()> {
+        use crate::application::{Query, Target, Value};
+        let target = Target::from(session);
+        let (_, value) = application
+            .query(&target, Query::Attempts)?
+            .unpack(&target)?;
+        let Value::Attempts(attempts) = value else {
+            bail!("Unexpected application activity snapshot");
+        };
+        self.rebuild_progress(session, &attempts, history);
+        Ok(())
+    }
+
     pub(super) fn rebuild_progress(
         &mut self,
         session: &Session,
@@ -624,6 +642,64 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn application_adapter_activity_accepts_fixtures_and_refuses_wrong_scope_without_retargeting() {
+        use crate::application::{fixture::FakeApplication, Query, Snapshot, Target, Value};
+        let session = Session {
+            id: "fixture".into(),
+            workflow: "review".into(),
+            goal: "Inspect".into(),
+            active_branch: "branch-a".into(),
+            current_step: "review".into(),
+            status: "running".into(),
+        };
+        let target = Target::from(&session);
+        let fake = FakeApplication::default();
+        let attempts = vec![crate::store::AttemptInfo {
+            id: "attempt".into(),
+            step: "review".into(),
+            definition_event: 1,
+            start_event: 2,
+            end_event: None,
+            status: "running".into(),
+        }];
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: target.clone(),
+            revision: (3, 4),
+            value: Value::Attempts(attempts),
+        }));
+        let history = vec![(2, "review".into(), "step.started".into(), String::new())];
+        let mut app = App::new(Some(&session.id));
+        app.load_progress(&fake, &session, &history).unwrap();
+        assert_eq!(app.progress.groups[0].attempt.as_deref(), Some("attempt"));
+        assert_eq!(fake.queries.borrow()[0], (target.clone(), Query::Attempts));
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: Target {
+                branch: "branch-b".into(),
+                ..target.clone()
+            },
+            revision: (3, 5),
+            value: Value::Attempts(vec![]),
+        }));
+        assert!(app.load_progress(&fake, &session, &history).is_err());
+        assert_eq!(app.progress.groups[0].attempt.as_deref(), Some("attempt"));
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: target.clone(),
+            revision: (3, 6),
+            value: Value::AttemptWindow(None),
+        }));
+        assert!(app.load_progress(&fake, &session, &history).is_err());
+        fake.responses
+            .borrow_mut()
+            .push_back(Err("fixture backend unavailable".into()));
+        assert!(app
+            .load_progress(&fake, &session, &history)
+            .unwrap_err()
+            .to_string()
+            .contains("unavailable"));
+        assert!(fake.commands.borrow().is_empty());
+    }
 
     #[test]
     fn query_snapshots_group_and_navigate_agents_without_a_database() {

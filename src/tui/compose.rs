@@ -54,12 +54,26 @@ impl App {
     ) -> Result<()> {
         let question = target.question.as_ref();
         let history = store.history(session)?;
-        let window = target
-            .attempt
-            .as_deref()
-            .map(|attempt| store.attempt_window(session, attempt))
-            .transpose()?
-            .flatten();
+        use crate::application::{Application, LiveApplication, Query, Target, Value};
+        let application = LiveApplication::new(store);
+        let scope = Target::from(session);
+        let window = if let Some(attempt) = &target.attempt {
+            let (_, value) = application
+                .query(
+                    &scope,
+                    Query::AttemptWindow {
+                        attempt: attempt.clone(),
+                        step: session.current_step.clone(),
+                    },
+                )?
+                .unpack(&scope)?;
+            let Value::AttemptWindow(window) = value else {
+                bail!("Unexpected application chat snapshot");
+            };
+            window
+        } else {
+            None
+        };
         let start = window.as_ref().map(|window| window.start_event);
         let next = window.as_ref().and_then(|window| window.next_start_event);
         let applied = history

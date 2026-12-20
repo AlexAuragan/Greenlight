@@ -525,3 +525,81 @@ async fn workspace_tui_untrusted_metadata_is_visible_and_discarded_imports_keep_
     assert!(app.details.text.contains("completed"));
     assert_eq!(app.child_workspaces.reader, Some(Reader::Status));
 }
+
+#[test]
+fn application_adapter_workspace_confirmation_keeps_exact_payload_and_can_reject_without_a_worker()
+{
+    use crate::application::{fixture::FakeApplication, Command};
+    let session = Session {
+        id: "fixture".into(),
+        workflow: "review".into(),
+        goal: "Inspect".into(),
+        active_branch: "branch-a".into(),
+        current_step: "review".into(),
+        status: "blocked".into(),
+    };
+    let mut app = App::new(Some(&session.id));
+    app.sessions = vec![session.clone()];
+    app.viewport = (120, 40);
+    app.details.page = Some(details::Page::Workspaces);
+    app.child_workspaces.scope = Some((session.id.clone(), session.active_branch.clone()));
+    app.child_workspaces.pending = Some(Pending {
+        session: session.id.clone(),
+        branch: session.active_branch.clone(),
+        text: "Review selected files".into(),
+        work: tui_actions::WorkspaceWork::Import {
+            workspace: "copy-a".into(),
+            head: "captured-head".into(),
+            files: vec!["src/a.rs".into()],
+            choose: false,
+        },
+        conflicts: true,
+        choose: false,
+    });
+    let fake = FakeApplication::default();
+    app.confirm_workspace(&fake).unwrap();
+    assert!(
+        fake.commands.borrow().is_empty(),
+        "Competing copies still need an explicit choice"
+    );
+    app.child_workspaces.pending.as_mut().unwrap().choose = true;
+    *fake.submit_error.borrow_mut() = Some("captured head is stale".into());
+    assert!(app.confirm_workspace(&fake).is_err());
+    assert!(app.runner.is_none());
+    assert_eq!(
+        app.child_workspaces.pending.as_ref().unwrap().branch,
+        "branch-a"
+    );
+    *fake.submit_error.borrow_mut() = None;
+    app.confirm_workspace(&fake).unwrap();
+    assert!(app.child_workspaces.pending.is_none());
+    let commands = fake.commands.borrow();
+    assert_eq!(commands.len(), 2);
+    for command in commands.iter() {
+        let Command::Workspace { target, work } = command;
+        assert_eq!(target.session, "fixture");
+        assert_eq!(target.branch, "branch-a");
+        let tui_actions::WorkspaceWork::Import {
+            workspace,
+            head,
+            files,
+            choose,
+        } = work
+        else {
+            panic!("Import payload")
+        };
+        assert_eq!(workspace, "copy-a");
+        assert_eq!(head, "captured-head");
+        assert_eq!(files, &["src/a.rs"]);
+        assert!(*choose);
+    }
+    fake.workers.borrow()[0].finished.send(Ok(())).unwrap();
+    assert!(app
+        .runner
+        .as_ref()
+        .unwrap()
+        .finished
+        .try_recv()
+        .unwrap()
+        .is_ok());
+}

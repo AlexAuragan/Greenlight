@@ -1,5 +1,13 @@
 # Code review
 
+## GL-038 initial application port
+
+One small `Application` trait exposes typed queries and commands. The live adapter resolves captured session/branch identity, returns owned read models with connection-local generation metadata and delegates workspace mutations to the original worker. It derives the command project from its Store. Native worker checks still close races after preflight; query generations are not permission or write-authority tokens. No second scheduler, raw SQL callback or generic arbitrary-function command is introduced.
+
+Activity, legacy-chat window and workspace-metadata consumers use this port. Workspace confirmation can submit through a fake command sink without Store/Engine, preserving exact import head/files/choice; immediate rejection keeps the captured confirmation rather than silently retargeting. The fixture retains worker channels and can emit completion deterministically, without spawning threads. A real-adapter regression confirms stale branches fail before dispatch and invalid captured child/checkpoint identity is still rejected by the existing worker with no model request.
+
+Scope is deliberately explicit: many TUI Store dependencies remain; the whole application is not yet fake-backed, other command families are not ported and no broader UI redesign is included. [Port contract and remaining acceptance](69-chat-first-ui-boundary.md#injectable-application-port--first-consumers).
+
 ## GL-038 first query boundary
 
 Production SQL in child chat, activity grouping and workspace rows now delegates to Store. Attempt-window lookup uses explicit session/branch/current-step scope and preserves the legacy exclusive next-same-step boundary, rather than incorrectly using end_event for late replies. Event metadata validates session lineage/fork cutoffs and does not materialize event bodies. Grouping reuses existing bounded lineage-aware attempts instead of a separate session-wide SQL scan. Database errors propagate instead of silently appearing as empty data.

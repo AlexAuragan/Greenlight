@@ -1,6 +1,6 @@
 # Chat-first interaction and frontend/backend separation
 
-Recorded 2026-12-12 from user feedback. This is the delivery contract for GL-038 and the product brief for GL-039, not a committed replacement layout. GL-037 was accepted and merged. The first GL-038 query slice is implemented on the current feature branch; the complete injectable boundary remains open.
+Recorded 2026-12-12 from user feedback. This is the delivery contract for GL-038 and the product brief for GL-039, not a committed replacement layout. GL-037 was accepted and merged. Scoped backend queries and the initial injectable application port with real/fake consumers are implemented on the current feature branch; complete frontend migration remains open.
 
 ## Product direction — GL-039
 
@@ -21,11 +21,11 @@ There is useful separation already, but it is not complete:
 | Area | Observed state | Follow-up |
 | --- | --- | --- |
 | Engine, continuation, parallel-review and Store modules | The checked authority modules do not import the TUI/Ratatui; CLI and TUI share execution rules | Preserve this direction and enforce the import boundary |
-| `src/tui_actions.rs` | Existing typed worker/approval transport delegates to Engine and guarded operations | Evolve/reuse it as the application adapter; avoid a competing scheduler |
-| `src/tui/compose.rs`, `src/tui/progress.rs` | Production SQL removed; scoped attempt windows come from Store, grouping consumes plain attempt snapshots | Feed the same data through the injectable application port |
+| `src/application.rs`, `src/tui_actions.rs` | Injectable query/command port delegates workspace commands to the original typed worker/approval transport | Migrate other domain command families without another scheduler |
+| `src/tui/compose.rs`, `src/tui/progress.rs` | Production SQL removed; scoped attempt windows come from Store, grouping consumes plain attempt snapshots | Port now serves these attempt queries; broader conversation/history snapshots remain |
 | `src/tui.rs` and action handlers | Frontend coordinates Store reads, workers and presentation state together | Make a small application boundary injectable instead of binding every UI test to a real Store/Engine |
 | `src/workspace_view.rs` | Ratatui width dependency removed; existing neutral Unicode width utility preserves layout calculations | Remaining shortcut/presentation labels should not define backend commands |
-| Existing TUI tests | Real-adapter coverage retained; activity grouping/navigation also has a plain-snapshot fixture that creates no Store or database | Add full fake-adapter scenarios and a command sink |
+| Existing TUI tests | Real-adapter coverage retained; activity grouping/navigation also has a plain-snapshot fixture that creates no Store or database | Expand fake-adapter interaction/render coverage and command assertions |
 
 This is a focused inspection, not proof that every module is already decoupled. Renaming files alone will not satisfy GL-038.
 
@@ -41,17 +41,35 @@ All three audited production SQL sites are out of the frontend. The remaining `.
 
 The legacy-chat fallback now explicitly requires the selected step as well as session/branch identity. Typed historical records keep their existing exact-attempt selection. A time window for legacy untyped records is a fallback, not proof of child run/stage identity; the future conversation port must retain typed identities and uncertainty. Query failures no longer silently become empty grouping/chat state. These are read boundaries; execution, permission, retry and worker transport rules are unchanged.
 
-`App::rebuild_progress` accepts Session, AttemptInfo records and history values. A deterministic fixture constructs those values directly, groups interleaved questioning/working agents, distinguishes response-format errors from tool failures, drills into a group, preserves reading scope across refresh and clears it on a branch change. It opens no database, starts no worker and uses no provider. This is a pure fixture for one view, not a completed injectable application adapter.
+`App::rebuild_progress` accepts Session, AttemptInfo records and history values. A deterministic fixture constructs those values directly, groups interleaved questioning/working agents, distinguishes response-format errors from tool failures, drills into a group, preserves reading scope across refresh and clears it on a branch change. It opens no database, starts no worker and uses no provider. This fixture isolates one view; the application port below adds injectable real/fake consumers, not a fully migrated frontend.
+
+## Injectable application port — first consumers
+
+`application::Application` has synchronous `query` and `submit` operations. `LiveApplication` binds an existing Store/project; `FakeApplication` supplies owned fixture values and records commands, holding channel endpoints for deterministic worker completion. There is no new HTTP service, scheduler or injection framework. The historical `tui_actions` module name remains, but its worker transport is toolkit-independent and is reused unchanged.
+
+| Surface | Current contract |
+| --- | --- |
+| `Target` | Captured session ID and active branch; the real adapter resolves fresh storage state and refuses a changed branch. Historical read families will need explicit contracts rather than silently changing this target. |
+| Query families | Bounded attempts, legacy attempt window (including captured step), and visible event metadata. Existing Store scope/lineage/resource/error rules remain authoritative. Queries do not start a worker or dispatch provider/tool work. |
+| `Snapshot` | Owned plain value plus target and connection-local read generation. Consumers check target and expected value family before consumption; activity loading retains the previous model on failure. The generation is not a durable revision, an atomic composite snapshot or a command grant. The existing whole-refresh generation remains captured before loading dependent views. |
+| Command family | Workspace prepare/bind/import/discard with original checkpoint, child, workspace, head, selected files, explicit choice and discard-stamp fields. Commands retain those values; they never replace them with a latest selection. |
+| Real command execution | Fresh branch preflight, then the original worker. The worker rechecks branch and native owner/checkpoint/head/stamp/permission rules after dispatch, closing the preflight race. The project root comes from the bound backend Store, not a frontend-supplied command path. |
+
+Activity loading, child-chat attempt windows and workspace event metadata use the real port. Activity loading also accepts the fake port directly. Workspace confirmation accepts either port: size/running-work/conflict-choice controls stay in presentation; submission goes through the backend. Immediate submission rejection retains the frozen confirmation for inspection; it does not start a worker, retarget or retry automatically. An asynchronous worker failure still follows the existing outcome path.
+
+Pure fixtures verify activity reads emit no commands, wrong-scope/type snapshots leave the prior view intact, backend query errors propagate, competing copies require explicit choice, and emitted workspace commands retain exact copy/head/files/branch. Fake channels report completion without a thread or database. Real-adapter tests exercise all three query families, foreign/stale scope, storage errors, unchanged read history and the original worker's invalid-checkpoint rejection without model dispatch.
+
+The full TUI still constructs real adapters at these migrated call sites and calls Store elsewhere. This is not yet a whole-application fake frontend. Remaining snapshot consumers, command families, presentation labels and the broader interaction/render scenarios below are required before GL-038 closes.
 
 ### Remaining GL-038 delivery
 
 - [x] Move audited production SQL into guarded backend queries; consume plain attempt records in activity grouping.
 - [x] Remove Ratatui from the shared workspace projection's width calculations using the existing neutral Unicode utility.
-- [ ] Introduce the reusable injectable application query/command port, evolving the existing `tui_actions` transport. Own session/branch/revision and captured command targets at the boundary; reuse Store/Engine guards instead of another scheduler or one wrapper per button.
+- [x] Introduce the reusable injectable application query/command port with scoped read snapshots, workspace commands and first real/fake consumers, reusing existing worker/native guards.
 - [ ] Feed session/workspace, conversation/Inbox and request/review views through owned snapshots; finish separating backend facts from presentation labels/formatting. The TUI still calls Store directly in many places today.
-- [ ] Add a deterministic fake adapter plus typed command sink for the interaction scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
+- [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is the injectable port and its first real/fake consumers. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is migrating session/history and Inbox/conversation read models into the same port, preserving partial-history/limit behavior and exact request identities. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 
