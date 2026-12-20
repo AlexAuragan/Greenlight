@@ -11,7 +11,7 @@ pub(super) struct Questions {
 impl App {
     pub(super) fn refresh_question_notifications(
         &mut self,
-        store: &Store,
+        application: &dyn crate::application::Application,
         session: &Session,
         generation: (String, String, (u64, i64)),
     ) {
@@ -36,27 +36,25 @@ impl App {
             generation: Some(generation),
             ..Default::default()
         };
-        match store.reviewer_snapshot(session) {
+        use crate::application::{Query, Target, Value};
+        let target = Target::from(session);
+        let result = application
+            .query(&target, Query::Reviewers)
+            .and_then(|snapshot| snapshot.unpack(&target))
+            .and_then(|(_, value)| {
+                let Value::Reviewers(reviewers) = value else {
+                    bail!("Unexpected application question snapshot");
+                };
+                Ok(reviewers)
+            });
+        match result {
             Ok(Some(snapshot)) if snapshot.current => {
-                for (index, job) in snapshot.jobs().iter().enumerate() {
-                    if snapshot
-                        .states
-                        .get(index)
-                        .is_none_or(|state| state != "Waiting for your reply")
-                    {
-                        continue;
-                    }
-                    if let Some(question) =
-                        job.agent.as_ref().and_then(|state| state.question.clone())
-                    {
-                        self.questions.pending.push(compose::ReviewerTarget {
-                            checkpoint: snapshot.checkpoint.id.clone(),
-                            job: job.id.clone(),
-                            attempt: snapshot.checkpoint.attempt.clone(),
-                            question: Some(question),
-                        });
-                    }
-                }
+                self.questions.pending = snapshot
+                    .jobs
+                    .into_iter()
+                    .filter(|job| job.target.question.is_some())
+                    .map(|job| job.target)
+                    .collect();
                 if let Some(target) = self.questions.pending.iter().find(|target| {
                     target
                         .question

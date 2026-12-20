@@ -393,6 +393,51 @@ impl App {
                 .is_none_or(|s| self.session().is_none_or(|selected| selected.id != s.id))
         })
     }
+    pub(super) fn load_session_catalog(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) {
+        match application.sessions() {
+            Ok(catalog) => {
+                self.sessions = catalog.sessions;
+                self.session_activity = catalog.activity;
+                self.navigation.error = None;
+            }
+            Err(error) => {
+                self.sessions.clear();
+                self.session_activity.clear();
+                self.navigation.error = Some(format!("Session discovery unavailable: {error:#}"));
+            }
+        }
+    }
+    pub(super) fn read_history(
+        application: &dyn crate::application::Application,
+        session: &Session,
+    ) -> Result<crate::application::HistoryView> {
+        use crate::application::{Query, Target, Value};
+        let target = Target::from(session);
+        let (_, value) = application
+            .query(&target, Query::History)?
+            .unpack(&target)?;
+        let Value::History(history) = value else {
+            bail!("Unexpected application history snapshot");
+        };
+        Ok(history)
+    }
+    pub(super) fn read_workspace(
+        application: &dyn crate::application::Application,
+        session: &Session,
+    ) -> Result<crate::workspace_view::SessionWorkspace> {
+        use crate::application::{Query, Target, Value};
+        let target = Target::from(session);
+        let (_, value) = application
+            .query(&target, Query::Workspace)?
+            .unpack(&target)?;
+        let Value::Workspace(workspace) = value else {
+            bail!("Unexpected application workspace snapshot");
+        };
+        Ok(*workspace)
+    }
     fn refresh(&mut self, store: &Store) -> Result<()> {
         self.shell.mcp_pending = store.has_pending_mcp()?;
         self.project = match store.project_status() {
@@ -421,21 +466,7 @@ impl App {
         let old_artifact = self.artifact().map(|a| a.name.clone());
         let following_tail = self.follow_activity;
 
-        match store
-            .list()
-            .and_then(|sessions| Ok((sessions, store.session_activity()?)))
-        {
-            Ok((sessions, activity)) => {
-                self.sessions = sessions;
-                self.session_activity = activity;
-                self.navigation.error = None;
-            }
-            Err(error) => {
-                self.sessions.clear();
-                self.session_activity.clear();
-                self.navigation.error = Some(format!("Session discovery unavailable: {error:#}"));
-            }
-        }
+        self.load_session_catalog(&crate::application::LiveApplication::new(store));
         self.navigation.load_error = None;
         self.session_total = self.sessions.len();
         crate::session_picker::filter_and_sort(&mut self.sessions, "", &self.session_activity);
@@ -508,59 +539,61 @@ impl App {
             // Capture before loading history or derived views. A commit during
             // this refresh must invalidate the next one, not tag old rows as new.
             let revision = preview_generation.2;
-            self.refresh_question_notifications(store, &session, preview_generation.clone());
+            self.refresh_question_notifications(
+                &crate::application::LiveApplication::new(store),
+                &session,
+                preview_generation.clone(),
+            );
             if self.partial_history && self.preview_generation.as_ref() == Some(&preview_generation)
             {
                 self.load_selected_artifact(store);
                 return Ok(());
             }
-            let history = match store.history(&session) {
-                Ok(h) => h,
-                Err(e) => {
-                    if e.downcast_ref::<crate::resource_limits::Exceeded>()
-                        .is_some()
-                    {
-                        self.exact_event = None;
-                        self.partial_history = true;
-                        self.preview_generation = Some(preview_generation);
-                        self.notice = format!("{e:#} Showing recent previews only.");
-                        self.workspace = None;
-                        self.workspace_session = Some(session.id.clone());
-                        self.blocker_card = false;
-                        self.attention = None;
-                        self.workspace_error = Some(self.notice.clone());
-                        self.result_open = false;
-                        self.details.close();
-                        self.artifact_browser = None;
-                        self.context_detail = None;
-                        self.activity_cards = crate::activity_cards::Projection::default();
-                        self.activity_generation = None;
-                        self.activity_rows = store
-                            .history_previews(&session)?
-                            .into_iter()
-                            .map(|(id, step, kind, data)| {
-                                std::sync::Arc::new(EventRow {
-                                    id,
-                                    step,
-                                    kind,
-                                    data,
-                                })
+            let history = match Self::read_history(
+                &crate::application::LiveApplication::new(store),
+                &session,
+            ) {
+                Ok(crate::application::HistoryView::Complete(history)) => history,
+                Ok(crate::application::HistoryView::Preview { events, reason }) => {
+                    self.exact_event = None;
+                    self.partial_history = true;
+                    self.preview_generation = Some(preview_generation);
+                    self.notice = format!("{reason} Showing recent previews only.");
+                    self.workspace = None;
+                    self.workspace_session = Some(session.id.clone());
+                    self.blocker_card = false;
+                    self.attention = None;
+                    self.workspace_error = Some(self.notice.clone());
+                    self.result_open = false;
+                    self.details.close();
+                    self.artifact_browser = None;
+                    self.context_detail = None;
+                    self.activity_cards = crate::activity_cards::Projection::default();
+                    self.activity_generation = None;
+                    self.activity_rows = events
+                        .into_iter()
+                        .map(|(id, step, kind, data)| {
+                            std::sync::Arc::new(EventRow {
+                                id,
+                                step,
+                                kind,
+                                data,
                             })
-                            .collect();
-                        self.filter_activity();
-                        self.event_index =
-                            self.event_index.min(self.events.len().saturating_sub(1));
-                        self.artifacts = store.artifact_metadata(&session, "session")?;
-                        self.artifact_index = self
-                            .artifact_index
-                            .min(self.artifacts.len().saturating_sub(1));
-                        self.load_selected_artifact(store);
-                        self.usage_line =
-                            "Full history exceeds budget · recent previews only".into();
-                        self.details.report = None;
-                        self.edits = edits::Edits::default();
-                        return Ok(());
-                    }
+                        })
+                        .collect();
+                    self.filter_activity();
+                    self.event_index = self.event_index.min(self.events.len().saturating_sub(1));
+                    self.artifacts = store.artifact_metadata(&session, "session")?;
+                    self.artifact_index = self
+                        .artifact_index
+                        .min(self.artifacts.len().saturating_sub(1));
+                    self.load_selected_artifact(store);
+                    self.usage_line = "Full history exceeds budget · recent previews only".into();
+                    self.details.report = None;
+                    self.edits = edits::Edits::default();
+                    return Ok(());
+                }
+                Err(e) => {
                     self.navigation.load_error =
                         Some(format!("Opened session history unavailable: {e:#}"));
                     self.clear_diagnostic();
@@ -610,7 +643,7 @@ impl App {
                 .runner
                 .as_ref()
                 .is_some_and(|r| r.session_id.as_deref() == Some(session.id.as_str()));
-            match crate::workspace_view::SessionWorkspace::load(store, &session, &history) {
+            match Self::read_workspace(&crate::application::LiveApplication::new(store), &session) {
                 Ok(workspace) => {
                     let new_blocker = workspace.blocker.as_ref().map(|b| b.event_id);
                     if session_changed

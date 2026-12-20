@@ -1,6 +1,6 @@
 # Chat-first interaction and frontend/backend separation
 
-Recorded 2026-12-12 from user feedback. This is the delivery contract for GL-038 and the product brief for GL-039, not a committed replacement layout. GL-037 was accepted and merged. Scoped backend queries and the initial injectable application port with real/fake consumers are implemented on the current feature branch; complete frontend migration remains open.
+Recorded 2026-12-12 from user feedback. This is the delivery contract for GL-038 and the product brief for GL-039, not a committed replacement layout. GL-037 was accepted and merged. Scoped backend queries and the injectable application port with session/history, Inbox and child-chat read models are implemented on the current feature branch; complete frontend migration remains open.
 
 ## Product direction — GL-039
 
@@ -22,7 +22,7 @@ There is useful separation already, but it is not complete:
 | --- | --- | --- |
 | Engine, continuation, parallel-review and Store modules | The checked authority modules do not import the TUI/Ratatui; CLI and TUI share execution rules | Preserve this direction and enforce the import boundary |
 | `src/application.rs`, `src/tui_actions.rs` | Injectable query/command port delegates workspace commands to the original typed worker/approval transport | Migrate other domain command families without another scheduler |
-| `src/tui/compose.rs`, `src/tui/progress.rs` | Production SQL removed; scoped attempt windows come from Store, grouping consumes plain attempt snapshots | Port now serves these attempt queries; broader conversation/history snapshots remain |
+| `src/tui/compose.rs`, `src/tui/progress.rs`, `src/tui/inbox.rs` | Session/history, request overviews and child-chat records come through the application port; grouping consumes plain snapshots | Remaining opening/decision handlers and inspector snapshots still need migration |
 | `src/tui.rs` and action handlers | Frontend coordinates Store reads, workers and presentation state together | Make a small application boundary injectable instead of binding every UI test to a real Store/Engine |
 | `src/workspace_view.rs` | Ratatui width dependency removed; existing neutral Unicode width utility preserves layout calculations | Remaining shortcut/presentation labels should not define backend commands |
 | Existing TUI tests | Real-adapter coverage retained; activity grouping/navigation also has a plain-snapshot fixture that creates no Store or database | Expand fake-adapter interaction/render coverage and command assertions |
@@ -45,31 +45,44 @@ The legacy-chat fallback now explicitly requires the selected step as well as se
 
 ## Injectable application port — first consumers
 
-`application::Application` has synchronous `query` and `submit` operations. `LiveApplication` binds an existing Store/project; `FakeApplication` supplies owned fixture values and records commands, holding channel endpoints for deterministic worker completion. There is no new HTTP service, scheduler or injection framework. The historical `tui_actions` module name remains, but its worker transport is toolkit-independent and is reused unchanged.
+`application::Application` has synchronous scoped `query` and `submit` operations plus project-bound `sessions` and `generation` reads; project discovery does not invent a session/branch target. `LiveApplication` binds an existing Store/project; `FakeApplication` supplies owned fixture values and records commands, holding channel endpoints for deterministic worker completion. There is no new HTTP service, scheduler or injection framework. The historical `tui_actions` module name remains, but its worker transport is toolkit-independent and is reused unchanged.
 
 | Surface | Current contract |
 | --- | --- |
 | `Target` | Captured session ID and active branch; the real adapter resolves fresh storage state and refuses a changed branch. Historical read families will need explicit contracts rather than silently changing this target. |
-| Query families | Bounded attempts, legacy attempt window (including captured step), and visible event metadata. Existing Store scope/lineage/resource/error rules remain authoritative. Queries do not start a worker or dispatch provider/tool work. |
+| Query families | Bounded attempts and event metadata, full/preview history, execution/workspace projections, current reviewer overview and captured child conversation. Legacy attempt windows are now internal to conversation projection, so the redundant public window query was removed. Existing Store scope/lineage/resource/error rules remain authoritative. Queries do not start a worker or dispatch provider/tool work. |
 | `Snapshot` | Owned plain value plus target and connection-local read generation. Consumers check target and expected value family before consumption; activity loading retains the previous model on failure. The generation is not a durable revision, an atomic composite snapshot or a command grant. The existing whole-refresh generation remains captured before loading dependent views. |
 | Command family | Workspace prepare/bind/import/discard with original checkpoint, child, workspace, head, selected files, explicit choice and discard-stamp fields. Commands retain those values; they never replace them with a latest selection. |
 | Real command execution | Fresh branch preflight, then the original worker. The worker rechecks branch and native owner/checkpoint/head/stamp/permission rules after dispatch, closing the preflight race. The project root comes from the bound backend Store, not a frontend-supplied command path. |
 
-Activity loading, child-chat attempt windows and workspace event metadata use the real port. Activity loading also accepts the fake port directly. Workspace confirmation accepts either port: size/running-work/conflict-choice controls stay in presentation; submission goes through the backend. Immediate submission rejection retains the frozen confirmation for inspection; it does not start a worker, retarget or retry automatically. An asynchronous worker failure still follows the existing outcome path.
+Activity loading, session discovery, full/preview history, Inbox/request overviews, child conversations and workspace projections use the real port. Activity loading also accepts the fake port directly. Workspace confirmation accepts either port: size/running-work/conflict-choice controls stay in presentation; submission goes through the backend. Immediate submission rejection retains the frozen confirmation for inspection; it does not start a worker, retarget or retry automatically. An asynchronous worker failure still follows the existing outcome path.
 
-Pure fixtures verify activity reads emit no commands, wrong-scope/type snapshots leave the prior view intact, backend query errors propagate, competing copies require explicit choice, and emitted workspace commands retain exact copy/head/files/branch. Fake channels report completion without a thread or database. Real-adapter tests exercise all three query families, foreign/stale scope, storage errors, unchanged read history and the original worker's invalid-checkpoint rejection without model dispatch.
+Pure fixtures verify activity reads emit no commands, wrong-scope/type snapshots leave the prior view intact, backend query errors propagate, competing copies require explicit choice, and emitted workspace commands retain exact copy/head/files/branch. Fake channels report completion without a thread or database. Real-adapter tests exercise scoped reads, foreign/stale scope, storage errors, unchanged read history and the original worker's invalid-checkpoint rejection without model dispatch.
 
-The full TUI still constructs real adapters at these migrated call sites and calls Store elsewhere. This is not yet a whole-application fake frontend. Remaining snapshot consumers, command families, presentation labels and the broader interaction/render scenarios below are required before GL-038 closes.
+The full TUI still constructs real adapters at these migrated call sites and calls Store for remaining inspections, command opening/revalidation and project/configuration metadata. This is not yet a whole-application fake frontend. Remaining snapshot consumers, command families, presentation labels and the broader interaction/render scenarios below are required before GL-038 closes.
+
+## Session, history and request read-model delivery
+
+The project catalog returns owned sessions/activity metadata; sorting, selection and discovery-error presentation stay in the frontend. `HistoryView` distinguishes complete history, explicitly bounded previews with their limit reason, and ordinary query failure. Only native typed resource-limit failures produce previews. Preview construction uses the original backend limits and exact-body access remains guarded. Inbox discovery treats incomplete history as request availability unknown, not an empty/complete request list.
+
+Current reviewer overviews contain agent/checkpoint/attempt/question identities, recorded status, report presence and input-needed flags; they expose no executable continuation frame. Backend projection owns current-question and paused-child classification. The normal question banner and Inbox loader consume the same facts. Local live approval channels remain with the owning frontend; remote-owner decisions remain explicitly unavailable. Manager clarification presentation still reduces recorded history and is a remaining projection cleanup.
+
+Child-chat queries validate the current group, attempt and agent, then return neutral typed entries with source event IDs: questions, human messages with delivery state, tool requests/results, response-format errors and recorded visible model responses. Backend selection retains typed attempt identities and the documented legacy time-window fallback. Code fences, bubble labels, colors and the existing nine-message/64-KiB preview behavior stay in presentation; no model-authored text becomes execution authority.
+
+Question replies retain attempt/agent/question identity across unrelated sibling checkpoint progress, matching native reply validation. Guidance stays pinned to its captured checkpoint. Changed question IDs, completed jobs, foreign attempts and changed branch/group state fail without retargeting. The returned question text comes from saved backend state, not caller-provided text. Reading adds no model/tool request or answer event.
+
+Fake-backed fixtures now load and render an Inbox with two waiting agents at narrow/wide sizes, preserve drafts across query failures, show unknown availability for incomplete history, and render child-chat delivery/failure/question entries without a Store or worker. Wrong-question data leaves the previous conversation intact. Real-adapter tests exercise history budget previews versus corruption, filtering of foreign-attempt evidence, stable questions across checkpoint progress and guidance/stale-question refusal. Existing opening/decision guards remain native and are not bypassed by these read models.
 
 ### Remaining GL-038 delivery
 
 - [x] Move audited production SQL into guarded backend queries; consume plain attempt records in activity grouping.
 - [x] Remove Ratatui from the shared workspace projection's width calculations using the existing neutral Unicode utility.
 - [x] Introduce the reusable injectable application query/command port with scoped read snapshots, workspace commands and first real/fake consumers, reusing existing worker/native guards.
-- [ ] Feed session/workspace, conversation/Inbox and request/review views through owned snapshots; finish separating backend facts from presentation labels/formatting. The TUI still calls Store directly in many places today.
+- [x] Feed project session discovery, full/preview history, workspace state, current reviewer/Inbox and child-chat loading through owned read models, with fake-backed Inbox rendering and captured question identities.
+- [ ] Migrate remaining inspection/opening/decision paths and command families; finish separating backend facts from presentation labels and inject the application at the whole-frontend entry point. The TUI still calls Store in these paths today.
 - [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is migrating session/history and Inbox/conversation read models into the same port, preserving partial-history/limit behavior and exact request identities. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is remaining request/reviewer/artifact/edit inspections and command families, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 

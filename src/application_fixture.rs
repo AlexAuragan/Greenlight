@@ -3,6 +3,8 @@ use super::*;
 use std::{cell::RefCell, collections::VecDeque, sync::mpsc};
 #[derive(Default)]
 pub(crate) struct FakeApplication {
+    pub generation: std::cell::Cell<(u64, i64)>,
+    pub catalogs: RefCell<VecDeque<std::result::Result<SessionCatalog, String>>>,
     pub queries: RefCell<Vec<(Target, Query)>>,
     pub responses: RefCell<VecDeque<std::result::Result<Snapshot, String>>>,
     pub commands: RefCell<Vec<Command>>,
@@ -15,6 +17,16 @@ pub(crate) struct FakeWorker {
     _answers: mpsc::Receiver<crate::approval_prompt::ApprovalReply>,
 }
 impl Application for FakeApplication {
+    fn generation(&self) -> Result<(u64, i64)> {
+        Ok(self.generation.get())
+    }
+    fn sessions(&self) -> Result<SessionCatalog> {
+        self.catalogs
+            .borrow_mut()
+            .pop_front()
+            .context("No fixture session catalog")?
+            .map_err(anyhow::Error::msg)
+    }
     fn query(&self, target: &Target, query: Query) -> Result<Snapshot> {
         self.queries.borrow_mut().push((target.clone(), query));
         self.responses

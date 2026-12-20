@@ -59,6 +59,13 @@ impl Inbox {
 }
 impl App {
     pub(super) fn refresh_inbox(&mut self, store: &Store, force: bool) -> Result<()> {
+        self.load_inbox(&crate::application::LiveApplication::new(store), force)
+    }
+    pub(super) fn load_inbox(
+        &mut self,
+        application: &dyn crate::application::Application,
+        force: bool,
+    ) -> Result<()> {
         let session = self.session().cloned();
         let live = self
             .approval
@@ -69,7 +76,7 @@ impl App {
             .collect::<Vec<_>>();
         let key = format!(
             "{:?}:{:?}:{}:{:?}",
-            store.data_revision()?,
+            application.generation()?,
             session.as_ref().map(|s| (&s.id, &s.active_branch)),
             self.inbox.project,
             live.iter().map(|p| p.request_id).collect::<Vec<_>>()
@@ -80,7 +87,7 @@ impl App {
         let previous = self.inbox.selected.clone();
         let mut rows = Vec::new();
         let mut sessions = if self.inbox.project {
-            store.list()?
+            application.sessions()?.sessions
         } else {
             session.into_iter().collect()
         };
@@ -101,13 +108,33 @@ impl App {
                     target,
                 })
             };
-            if store.execution_state(&s.id)? == crate::session_execution::ExecutionState::Live
-                && self.runner.as_ref().and_then(|r| r.session_id.as_deref()) != Some(s.id.as_str())
+            let scope = crate::application::Target::from(&s);
+            let (_, execution) = application
+                .query(&scope, crate::application::Query::ExecutionState)?
+                .unpack(&scope)?;
+            let crate::application::Value::ExecutionState(execution) = execution else {
+                bail!("Unexpected application execution snapshot");
+            };
+            if execution == crate::session_execution::ExecutionState::Live
+                && self
+                    .runner
+                    .as_ref()
+                    .and_then(|runner| runner.session_id.as_deref())
+                    != Some(s.id.as_str())
             {
                 add("remote-decisions".into(),"Another process owns live decisions".into(),"Saved requests appear below. Live tool permissions belong to the owning TUI/CLI and cannot be reconstructed here; their count is unknown.".into(),Target::Unavailable);
             }
-            let history = match store.history(&s) {
-                Ok(history) => history,
+            let history = match Self::read_history(application, &s) {
+                Ok(crate::application::HistoryView::Complete(history)) => history,
+                Ok(crate::application::HistoryView::Preview { reason, .. }) => {
+                    add(
+                        "unavailable".into(),
+                        "Requests unavailable".into(),
+                        reason,
+                        Target::Unavailable,
+                    );
+                    continue;
+                }
                 Err(error) => {
                     add(
                         "unavailable".into(),
@@ -143,51 +170,50 @@ impl App {
                 );
             }
             let mut child_waits = false;
-            match store.reviewer_snapshot(&s) {
+            use crate::application::{Query, Target as Scope, Value};
+            let scope = Scope::from(&s);
+            let reviewers = application
+                .query(&scope, Query::Reviewers)
+                .and_then(|snapshot| snapshot.unpack(&scope))
+                .and_then(|(_, value)| {
+                    let Value::Reviewers(reviewers) = value else {
+                        bail!("Unexpected application Inbox reviewer snapshot");
+                    };
+                    Ok(reviewers)
+                });
+            match reviewers {
                 Ok(Some(snapshot)) if snapshot.current => {
-                    child_waits = snapshot.jobs().iter().any(|job| job.report.is_none());
-                    for (index, job) in snapshot.jobs().iter().enumerate() {
-                        let state = &snapshot.states[index];
+                    child_waits = snapshot.jobs.iter().any(|job| !job.report_saved);
+                    for job in &snapshot.jobs {
+                        let state = &job.status;
                         let live_child = prompts.iter().any(|p| {
                             p.origin.as_ref().and_then(|o| o.child.as_deref())
-                                == Some(job.id.as_str())
+                                == Some(job.target.job.as_str())
                         });
-                        if let Some(q) = job
-                            .agent
-                            .as_ref()
-                            .and_then(|a| a.question.as_ref())
-                            .filter(|_| state == "Waiting for your reply")
-                        {
+                        if let Some(q) = job.target.question.as_ref() {
                             add(
                                 q.id.clone(),
-                                format!("{} agent · answer needed", job.id),
+                                format!("{} agent · answer needed", job.target.job),
                                 q.text.clone(),
                                 Target::Question {
-                                    child: job.id.clone(),
-                                    attempt: snapshot.checkpoint.attempt.clone(),
+                                    child: job.target.job.clone(),
+                                    attempt: job.target.attempt.clone(),
                                     question: q.id.clone(),
                                 },
                             );
-                        } else if job.report.is_none()
-                            && !live_child
-                            && (state.contains("Human")
-                                || state.starts_with("Reply saved")
-                                || state.starts_with("Paused")
-                                || state.starts_with("Stopped")
-                                || state.starts_with("Unfinished"))
-                        {
+                        } else if !job.report_saved && !live_child && job.needs_input {
                             add(
-                                format!("child:{}:{}", snapshot.checkpoint.id, job.id),
-                                format!("{} agent · {state}", job.id),
-                                snapshot.errors[index].clone().unwrap_or_else(|| {
+                                format!("child:{}:{}", job.target.checkpoint, job.target.job),
+                                format!("{} agent · {state}", job.target.job),
+                                job.error.clone().unwrap_or_else(|| {
                                     format!(
                                         "{} agent · {state} · Enter opens its conversation",
-                                        job.id
+                                        job.target.job
                                     )
                                 }),
                                 Target::Child {
-                                    child: job.id.clone(),
-                                    attempt: snapshot.checkpoint.attempt.clone(),
+                                    child: job.target.job.clone(),
+                                    attempt: job.target.attempt.clone(),
                                 },
                             );
                         }
@@ -228,9 +254,7 @@ impl App {
                     }
                 }
             }
-            if let Ok(workspace) =
-                crate::workspace_view::SessionWorkspace::load(store, &s, &history)
-            {
+            if let Ok(workspace) = Self::read_workspace(application, &s) {
                 if let Some(state) = attention::project(&s, &workspace, &history, false, &[]) {
                     if !(child_waits && state.kind == attention::Kind::Blocked)
                         && state.kind != attention::Kind::ChildInput

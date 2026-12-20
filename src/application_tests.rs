@@ -24,18 +24,6 @@ fn application_adapter_queries_are_scoped_read_only_and_keep_storage_errors() {
     };
     assert_eq!(attempts[0].id, attempt);
     let (_, value) = backend
-        .query(
-            &target,
-            Query::AttemptWindow {
-                attempt,
-                step: "review".into(),
-            },
-        )
-        .unwrap()
-        .unpack(&target)
-        .unwrap();
-    assert!(matches!(value, Value::AttemptWindow(Some(_))));
-    let (_, value) = backend
         .query(&target, Query::EventLocation { event })
         .unwrap()
         .unpack(&target)
@@ -51,15 +39,6 @@ fn application_adapter_queries_are_scoped_read_only_and_keep_storage_errors() {
             &target,
             Query::EventLocation {
                 event: foreign_event
-            }
-        )
-        .is_err());
-    assert!(backend
-        .query(
-            &target,
-            Query::AttemptWindow {
-                attempt: "unknown".into(),
-                step: "different".into()
             }
         )
         .is_err());
@@ -113,4 +92,154 @@ fn application_adapter_commands_refuse_stale_branches_and_reuse_guarded_worker()
             event.2.as_str(),
             "model.request" | "parallel.child-workspace-prepared"
         )));
+}
+
+#[test]
+fn application_reads_catalog_and_history_preserve_preview_limits_and_real_errors() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = Store::open(root.path()).unwrap();
+    let session = store.create("demo", "goal", "review").unwrap();
+    let event = store
+        .event(
+            &session,
+            None,
+            "user.message",
+            &"retained evidence ".repeat(100),
+        )
+        .unwrap();
+    let target = Target::from(&session);
+    let catalog = LiveApplication::new(&store).sessions().unwrap();
+    assert_eq!(catalog.sessions[0].id, session.id);
+    assert_eq!(catalog.activity[&session.id].0, event);
+    store.limits.blob_bytes = 16;
+    let (_, value) = LiveApplication::new(&store)
+        .query(&target, Query::History)
+        .unwrap()
+        .unpack(&target)
+        .unwrap();
+    let Value::History(HistoryView::Preview { events, reason }) = value else {
+        panic!("bounded preview")
+    };
+    assert!(events
+        .iter()
+        .any(|entry| entry.0 == event && entry.3.contains("exceeds")));
+    assert!(!reason.is_empty());
+    assert!(
+        store.event_body(&session, event).is_err(),
+        "Preview does not relax exact-body limits"
+    );
+    store.limits.blob_bytes = 1024 * 1024;
+    assert!(matches!(
+        LiveApplication::new(&store)
+            .query(&target, Query::History)
+            .unwrap()
+            .value,
+        Value::History(HistoryView::Complete(_))
+    ));
+    store
+        .db
+        .execute("UPDATE events SET data=x'ff' WHERE id=?1", [event])
+        .unwrap();
+    assert!(
+        LiveApplication::new(&store)
+            .query(&target, Query::History)
+            .is_err(),
+        "Storage corruption is not an incomplete preview or empty history"
+    );
+}
+
+#[tokio::test]
+async fn application_reads_child_requests_keep_question_identity_and_filter_recorded_evidence() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("greenlight.yaml"),
+        "provider: {model: fixture, auth: none, base_url: 'http://127.0.0.1:9/v1', pricing_discovery: false}\n",
+    )
+    .unwrap();
+    let folder = root.path().join("workflows/demo");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("workflow.yaml"),
+        "id: demo\ntitle: Review\nstart: review\nsteps: [review]\n",
+    )
+    .unwrap();
+    std::fs::write(folder.join("review.md"),"---\nid: review\nkind: parallel_review\ntools: []\nverification: {type: none}\nreview:\n  tasks:\n    - id: correctness\n      prompt: Check correctness\n      output: correctness.md\n      agent: {tools: [read]}\n    - id: safety\n      prompt: Check safety\n      output: safety.md\n      agent: {tools: [read]}\n---\nReview\n").unwrap();
+    let mut engine = crate::engine::Engine::open(root.path()).unwrap();
+    let script = std::sync::Arc::new(std::sync::Mutex::new(crate::provider::Script {
+        responder: Some(|_| Ok("action: ask_user\ninput: Please supply evidence".into())),
+        ..Default::default()
+    }));
+    engine.provider.script = Some(script.clone());
+    let session = engine.store.create("demo", "review", "review").unwrap();
+    engine.run(&session.id, None, None).await.unwrap();
+    let session = engine.store.session(&session.id).unwrap();
+    let scope = Target::from(&session);
+    let backend = LiveApplication::new(&engine.store);
+    let Value::Reviewers(Some(reviewers)) = backend.query(&scope, Query::Reviewers).unwrap().value
+    else {
+        panic!("reviewers")
+    };
+    assert!(reviewers.current);
+    assert_eq!(reviewers.jobs.len(), 2);
+    let target = reviewers.jobs[0].target.clone();
+    assert!(target.question.is_some());
+    let before_requests = script.lock().unwrap().requests.len();
+    for (attempt, text) in [
+        (target.attempt.clone(), "read failed: recorded failure"),
+        (Some("foreign-attempt".into()), "foreign output"),
+    ] {
+        engine
+            .store
+            .event(
+                &session,
+                Some("review"),
+                "parallel.child-turn",
+                &serde_json::json!({"job":target.job,"attempt":attempt,"result":text}).to_string(),
+            )
+            .unwrap();
+    }
+    let request = ConversationTarget::from(&target);
+    let Value::ChildConversation(chat) = backend
+        .query(&scope, Query::ChildConversation(request.clone()))
+        .unwrap()
+        .value
+    else {
+        panic!("conversation")
+    };
+    assert!(chat.entries.iter().any(|(_,entry)|matches!(entry,ChatEntry::ToolResult {text,failed:true} if text.contains("recorded failure"))));
+    assert!(!chat.entries.iter().any(|(_,entry)|matches!(entry,ChatEntry::ToolResult {text,..} if text.contains("foreign output"))));
+    let mut checkpoint = engine
+        .store
+        .pending_continuation(&session, false)
+        .unwrap()
+        .unwrap();
+    checkpoint.id = uuid::Uuid::new_v4().to_string();
+    engine
+        .store
+        .save_continuation(&session, &checkpoint)
+        .unwrap();
+    assert!(
+        backend
+            .query(&scope, Query::ChildConversation(request.clone()))
+            .is_ok(),
+        "Sibling checkpoint progress must not retarget an unchanged question"
+    );
+    let mut guide = request.clone();
+    guide.question = None;
+    assert!(
+        backend
+            .query(&scope, Query::ChildConversation(guide))
+            .is_err(),
+        "Guidance keeps its checkpoint guard"
+    );
+    let mut changed = request;
+    changed.question = Some("different-question".into());
+    assert!(backend
+        .query(&scope, Query::ChildConversation(changed))
+        .is_err());
+    assert_eq!(
+        script.lock().unwrap().requests.len(),
+        before_requests,
+        "Read models add no inference"
+    );
 }

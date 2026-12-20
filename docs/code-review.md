@@ -1,5 +1,13 @@
 # Code review
 
+## GL-038 session/history and request read models
+
+Project discovery and read generations now have explicit application methods rather than fake session targets. Scoped queries provide history, execution/workspace facts, reviewer overviews and child conversations. The backend decides complete versus resource-limited preview; corrupt/unavailable data stays an error. Inbox consumes only complete request history and marks partial evidence unavailable. Native body/lineage limits remain unchanged.
+
+Child request DTOs contain plain recorded facts and exact identities rather than executable continuation frames. Backend chat projection owns attempt/job selection and delivery/error classification; presentation retains bubble labels, code formatting and preview layout. The internal legacy window replaces the now-unused public window query. Question identity follows native attempt/job/question rules across sibling checkpoint changes; guidance remains checkpoint-pinned. No query sends a reply or dispatches work.
+
+Pure fixtures now render the actual Inbox at two terminal sizes and exercise child-chat rendering/draft retention without Store, files or workers. A real scripted two-agent run verifies current targets, foreign-attempt filtering, stale-question/guidance refusal and no additional inference from reads. Manager clarification reduction, inspector/opening paths and remaining command families are still migration work; no complete frontend separation is claimed. [Contract and remaining work](69-chat-first-ui-boundary.md#session-history-and-request-read-model-delivery).
+
 ## GL-038 initial application port
 
 One small `Application` trait exposes typed queries and commands. The live adapter resolves captured session/branch identity, returns owned read models with connection-local generation metadata and delegates workspace mutations to the original worker. It derives the command project from its Store. Native worker checks still close races after preflight; query generations are not permission or write-authority tokens. No second scheduler, raw SQL callback or generic arbitrary-function command is introduced.

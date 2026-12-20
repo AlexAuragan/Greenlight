@@ -1,5 +1,13 @@
 # Validation
 
+## GL-038 session/history and Inbox/chat read migration
+
+**969 ordinary tests pass**: 964 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Four new focused read-model regressions pass; strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Backend tests preserve native full/preview history limits, distinguish corrupted storage from a resource-limited preview, filter foreign-attempt chat records and retain native question identity across checkpoint progress while rejecting stale questions/guidance. Reads add no scripted model requests.
+
+Pure fake-adapter fixtures load session catalogs, question banners, the actual Inbox and child chat without SQLite/files/workers. Inbox renders two agents at 56×18 and 120×32, retains exact question targets, preserves drafts on failures and marks incomplete request evidence unknown. Chat renders delivery/tool/protocol facts and retains prior text/drafts on a changed question. Existing full-suite question/reply, ownership, approval and workspace regressions remain intact. No public API inference, parser relaxation or permission changes.
+
+The redundant public attempt-window query is retired; its bounded backend helper now serves child conversation projection. Normal read DTOs contain no executable continuation frames. Reviewer inspectors, opening/decision handlers and remaining command/view families still need migration before GL-038 closes. [Contract and remaining work](69-chat-first-ui-boundary.md#session-history-and-request-read-model-delivery).
+
 ## GL-038 initial injectable application port
 
 **965 ordinary tests pass**: 960 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Four focused adapter regressions pass; strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Real-adapter checks cover all three query families, read-only history, foreign/stale scope, database errors and reuse of the native worker's invalid-checkpoint rejection with no model request.

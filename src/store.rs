@@ -82,6 +82,11 @@ pub struct AttemptInfo {
 type Event = (i64, String, String, String);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct History(std::sync::Arc<Vec<Event>>);
+impl From<Vec<Event>> for History {
+    fn from(events: Vec<Event>) -> Self {
+        Self(std::sync::Arc::new(events))
+    }
+}
 impl std::ops::Deref for History {
     type Target = Vec<Event>;
     fn deref(&self) -> &Self::Target {

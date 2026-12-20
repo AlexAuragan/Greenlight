@@ -9,13 +9,7 @@ pub(super) enum Mode {
     Command,
     Reviewer,
 }
-#[derive(Clone)]
-pub(super) struct ReviewerTarget {
-    pub checkpoint: String,
-    pub job: String,
-    pub attempt: Option<String>,
-    pub question: Option<crate::child_agent::Question>,
-}
+pub(super) type ReviewerTarget = crate::application::ChildTarget;
 pub(super) type Scope = (Option<String>, Option<String>, Mode);
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct ChatMessage {
@@ -52,132 +46,89 @@ impl App {
         session: &Session,
         target: &ReviewerTarget,
     ) -> Result<()> {
-        let question = target.question.as_ref();
-        let history = store.history(session)?;
-        use crate::application::{Application, LiveApplication, Query, Target, Value};
-        let application = LiveApplication::new(store);
+        self.load_child_chat(
+            &crate::application::LiveApplication::new(store),
+            session,
+            target,
+        )
+    }
+    pub(super) fn load_child_chat(
+        &mut self,
+        application: &dyn crate::application::Application,
+        session: &Session,
+        target: &ReviewerTarget,
+    ) -> Result<()> {
+        use crate::application::{ChatEntry, ConversationTarget, Query, Target, Value};
         let scope = Target::from(session);
-        let window = if let Some(attempt) = &target.attempt {
-            let (_, value) = application
-                .query(
-                    &scope,
-                    Query::AttemptWindow {
-                        attempt: attempt.clone(),
-                        step: session.current_step.clone(),
-                    },
-                )?
-                .unpack(&scope)?;
-            let Value::AttemptWindow(window) = value else {
-                bail!("Unexpected application chat snapshot");
-            };
-            window
-        } else {
-            None
+        let request = ConversationTarget::from(target);
+        let (_, value) = application
+            .query(&scope, Query::ChildConversation(request.clone()))?
+            .unpack(&scope)?;
+        let Value::ChildConversation(conversation) = value else {
+            bail!("Unexpected application child conversation snapshot");
         };
-        let start = window.as_ref().map(|window| window.start_event);
-        let next = window.as_ref().and_then(|window| window.next_start_event);
-        let applied = history
-            .iter()
-            .filter(|e| e.2 == "parallel.child-answer-applied")
-            .filter_map(|e| serde_json::from_str::<serde_json::Value>(&e.3).ok())
-            .filter_map(|v| v["event"].as_i64())
-            .collect::<std::collections::BTreeSet<_>>();
+        if !request.matches(&conversation.target) {
+            bail!("Child conversation scope changed; refresh without retargeting");
+        }
+        let question = conversation.target.question.as_ref();
         let mut messages = Vec::new();
-        for (id, _, kind, raw) in &history {
-            let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) else {
-                continue;
-            };
-            if v["job"] != target.job {
-                continue;
-            }
-            if let Some(attempt) = v["attempt"].as_str() {
-                if Some(attempt) != target.attempt.as_deref() {
-                    continue;
-                }
-            } else if start.is_none_or(|start| *id < start) || next.is_some_and(|next| *id >= next)
-            {
-                continue;
-            }
-            let entry = if kind == "parallel.child-question" {
-                v["question"]["text"].as_str().map(|text| {
-                    (
-                        false,
-                        "question",
-                        if question.is_some_and(|q| v["question"]["id"] == q.id) {
-                            "Awaiting your answer"
-                        } else {
-                            "Earlier question"
-                        },
-                        text.to_owned(),
-                    )
-                })
-            } else if kind == "parallel.child-answer" || kind == "parallel.guidance" {
-                v["message"].as_str().map(|text| {
-                    (
-                        true,
-                        "message",
-                        if applied.contains(id) {
-                            "Delivered · user-supplied evidence"
-                        } else {
-                            "Saved · awaiting delivery"
-                        },
-                        text.to_owned(),
-                    )
-                })
-            } else if kind == "parallel.child-tool-requested" {
-                Some((
+        for (_, entry) in conversation.entries {
+            let (user, kind, status, text) = match entry {
+                ChatEntry::Question { id, text } => (
+                    false,
+                    "question",
+                    if question.is_some_and(|q| id.as_deref() == Some(q.id.as_str())) {
+                        "Awaiting your answer"
+                    } else {
+                        "Earlier question"
+                    },
+                    text,
+                ),
+                ChatEntry::Human { text, delivered } => (
+                    true,
+                    "message",
+                    if delivered {
+                        "Delivered · user-supplied evidence"
+                    } else {
+                        "Saved · awaiting delivery"
+                    },
+                    text,
+                ),
+                ChatEntry::ToolRequest(action) => (
                     false,
                     "tool",
                     "Tool request",
-                    activity::code(
-                        &serde_yaml::to_string(&v["action"]).unwrap_or_default(),
-                        "yaml",
-                    ),
-                ))
-            } else if let Some(error) = v["validation_error"].as_str() {
-                Some((
+                    activity::code(&serde_yaml::to_string(&action).unwrap_or_default(), "yaml"),
+                ),
+                ChatEntry::ToolResult { text, failed } => (
+                    false,
+                    if failed { "error" } else { "tool" },
+                    if failed {
+                        "Tool failed"
+                    } else {
+                        "Tool / host response"
+                    },
+                    activity::code(&text, "text"),
+                ),
+                ChatEntry::ProtocolError(text) => (
                     false,
                     "error",
                     "Response format error · no action executed",
-                    error.to_owned(),
-                ))
-            } else if kind == "parallel.child-turn" {
-                v["result"].as_str().map(|text| {
-                    (
-                        false,
-                        if text.starts_with("read failed:") || text.starts_with("write failed:") {
-                            "error"
-                        } else {
-                            "tool"
-                        },
-                        if text.starts_with("read failed:") || text.starts_with("write failed:") {
-                            "Tool failed"
-                        } else {
-                            "Tool / host response"
-                        },
-                        activity::code(text, "text"),
-                    )
-                })
-            } else if kind == "parallel.child-response" {
-                v["response"].as_str().map(|text| {
-                    (
-                        false,
-                        "message",
-                        "Agent response · recorded output",
-                        activity::code(text, "yaml"),
-                    )
-                })
-            } else {
-                None
-            };
-            if let Some((user, kind, status, text)) = entry {
-                messages.push(ChatMessage {
-                    user,
                     text,
-                    status: status.into(),
-                    kind: kind.into(),
-                });
-            }
+                ),
+                ChatEntry::ModelResponse(text) => (
+                    false,
+                    "message",
+                    "Agent response · recorded output",
+                    activity::code(&text, "yaml"),
+                ),
+            };
+            messages.push(ChatMessage {
+                user,
+                text,
+                status: status.into(),
+                kind: kind.into(),
+            });
         }
         if let Some(question) = question {
             if messages
@@ -192,21 +143,13 @@ impl App {
                 });
             }
         }
-        if question.is_none() {
-            if let Some(snapshot) = &self.details.reviewers {
-                if let Some(error) = snapshot
-                    .errors
-                    .get(self.details.reviewer_index)
-                    .and_then(|e| e.as_ref())
-                {
-                    messages.push(ChatMessage {
-                        user: false,
-                        text: error.clone(),
-                        status: "Agent paused · recorded reason".into(),
-                        kind: "error".into(),
-                    });
-                }
-            }
+        if let Some(error) = conversation.error {
+            messages.push(ChatMessage {
+                user: false,
+                text: error,
+                status: "Agent paused · recorded reason".into(),
+                kind: "error".into(),
+            });
         }
         if messages.is_empty() {
             messages.push(ChatMessage{user:false,text:"No user-facing exchanges recorded for this agent yet. Full technical evidence remains available in the agent transcript.".into(),status:"Agent conversation".into(),kind:"notice".into()});
@@ -1813,5 +1756,95 @@ mod tests {
         app.requested_session = Some("missing-session".into());
         app.refresh(&store).unwrap();
         assert!(app.questions.pending.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod application_read_tests {
+    use super::*;
+    #[test]
+    fn application_reads_chat_renders_neutral_entries_and_refuses_a_changed_question() {
+        use crate::application::{
+            fixture::FakeApplication, ChatEntry, ChildConversation, ChildTarget, Snapshot, Target,
+            Value,
+        };
+        let session = Session {
+            id: "fixture".into(),
+            workflow: "review".into(),
+            goal: "Review".into(),
+            active_branch: "branch".into(),
+            current_step: "review".into(),
+            status: "blocked".into(),
+        };
+        let target = ChildTarget {
+            checkpoint: "checkpoint".into(),
+            job: "correctness".into(),
+            attempt: Some("attempt".into()),
+            question: Some(crate::child_agent::Question {
+                id: "question-a".into(),
+                text: "Run `cargo test` and paste evidence".into(),
+            }),
+        };
+        let fake = FakeApplication::default();
+        let mut app = App::new(Some(&session.id));
+        app.composer = "unsent draft".into();
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: Target::from(&session),
+            revision: (1, 1),
+            value: Value::ChildConversation(Box::new(ChildConversation {
+                target: target.clone(),
+                error: None,
+                entries: vec![
+                    (
+                        1,
+                        ChatEntry::Human {
+                            text: "literal user reply".into(),
+                            delivered: true,
+                        },
+                    ),
+                    (
+                        2,
+                        ChatEntry::ProtocolError("Invalid action; no tool executed".into()),
+                    ),
+                    (
+                        3,
+                        ChatEntry::ToolResult {
+                            text: "read failed: missing file".into(),
+                            failed: true,
+                        },
+                    ),
+                ],
+            })),
+        }));
+        app.load_child_chat(&fake, &session, &target).unwrap();
+        let original = app.compose.chat.clone();
+        let messages: Vec<ChatMessage> =
+            serde_json::from_str(&original.as_ref().unwrap().1).unwrap();
+        assert_eq!(
+            messages.last().unwrap().text,
+            target.question.as_ref().unwrap().text
+        );
+        assert_eq!(messages.last().unwrap().kind, "question");
+        assert!(messages
+            .iter()
+            .any(|message| message.user && message.status.starts_with("Delivered")));
+        assert!(messages
+            .iter()
+            .any(|message| message.status == "Tool failed"));
+        let mut changed = target.clone();
+        changed.question.as_mut().unwrap().id = "question-b".into();
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: Target::from(&session),
+            revision: (1, 2),
+            value: Value::ChildConversation(Box::new(ChildConversation {
+                target: changed,
+                entries: vec![],
+                error: None,
+            })),
+        }));
+        assert!(app.load_child_chat(&fake, &session, &target).is_err());
+        assert_eq!(app.compose.chat, original);
+        assert_eq!(app.composer, "unsent draft");
+        assert!(fake.commands.borrow().is_empty());
     }
 }

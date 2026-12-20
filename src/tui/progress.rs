@@ -687,7 +687,7 @@ mod tests {
         fake.responses.borrow_mut().push_back(Ok(Snapshot {
             target: target.clone(),
             revision: (3, 6),
-            value: Value::AttemptWindow(None),
+            value: Value::Reviewers(None),
         }));
         assert!(app.load_progress(&fake, &session, &history).is_err());
         fake.responses
@@ -853,5 +853,168 @@ mod tests {
         assert_eq!(store.history(&session).unwrap(), before);
         app.partial_history = true;
         assert!(!app.grouped_activity());
+    }
+}
+
+#[cfg(test)]
+mod read_model_tests {
+    use super::*;
+    #[test]
+    fn application_reads_frontend_catalog_history_and_questions_need_no_database() {
+        use crate::application::{
+            fixture::FakeApplication, ChildTarget, HistoryView, Query, ReviewerSummary, Reviewers,
+            SessionCatalog, Snapshot, Target, Value,
+        };
+        let session = Session {
+            id: "fixture".into(),
+            workflow: "review".into(),
+            goal: "Review".into(),
+            active_branch: "branch".into(),
+            current_step: "review".into(),
+            status: "blocked".into(),
+        };
+        let target = Target::from(&session);
+        let fake = FakeApplication::default();
+        let mut app = App::new(Some(&session.id));
+        fake.catalogs.borrow_mut().push_back(Ok(SessionCatalog {
+            sessions: vec![session.clone()],
+            activity: Default::default(),
+        }));
+        app.load_session_catalog(&fake);
+        assert_eq!(app.sessions[0].id, session.id);
+        let jobs = ["correctness", "safety"]
+            .into_iter()
+            .map(|job| ReviewerSummary {
+                target: ChildTarget {
+                    checkpoint: "captured-checkpoint".into(),
+                    job: job.into(),
+                    attempt: Some("attempt".into()),
+                    question: Some(crate::child_agent::Question {
+                        id: format!("question-{job}"),
+                        text: format!("Evidence for {job}?"),
+                    }),
+                },
+                status: "Waiting for your reply".into(),
+                report_saved: false,
+                needs_input: false,
+                error: None,
+            })
+            .collect();
+        let reviewers = Reviewers {
+            current: true,
+            jobs,
+        };
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: target.clone(),
+            revision: (1, 1),
+            value: Value::Reviewers(Some(reviewers.clone())),
+        }));
+        app.composer = "draft stays literal".into();
+        app.refresh_question_notifications(
+            &fake,
+            &session,
+            (session.id.clone(), session.active_branch.clone(), (1, 1)),
+        );
+        assert_eq!(app.questions.pending.len(), 2);
+        assert!(app
+            .questions
+            .announcement
+            .as_ref()
+            .unwrap()
+            .contains("needs your answer"));
+        assert_eq!(
+            app.questions.pending[1].question.as_ref().unwrap().id,
+            "question-safety"
+        );
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: target.clone(),
+            revision: (1, 1),
+            value: Value::History(HistoryView::Preview {
+                events: vec![(
+                    1,
+                    "review".into(),
+                    "user.message".into(),
+                    "bounded preview".into(),
+                )],
+                reason: "history limit".into(),
+            }),
+        }));
+        assert!(matches!(
+            App::read_history(&fake, &session).unwrap(),
+            HistoryView::Preview { .. }
+        ));
+        fake.responses
+            .borrow_mut()
+            .push_back(Err("question reader unavailable".into()));
+        app.refresh_question_notifications(
+            &fake,
+            &session,
+            (session.id.clone(), session.active_branch.clone(), (1, 2)),
+        );
+        assert!(app.questions.pending.is_empty());
+        assert!(app.questions.error.is_some());
+        for value in [
+            Value::ExecutionState(crate::session_execution::ExecutionState::Idle),
+            Value::History(HistoryView::Complete(Vec::new().into())),
+            Value::Reviewers(Some(reviewers)),
+        ] {
+            fake.responses.borrow_mut().push_back(Ok(Snapshot {
+                target: target.clone(),
+                revision: (1, 3),
+                value,
+            }));
+        }
+        fake.responses
+            .borrow_mut()
+            .push_back(Err("workspace unavailable in this fixture".into()));
+        app.load_inbox(&fake, true).unwrap();
+        assert_eq!(app.inbox.pending_count(), 2);
+        for (width, height) in [(56, 18), (120, 32)] {
+            let mut terminal =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+            terminal
+                .draw(|frame| crate::tui::inbox::draw(frame, &app, frame.area()))
+                .unwrap();
+            let rendered = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(|cell| cell.symbol())
+                .collect::<String>();
+            assert!(rendered.contains("correctness"));
+            assert!(rendered.contains("safety"));
+        }
+
+        assert!(app.inbox.rows.iter().any(|row|matches!(&row.target,crate::tui::inbox::Target::Question {child,attempt,question} if child=="safety" && attempt.as_deref()==Some("attempt") && question=="question-safety")));
+        for value in [
+            Value::ExecutionState(crate::session_execution::ExecutionState::Idle),
+            Value::History(HistoryView::Preview {
+                events: vec![],
+                reason: "incomplete request evidence".into(),
+            }),
+        ] {
+            fake.responses.borrow_mut().push_back(Ok(Snapshot {
+                target: target.clone(),
+                revision: (1, 4),
+                value,
+            }));
+        }
+        app.load_inbox(&fake, true).unwrap();
+        assert!(app.inbox.availability_unknown());
+        assert_eq!(app.inbox.pending_count(), 0);
+        assert_eq!(app.composer, "draft stays literal");
+        assert!(fake.commands.borrow().is_empty());
+        assert!(fake
+            .queries
+            .borrow()
+            .iter()
+            .any(|(_, query)| *query == Query::History));
+        fake.catalogs
+            .borrow_mut()
+            .push_back(Err("catalog unavailable".into()));
+        app.load_session_catalog(&fake);
+        assert!(app.sessions.is_empty());
+        assert!(app.navigation.error.is_some());
     }
 }
