@@ -45,7 +45,7 @@ The legacy-chat fallback now explicitly requires the selected step as well as se
 
 ## Injectable application port — first consumers
 
-`application::Application` has synchronous scoped `query` and `submit` operations plus project-bound `sessions` and `generation` reads; project discovery does not invent a session/branch target. `LiveApplication` binds an existing Store/project; `FakeApplication` supplies owned fixture values and records commands, holding channel endpoints for deterministic worker completion. There is no new HTTP service, scheduler or injection framework. The historical `tui_actions` module name remains, but its worker transport is toolkit-independent and is reused unchanged.
+`application::Application` has synchronous scoped `query` and `submit` operations plus project-bound `project`, `sessions` and `generation` reads; project discovery does not invent a session/branch target. `LiveApplication` binds an existing Store/project; `FakeApplication` supplies owned fixture values and records commands, holding channel endpoints for deterministic worker completion. There is no new HTTP service, scheduler or injection framework. The historical `tui_actions` module name remains, but its worker transport is toolkit-independent and is reused unchanged.
 
 | Surface | Current contract |
 | --- | --- |
@@ -113,6 +113,16 @@ Revision and comment publication use `Command::ReviewArtifact`, carrying the ori
 
 Editor failure and save failure still retain private recovery drafts. Native ownership-cleanup errors can occur after persistence, so the existing diagnostic continues to advise inspecting saved history before retrying. Read-only refresh/reader failures after a confirmed save remain reported separately. Fake fixtures exercise draft preparation/publication without Store or worker dependencies, preserve literal fields and private drafts on rejection, and keep unchanged/blank drafts from emitting commands. Real-adapter parity covers original versions, stale latest/branch checks, exact comments, native no-op outcomes and unchanged history on rejected saves.
 
+### Project ownership and viewer metadata delivery
+
+The project-bound `Application::project` read supplies pending MCP state, ownership availability, the state-directory display path, sandbox capability text and a restricted viewer-configuration projection. It does not invent a session/branch target for an empty project. Only configured model/role names, budget settings, the manager-enabled flag and existing masked `ConnectionInfo` cross this boundary. Raw provider/project configuration, full credentials and configuration parse-error excerpts do not. Invalid configuration is represented as unavailable; it never creates fallback settings or enables the manager.
+
+The TUI no longer reads project ownership, pending MCP status or viewer configuration directly during refresh. Its empty-project configuration hint uses the same observed availability, and technical details consume the projected directory/capability values. A failed project read leaves the previous view intact and propagates the error; a reported ownership-observation failure remains visibly unavailable, with native execution guards authoritative. Reads start no worker, acquire no execution ownership and grant no permission. These observations are not an atomic settings revision; config files are re-read rather than cached by database generation.
+
+The existing provider screen still prefers an active worker's captured connection and key summary, including paused retries, over current viewer settings. Metadata refresh does not reload worker credentials or substitute another process's key. Native project ownership and config selection remain in the backend; drafts, focus, notices and presentation stay in the TUI. Real/fake regressions cover empty-session loading, live ownership, unchanged history, config-file refresh, absent settings and masked/origin-only provider data.
+
+Workflow discovery/session creation, remaining execution/decision commands and further technical/history inspection remain separate migration work. Whole-frontend injection and shared-label/import-boundary cleanup are still required before GL-038 closes.
+
 ### Remaining GL-038 delivery
 
 - [x] Move audited production SQL into guarded backend queries; consume plain attempt records in activity grouping.
@@ -124,10 +134,11 @@ Editor failure and save failure still retain private recovery drafts. Native own
 - [x] Route immutable grouped historical edit snapshots through the port and move their formatting into presentation.
 - [x] Replace executable reviewer snapshots with neutral inspection data; migrate their question/transcript/workspace/stop/retry consumers and preserve archived conversation identity.
 - [x] Route artifact draft preparation and literal revision/comment publication through the adapter, retaining native no-op, ownership and recovery semantics.
+- [x] Move project ownership/pending-MCP observation and restricted viewer settings/directory/capability metadata behind a project-level read, usable without a selected session.
 - [ ] Migrate remaining inspection/opening/decision paths and command families; finish separating backend facts from presentation labels and inject the application at the whole-frontend entry point. The TUI still calls Store in these paths today.
 - [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is remaining command families and project/configuration metadata, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is workflow discovery/session creation and remaining command/inspection families, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 

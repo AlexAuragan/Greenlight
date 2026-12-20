@@ -461,28 +461,47 @@ impl App {
         };
         Ok(*workspace)
     }
-    fn refresh(&mut self, store: &Store) -> Result<()> {
-        self.shell.mcp_pending = store.has_pending_mcp()?;
-        self.project = match store.project_status() {
+    pub(super) fn load_project_state(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
+        let state = application.project()?;
+        self.shell.mcp_pending = state.mcp_pending;
+        self.project = match state.ownership {
             Ok(project) => project,
             Err(error) => {
-                self.notice = format!("Project ownership unavailable: {error:#}. Execution remains guarded; inspect state before retrying.");
+                self.notice = format!("Project ownership unavailable: {error}. Execution remains guarded; inspect state before retrying.");
                 None
             }
         };
+        self.details.state_directory = Some(state.state_directory);
+        self.details.sandbox_capabilities = Some(state.sandbox_capabilities);
+        self.details.configured_model = state
+            .configuration
+            .as_ref()
+            .map(|config| config.model.clone());
+        self.details.budget_config = state
+            .configuration
+            .as_ref()
+            .map(|config| config.budgets.clone());
+        self.details.model_roles = state
+            .configuration
+            .as_ref()
+            .map(|config| config.model_roles.clone());
+        self.details.provider = state
+            .configuration
+            .as_ref()
+            .map(|config| config.provider.clone());
+        self.manager_enabled = state
+            .configuration
+            .as_ref()
+            .is_some_and(|config| config.manager_enabled);
+        Ok(())
+    }
+    fn refresh(&mut self, store: &Store) -> Result<()> {
+        self.load_project_state(&crate::application::LiveApplication::new(store))?;
         self.saved_workflow_request = false;
         self.saved_manager_request = false;
-        if let Some(root) = store.directory.parent().and_then(Path::parent) {
-            let config = crate::config::load_config(root);
-            self.details.configured_model = config.as_ref().ok().map(|c| c.provider.model.clone());
-            self.details.budget_config = config.as_ref().ok().map(|c| c.budgets.clone());
-            self.details.model_roles = config.as_ref().ok().map(|c| c.model_roles.clone());
-            self.details.provider = config
-                .as_ref()
-                .ok()
-                .map(|c| crate::provider::ConnectionInfo::current(&c.provider));
-            self.manager_enabled = config.map(|c| c.manager.enabled).unwrap_or(false);
-        }
         self.remember_reading();
         let old_session = self.session().map(|s| s.id.clone());
         let old_event = self.event().map(|e| e.id);
@@ -522,10 +541,14 @@ impl App {
             .refresh(&self.sessions, &self.session_query, &self.session_activity);
         self.navigation.setup = None;
         if self.session_total == 0 && self.navigation.error.is_none() {
-            if let Some(root) = store.directory.parent().and_then(Path::parent) {
-                self.navigation.setup=match crate::config::load_config(root) {
-                    Err(_)=>Some("Project configuration unavailable. Run greenlight init or inspect the project configuration before starting.".into()),
-                    Ok(_)=>match crate::session_picker::NewSession::discover(root){Ok(f) if f.workflows.is_empty()=>Some("No workflows available. Run greenlight init or add a workflow before starting.".into()),Ok(f) if f.workflows.iter().all(|w|w.error.is_some())=>Some("No valid workflows available. Inspect workflow definitions before starting.".into()),Err(e)=>Some(format!("Workflow discovery unavailable: {e:#}")),_=>None},
+            if self.details.configured_model.is_none() {
+                self.navigation.setup = Some("Project configuration unavailable. Run greenlight init or inspect the project configuration before starting.".into());
+            } else if let Some(root) = store.directory.parent().and_then(Path::parent) {
+                self.navigation.setup = match crate::session_picker::NewSession::discover(root) {
+                    Ok(form) if form.workflows.is_empty() => Some("No workflows available. Run greenlight init or add a workflow before starting.".into()),
+                    Ok(form) if form.workflows.iter().all(|workflow| workflow.error.is_some()) => Some("No valid workflows available. Inspect workflow definitions before starting.".into()),
+                    Err(error) => Some(format!("Workflow discovery unavailable: {error:#}")),
+                    _ => None,
                 };
             }
         }

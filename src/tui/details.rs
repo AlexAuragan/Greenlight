@@ -31,6 +31,8 @@ pub(super) struct Details {
     pub page: Option<Page>,
     pub report: Option<Report>,
     pub selected: Option<String>,
+    pub state_directory: Option<std::path::PathBuf>,
+    pub sandbox_capabilities: Option<String>,
     pub configured_model: Option<String>,
     pub budget_config: Option<crate::model_budget::Config>,
     pub model_roles: Option<crate::config::ModelRoles>,
@@ -600,8 +602,8 @@ impl App {
                 }
             }
             Page::Technical => {
-                let mut text=format!("Technical details · selected session / active branch\n\nSession: {}\nBranch: {}\nState: {}\nStep: {}\nExecution: {ownership}\nState directory: {}\n\nConfigured model (current project configuration): {}\n",session.id,session.active_branch,session.status,session.current_step,store.directory.display(),self.details.configured_model.as_deref().unwrap_or("Unavailable"));
-                text.push_str(&format!("\nSandbox capabilities\n{}\n", crate::verification_workspace::capabilities()));
+                let mut text=format!("Technical details · selected session / active branch\n\nSession: {}\nBranch: {}\nState: {}\nStep: {}\nExecution: {ownership}\nState directory: {}\n\nConfigured model (current project configuration): {}\n",session.id,session.active_branch,session.status,session.current_step,self.details.state_directory.as_ref().map(|path|path.display().to_string()).unwrap_or_else(||"Unavailable".into()),self.details.configured_model.as_deref().unwrap_or("Unavailable"));
+                text.push_str(&format!("\nSandbox capabilities\n{}\n", self.details.sandbox_capabilities.as_deref().unwrap_or("Unavailable")));
                 let history = store.history(&session);
                 let call = self.details.report.as_ref().and_then(|r| r.calls.iter().rev().find(|c| c.created_event.is_some_and(|id| history.as_ref().is_ok_and(|h|h.iter().any(|e|e.0==id))) && c.step == session.current_step && c.purpose != "manager" && workspace.is_some_and(|w|w.attempt.as_ref().is_some_and(|a|Some(&a.id)==c.attempt.as_ref()))));
                 if let Some(c) = call { text.push_str(&format!("Latest request in recorded attempt: {}\nRequested model: {}\nReturned model: {}\n",c.id,c.model,c.response_model.as_deref().unwrap_or("Not recorded"))); }
@@ -1628,5 +1630,81 @@ mod application_accounting_tests {
         assert_eq!(app.details.report.as_ref().unwrap().branch, "branch");
         assert_eq!(app.details.selected.as_deref(), Some("captured-request"));
         assert!(fake.commands.borrow().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod application_project_tests {
+    use super::*;
+    use crate::application::{fixture::FakeApplication, ProjectState, ViewerConfiguration};
+    #[test]
+    fn application_project_metadata_loads_without_session_and_handles_unavailability_without_retargeting(
+    ) {
+        let fake = FakeApplication::default();
+        let provider: crate::config::ProviderConfig = serde_yaml::from_str(
+            "model: viewer\nauth: none\nbase_url: http://127.0.0.1:11434/v1\n",
+        )
+        .unwrap();
+        let settings = ViewerConfiguration {
+            model: "viewer".into(),
+            budgets: Default::default(),
+            model_roles: crate::config::ModelRoles {
+                coding: Some("coder".into()),
+                ..Default::default()
+            },
+            provider: crate::provider::ConnectionInfo::current(&provider),
+            manager_enabled: true,
+        };
+        let state = ProjectState {
+            mcp_pending: true,
+            ownership: Ok(Some(crate::project_execution::ProjectConflict {
+                interrupted: false,
+                session: None,
+                operation: "control".into(),
+            })),
+            configuration: Some(settings),
+            state_directory: "/fixture/.greenlight/state".into(),
+            sandbox_capabilities: "fixture capability facts".into(),
+        };
+        fake.projects.borrow_mut().push_back(Ok(state.clone()));
+        let mut app = App::new(None);
+        app.composer = "unsent draft".into();
+        app.load_project_state(&fake).unwrap();
+        assert!(app.sessions.is_empty());
+        assert!(app.project_attention());
+        assert!(app.shell.mcp_pending && app.manager_enabled);
+        assert_eq!(app.details.configured_model.as_deref(), Some("viewer"));
+        assert_eq!(
+            app.details.model_roles.as_ref().unwrap().coding.as_deref(),
+            Some("coder")
+        );
+        assert_eq!(
+            app.details.sandbox_capabilities.as_deref(),
+            Some("fixture capability facts")
+        );
+        fake.projects
+            .borrow_mut()
+            .push_back(Err("pending-state storage unavailable".into()));
+        assert!(app.load_project_state(&fake).is_err());
+        assert!(app.project.is_some());
+        assert_eq!(app.details.configured_model.as_deref(), Some("viewer"));
+        let mut unknown = state;
+        unknown.ownership = Err("owner record unavailable".into());
+        unknown.configuration = None;
+        fake.projects.borrow_mut().push_back(Ok(unknown));
+        app.load_project_state(&fake).unwrap();
+        assert!(app.project.is_none());
+        assert!(app.notice.contains("Project ownership unavailable"));
+        assert!(!app.manager_enabled);
+        assert!(app.details.configured_model.is_none());
+        assert!(
+            app.details.budget_config.is_none()
+                && app.details.model_roles.is_none()
+                && app.details.provider.is_none()
+        );
+        assert_eq!(app.composer, "unsent draft");
+        assert_eq!(fake.project_reads.get(), 3);
+        assert!(fake.commands.borrow().is_empty() && fake.queries.borrow().is_empty());
+        assert!(fake.workers.borrow().is_empty());
     }
 }

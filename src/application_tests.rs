@@ -624,3 +624,52 @@ fn application_artifact_review_keeps_native_version_guards_comments_and_noop_res
         )
         .is_err());
 }
+
+#[test]
+fn application_project_metadata_is_read_only_refreshes_settings_and_exposes_only_safe_provider_data(
+) {
+    let root = tempfile::tempdir().unwrap();
+    crate::project::init(root.path()).unwrap();
+    let config = crate::paths::config_path(root.path()).unwrap();
+    let variable = format!("GL038_PROJECT_METADATA_{}", uuid::Uuid::new_v4().simple());
+    let secret = "first-private-middle-final";
+    std::env::set_var(&variable, secret);
+    std::fs::write(&config, format!("provider:\n  model: viewer-one\n  api_key_env: {variable}\n  base_url: 'https://user:password@example.invalid/v1?url-secret=yes'\n  pricing_discovery: false\nmanager: {{enabled: true}}\nmodel_roles: {{coding: coder-one}}\nbudgets: {{session: {{requests: 17}}}}\n")).unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let session = store.create("demo", "goal", "work").unwrap();
+    let backend = LiveApplication::new(&store);
+    let before = store.history(&session).unwrap();
+    let state = backend.project().unwrap();
+    assert!(state.ownership.as_ref().unwrap().is_none());
+    assert!(!state.mcp_pending);
+    assert_eq!(state.state_directory, store.directory);
+    let settings = state.configuration.as_ref().unwrap();
+    assert_eq!(settings.model, "viewer-one");
+    assert_eq!(settings.model_roles.coding.as_deref(), Some("coder-one"));
+    assert_eq!(settings.budgets.session.requests, Some(17));
+    assert!(settings.manager_enabled);
+    assert_eq!(settings.provider.endpoint, "https://example.invalid");
+    let safe = format!("{state:?}");
+    for private in [secret, "password", "url-secret"] {
+        assert!(!safe.contains(private));
+    }
+    assert!(settings.provider.credential.masked.contains('…'));
+    assert_eq!(store.history(&session).unwrap(), before);
+    let owner = store.claim_execution(&session.id, None).unwrap();
+    let owned_history = store.history(&session).unwrap();
+    let busy = backend.project().unwrap().ownership.unwrap().unwrap();
+    assert!(!busy.interrupted);
+    assert_eq!(busy.session.unwrap().id, session.id);
+    assert_eq!(store.history(&session).unwrap(), owned_history);
+    store.finish_execution(&session.id, &owner, None).unwrap();
+    drop(owner);
+    std::fs::write(&config, "provider: {model: viewer-two, auth: none, base_url: 'http://127.0.0.1:11434/v1', pricing_discovery: false}\nmanager: {enabled: false}\n").unwrap();
+    let fresh = backend.project().unwrap().configuration.unwrap();
+    assert_eq!(fresh.model, "viewer-two");
+    assert!(!fresh.manager_enabled);
+    std::fs::write(&config, format!("provider: {{model: [{secret}}}\n")).unwrap();
+    let unavailable = backend.project().unwrap();
+    assert!(unavailable.configuration.is_none());
+    assert!(!format!("{unavailable:?}").contains(secret));
+    std::env::remove_var(&variable);
+}

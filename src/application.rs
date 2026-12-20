@@ -19,6 +19,24 @@ impl From<&Session> for Target {
     }
 }
 pub type RecordedEvent = (i64, String, String, String);
+/// Current viewer settings only; provider credentials are already masked.
+#[derive(Clone, Debug)]
+pub struct ViewerConfiguration {
+    pub model: String,
+    pub budgets: crate::model_budget::Config,
+    pub model_roles: crate::config::ModelRoles,
+    pub provider: crate::provider::ConnectionInfo,
+    pub manager_enabled: bool,
+}
+/// Project-bound observation, not an atomic configuration revision or execution grant.
+#[derive(Clone, Debug)]
+pub struct ProjectState {
+    pub mcp_pending: bool,
+    pub ownership: std::result::Result<Option<crate::project_execution::ProjectConflict>, String>,
+    pub configuration: Option<ViewerConfiguration>,
+    pub state_directory: std::path::PathBuf,
+    pub sandbox_capabilities: String,
+}
 #[derive(Clone, Debug)]
 pub struct SessionCatalog {
     pub sessions: Vec<Session>,
@@ -249,6 +267,7 @@ impl Submission {
     }
 }
 pub trait Application {
+    fn project(&self) -> Result<ProjectState>;
     fn sessions(&self) -> Result<SessionCatalog>;
     fn generation(&self) -> Result<(u64, i64)>;
     fn query(&self, target: &Target, query: Query) -> Result<Snapshot>;
@@ -271,6 +290,38 @@ impl<'a> LiveApplication<'a> {
     }
 }
 impl Application for LiveApplication<'_> {
+    fn project(&self) -> Result<ProjectState> {
+        let mcp_pending = self.store.has_pending_mcp()?;
+        let ownership = self
+            .store
+            .project_status()
+            .map_err(|error| format!("{error:#}"));
+        let root = self
+            .store
+            .directory
+            .parent()
+            .and_then(std::path::Path::parent)
+            .context("Application project root unavailable")?;
+        // Do not export the raw configuration or parse-error excerpts: they can
+        // contain credentials. Unavailable settings have no invented defaults.
+        let configuration =
+            crate::config::load_config(root)
+                .ok()
+                .map(|config| ViewerConfiguration {
+                    model: config.provider.model.clone(),
+                    budgets: config.budgets,
+                    model_roles: config.model_roles,
+                    provider: crate::provider::ConnectionInfo::current(&config.provider),
+                    manager_enabled: config.manager.enabled,
+                });
+        Ok(ProjectState {
+            mcp_pending,
+            ownership,
+            configuration,
+            state_directory: self.store.directory.clone(),
+            sandbox_capabilities: crate::verification_workspace::capabilities().into(),
+        })
+    }
     fn generation(&self) -> Result<(u64, i64)> {
         self.store.data_revision()
     }

@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 project ownership and viewer metadata
+
+**982 ordinary tests pass**: 977 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions exercise metadata loading without a session, live ownership, unchanged execution history, changed/invalid settings, unavailable metadata and retained drafts/view state on read failure. Provider metadata exposes only origin/masked-key data; raw credentials, URL secrets and configuration parse-error excerpts are excluded. Existing provider-screen tests retain active-worker versus viewer credential precedence.
+
+Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass. Project status/pending-MCP observation, viewer config loading and technical directory/capability values now pass through the project-level adapter read. No session target, worker, execution claim or paid inference is needed. Workflow discovery/session creation, remaining commands/inspection paths and whole-frontend injection keep [GL-038 open](69-chat-first-ui-boundary.md#remaining-gl-038-delivery).
+
 ## GL-038 artifact draft/publication command boundary
 
 **980 ordinary tests pass**: 975 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions cover scoped draft preparation, exact original/source/latest identity, literal revision/comment payloads, native no-op results, stale latest/branch rejection and private draft retention after errors. Existing editor, symlink, size-limit, ownership/control and post-save cleanup/refresh behavior remains covered by the full suite. Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass.

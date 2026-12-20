@@ -4,6 +4,8 @@ use std::{cell::RefCell, collections::VecDeque, sync::mpsc};
 #[derive(Default)]
 pub(crate) struct FakeApplication {
     pub generation: std::cell::Cell<(u64, i64)>,
+    pub projects: RefCell<VecDeque<std::result::Result<ProjectState, String>>>,
+    pub project_reads: std::cell::Cell<usize>,
     pub catalogs: RefCell<VecDeque<std::result::Result<SessionCatalog, String>>>,
     pub queries: RefCell<Vec<(Target, Query)>>,
     pub responses: RefCell<VecDeque<std::result::Result<Snapshot, String>>>,
@@ -18,6 +20,14 @@ pub(crate) struct FakeWorker {
     _answers: mpsc::Receiver<crate::approval_prompt::ApprovalReply>,
 }
 impl Application for FakeApplication {
+    fn project(&self) -> Result<ProjectState> {
+        self.project_reads.set(self.project_reads.get() + 1);
+        self.projects
+            .borrow_mut()
+            .pop_front()
+            .context("No fixture project snapshot")?
+            .map_err(anyhow::Error::msg)
+    }
     fn generation(&self) -> Result<(u64, i64)> {
         Ok(self.generation.get())
     }
