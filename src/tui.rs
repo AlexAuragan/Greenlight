@@ -48,6 +48,7 @@ mod reading;
 mod reading_tests;
 mod recovery;
 mod result;
+mod reviewers;
 mod routing;
 mod shell;
 mod theme;

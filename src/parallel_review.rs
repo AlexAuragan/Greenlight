@@ -1545,6 +1545,13 @@ impl crate::store::Store {
     }
 
     pub fn reviewer_snapshot(&self, selected: &Session) -> Result<Option<Snapshot>> {
+        self.reviewer_snapshot_at(selected, None)
+    }
+    pub(crate) fn reviewer_snapshot_at(
+        &self,
+        selected: &Session,
+        through: Option<i64>,
+    ) -> Result<Option<Snapshot>> {
         let execution = self.execution_state(&selected.id)?;
         let execution_live = execution == crate::session_execution::ExecutionState::Live;
         let idle = execution == crate::session_execution::ExecutionState::Idle
@@ -1555,8 +1562,21 @@ impl crate::store::Store {
             bail!("Branch changed; refresh reviewers");
         }
         let live = execution_live && current.status == "running";
-        let pending = self.pending_continuation(selected, false)?;
+        let pending = if through.is_none() {
+            self.pending_continuation(selected, false)?
+        } else {
+            None
+        };
         let history = self.history(selected)?;
+        if through
+            .is_some_and(|cutoff| cutoff < 0 || cutoff > history.last().map_or(0, |event| event.0))
+        {
+            bail!("Reviewer capture cutoff is unavailable");
+        }
+        let history: Vec<_> = history
+            .into_iter()
+            .filter(|event| through.is_none_or(|cutoff| event.0 <= cutoff))
+            .collect();
         let cp = if let Some(cp) = pending
             .as_ref()
             .filter(|cp| matches!(&cp.frame, Frame::ParallelReview { .. }))

@@ -96,12 +96,30 @@ pub struct ChildConversation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
+    ReviewerInspection,
+    ReviewerTranscript {
+        capture: ReviewerCapture,
+        job: String,
+    },
     GroupedEdits,
-    Artifacts { step: String },
-    ArtifactVersions { name: String },
-    Artifact { name: String, event: i64 },
-    ArtifactComments { name: String, event: i64 },
-    ArtifactProvenance { name: String, event: i64 },
+    Artifacts {
+        step: String,
+    },
+    ArtifactVersions {
+        name: String,
+    },
+    Artifact {
+        name: String,
+        event: i64,
+    },
+    ArtifactComments {
+        name: String,
+        event: i64,
+    },
+    ArtifactProvenance {
+        name: String,
+        event: i64,
+    },
     NativeEdits,
     Usage,
     History,
@@ -110,10 +128,14 @@ pub enum Query {
     Reviewers,
     ChildConversation(ConversationTarget),
     Attempts,
-    EventLocation { event: i64 },
+    EventLocation {
+        event: i64,
+    },
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    ReviewerInspection(Option<Box<ReviewerInspection>>),
+    ReviewerTranscript(String),
     GroupedEdits(Box<crate::edit_groups::Review>),
     Artifacts(Vec<crate::store::ArtifactMetadata>),
     ArtifactVersions(Vec<crate::artifact_history::Version>),
@@ -147,6 +169,11 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    StopReviewer {
+        target: Target,
+        checkpoint: String,
+        job: String,
+    },
     Workspace {
         target: Target,
         work: WorkspaceWork,
@@ -165,7 +192,8 @@ pub enum Command {
 impl Command {
     pub fn target(&self) -> &Target {
         match self {
-            Self::Workspace { target, .. }
+            Self::StopReviewer { target, .. }
+            | Self::Workspace { target, .. }
             | Self::ChildMessage { target, .. }
             | Self::ContinueReviewer { target, .. } => target,
         }
@@ -230,6 +258,12 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::ReviewerInspection => {
+                Value::ReviewerInspection(self.read_reviewer_inspection(&session)?.map(Box::new))
+            }
+            Query::ReviewerTranscript { capture, job } => {
+                Value::ReviewerTranscript(self.read_reviewer_transcript(&session, &capture, &job)?)
+            }
             Query::GroupedEdits => {
                 Value::GroupedEdits(Box::new(self.store.grouped_edits(&session)?))
             }
@@ -311,6 +345,13 @@ impl Application for LiveApplication<'_> {
             .context("Application project root unavailable")?
             .to_path_buf();
         match command {
+            Command::StopReviewer {
+                checkpoint, job, ..
+            } => {
+                self.store
+                    .request_reviewer_stop(&session, &checkpoint, &job)?;
+                Ok(Submission::Saved { continuation: None })
+            }
             Command::Workspace { target, work } => Ok(Submission::Worker(
                 tui_actions::workspace_action(root, target.session, target.branch, work),
             )),
@@ -318,12 +359,15 @@ impl Application for LiveApplication<'_> {
                 target,
                 checkpoint,
                 job,
-            } => Ok(Submission::Worker(tui_actions::resume_reviewer(
-                root,
-                target.session,
-                checkpoint,
-                job,
-            ))),
+            } => {
+                self.store.ensure_project_available()?;
+                Ok(Submission::Worker(tui_actions::resume_reviewer(
+                    root,
+                    target.session,
+                    checkpoint,
+                    job,
+                )))
+            }
             Command::ChildMessage { child, text, .. } => {
                 if let Some(question) = &child.question {
                     self.store.answer_child_question(
@@ -396,3 +440,7 @@ mod tests;
 
 #[path = "application_reads.rs"]
 mod reads;
+
+#[path = "application_inspectors.rs"]
+mod inspectors;
+pub use inspectors::*;

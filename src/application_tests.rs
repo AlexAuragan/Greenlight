@@ -191,6 +191,38 @@ async fn application_reads_child_requests_keep_question_identity_and_filter_reco
     assert_eq!(reviewers.jobs.len(), 2);
     let target = reviewers.jobs[0].target.clone();
     assert!(target.question.is_some());
+    let Value::ReviewerInspection(Some(inspector)) = backend
+        .query(&scope, Query::ReviewerInspection)
+        .unwrap()
+        .value
+    else {
+        panic!("inspector")
+    };
+    let capture = inspector.capture();
+    let Value::ReviewerTranscript(frozen) = backend
+        .query(
+            &scope,
+            Query::ReviewerTranscript {
+                capture: capture.clone(),
+                job: target.job.clone(),
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("transcript")
+    };
+    assert!(frozen.contains("Please supply evidence"));
+    assert!(
+        backend
+            .submit(Command::StopReviewer {
+                target: scope.clone(),
+                checkpoint: inspector.checkpoint.id.clone(),
+                job: target.job.clone()
+            })
+            .is_err(),
+        "Idle inspection never grants live cancellation authority"
+    );
     let before_requests = script.lock().unwrap().requests.len();
     for (attempt, text) in [
         (target.attempt.clone(), "read failed: recorded failure"),
@@ -232,6 +264,34 @@ async fn application_reads_child_requests_keep_question_identity_and_filter_reco
             .is_ok(),
         "Sibling checkpoint progress must not retarget an unchanged question"
     );
+    let Value::ReviewerTranscript(still_frozen) = backend
+        .query(
+            &scope,
+            Query::ReviewerTranscript {
+                capture: capture.clone(),
+                job: target.job.clone(),
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("transcript")
+    };
+    assert_eq!(
+        frozen, still_frozen,
+        "Transcript capture must survive sibling checkpoint progress"
+    );
+    let mut wrong_capture = capture.clone();
+    wrong_capture.checkpoint.attempt = Some("foreign".into());
+    assert!(backend
+        .query(
+            &scope,
+            Query::ReviewerTranscript {
+                capture: wrong_capture,
+                job: target.job.clone()
+            }
+        )
+        .is_err());
     let mut guide = request.clone();
     guide.question = None;
     assert!(
@@ -274,6 +334,28 @@ async fn application_reads_child_requests_keep_question_identity_and_filter_reco
     assert!(backend
         .query(&scope, Query::ChildConversation(request))
         .is_err());
+    engine
+        .store
+        .begin_attempt(&session, "review", "later definition", "fixture")
+        .unwrap();
+    let Value::ReviewerTranscript(historical) = backend
+        .query(
+            &scope,
+            Query::ReviewerTranscript {
+                capture,
+                job: target.job.clone(),
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("historical transcript")
+    };
+    assert_eq!(
+        historical, frozen,
+        "Later attempts must not replace the captured conversation"
+    );
+
     assert_eq!(
         script.lock().unwrap().requests.len(),
         before_requests,

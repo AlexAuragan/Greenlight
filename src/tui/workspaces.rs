@@ -173,7 +173,8 @@ impl App {
             revision,
             ..Default::default()
         };
-        let snapshot = store.reviewer_snapshot(&s)?;
+        let snapshot =
+            crate::tui::reviewers::read(&crate::application::LiveApplication::new(store), &s)?;
         if self.child_workspaces.prepare.as_ref().is_some_and(|t| {
             snapshot
                 .as_ref()
@@ -281,7 +282,7 @@ impl App {
                             .agent
                             .as_ref()
                             .and_then(|state| state.workspace.as_ref())
-                            .is_some_and(|b| b.id == id)
+                            .is_some_and(|bound| bound == id)
                 })
                 .map(|(snap, _)| snap.checkpoint.id.clone());
             self.child_workspaces.rows.push(Row {
@@ -376,12 +377,7 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn workspace_action(
-        &mut self,
-        action: shell::Action,
-        root: &Path,
-        store: &Store,
-    ) -> Result<()> {
+    pub(super) fn workspace_action(&mut self, action: shell::Action, store: &Store) -> Result<()> {
         use shell::Action::*;
         let s = self.session().cloned().context("No selected session")?;
         if self.details.page != Some(details::Page::Workspaces)
@@ -404,11 +400,11 @@ impl App {
                         .is_some_and(|r| index < r.files.len())
                     {
                         self.child_workspaces.file = index;
-                        self.workspace_action(OpenWorkspace, root, store)?;
+                        self.workspace_action(OpenWorkspace, store)?;
                     }
                 } else if index < self.child_workspaces.rows.len() {
                     self.child_workspaces.index = index;
-                    self.workspace_action(OpenWorkspace, root, store)?;
+                    self.workspace_action(OpenWorkspace, store)?;
                 }
             }
             OpenWorkspace => {
@@ -506,12 +502,16 @@ impl App {
                     .continuation
                     .clone()
                     .context("Child is no longer continuable")?;
-                self.runner = Some(tui_actions::resume_reviewer(
-                    root.to_path_buf(),
-                    s.id,
-                    checkpoint,
-                    row.child.clone(),
-                ));
+                use crate::application::{Application, Command, LiveApplication, Target};
+                self.runner = Some(
+                    LiveApplication::new(store)
+                        .submit(Command::ContinueReviewer {
+                            target: Target::from(&s),
+                            checkpoint,
+                            job: row.child.clone(),
+                        })?
+                        .into_worker()?,
+                );
                 self.notice =
                     "Continuing the selected child against its bound private copy.".into();
             }

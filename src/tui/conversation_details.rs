@@ -20,9 +20,9 @@ impl App {
             .map(|(child, attempt)| (child.to_owned(), attempt.clone()))
             .context("Select an agent conversation or activity record first")?;
         let session = self.session().context("No selected session")?;
-        let snapshot = store
-            .reviewer_snapshot(session)?
-            .context("Agent conversation unavailable")?;
+        let snapshot =
+            crate::tui::reviewers::read(&crate::application::LiveApplication::new(store), session)?
+                .context("Agent conversation unavailable")?;
         if attempt.is_none() || snapshot.checkpoint.attempt != attempt {
             bail!("The agent attempt changed or its identity is unavailable. Use the full session dump for historical evidence; no other conversation was opened.");
         }
@@ -31,7 +31,12 @@ impl App {
             .iter()
             .position(|job| job.id == child)
             .context("The selected agent is no longer in this group")?;
-        let text = store.child_conversation(session, &snapshot, index)?;
+        let text = crate::tui::reviewers::transcript(
+            &crate::application::LiveApplication::new(store),
+            session,
+            &snapshot,
+            index,
+        )?;
         self.compose.details_scroll =
             (self.composer_active() && self.conversing_with_child()).then_some(self.detail_scroll);
         self.context_detail = Some(format!("Conversation details · {child} agent\nRead-only captured evidence. Includes recorded model inputs, outputs, tool results and error feedback; no requests are sent.\n\n{text}"));

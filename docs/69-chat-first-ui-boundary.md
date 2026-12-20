@@ -93,7 +93,17 @@ Grouped review now travels through `Query::GroupedEdits` as an owned snapshot. N
 
 The snapshot remains immutable until explicitly reopened: later journal writes cannot rewrite an open historical diff. Fake-backed rendering covers both step/attempt grouping and scope rejection without Store/worker dependencies. Real-adapter tests retain read-only history, distinguish fresh reads from frozen snapshots, reject a stale branch and preserve inherited fork cutoffs. The original grouping, unknown attribution, interrupted history, missing-body and rendering-limit cases remain in the full suite.
 
-The reviewer inspector is the next coupled migration: its current `parallel_review::Snapshot` still exposes a checkpoint with executable frames to presentation. That snapshot also feeds agent selection, question opening, transcript refresh, workspace preparation, stop and explicit retry. Replace it with a neutral inspection DTO and captured identity together with these consumers. Keep native attempt/checkpoint/question/ownership checks authoritative; a displayed capability is not execution permission. Preserve historical conversation access and fail refresh without retargeting the selected agent. Do not merely return the existing executable snapshot through the port.
+The reviewer inspector migration below replaces the executable snapshot and its coupled consumers with neutral data and captured commands. Native checkpoint validation and archived state remain backend-owned.
+
+### Neutral reviewer inspection and controls delivery
+
+Reviewer inspector data in the TUI no longer contains `parallel_review::Snapshot`, executable checkpoint frames, agent messages or prepared tool plans. `ReviewerInspection` carries checkpoint/attempt identity, status/report/question data, stage/workspace identifiers, command uncertainty and captured capability facts. The adapter owns the projection and charges its retained diagnostic/report text against the materialization budget. Inspector rendering and selection stay in presentation; existing detailed diagnostic wording remains backend-generated and is part of the remaining shared-label cleanup.
+
+Inspector loading, Inbox/question opening, activity drill-in, forensic conversation details and workspace capability discovery all use this contract. Consumers verify session/branch identity and complete per-agent arrays. A capability describes captured state; it never grants execution permission. Native stop validation and reviewer continuation are explicit adapter commands. Retry rejection retains inspection and drafts; command uncertainty remains non-replayable. Workspace continuation uses the same captured command port. Literal reply submission and native question guards remain unchanged.
+
+Transcript queries carry a checkpoint/attempt/step identity, agent ID and captured history cutoff. The backend reconstructs the archived checkpoint from branch-visible history as of that cutoff, checks the captured identity, and delegates to the existing bounded transcript reader. No frame or caller-supplied conversation is accepted from presentation. Later sibling checkpoint progress or a new attempt cannot replace the frozen transcript; explicit refresh still checks the selected group/agent. Invalid captures fail without opening another conversation. These are reads and cause no model/tool dispatch.
+
+Real-adapter coverage retains frozen transcripts across checkpoint progress and later attempts, rejects foreign attempt captures and refuses cancellation without a live owner. Fake fixtures load/render inspection data and transcript text with no Store, verify captured query/command payloads, keep inspection/drafts on retry rejection and refuse historical/uncertain continuation. The existing real engine/TUI reviewer, question, transcript and workspace regressions remain required.
 
 ### Remaining GL-038 delivery
 
@@ -104,10 +114,11 @@ The reviewer inspector is the next coupled migration: its current `parallel_revi
 - [x] Move child reply/guidance and automatic continuation decisions plus accounting inspections through the port, distinguishing saved input from worker startup.
 - [x] Move artifact browsing and native-edit fact aggregation through scoped queries; keep browser/diff/navigation state in presentation.
 - [x] Route immutable grouped historical edit snapshots through the port and move their formatting into presentation.
+- [x] Replace executable reviewer snapshots with neutral inspection data; migrate their question/transcript/workspace/stop/retry consumers and preserve archived conversation identity.
 - [ ] Migrate remaining inspection/opening/decision paths and command families; finish separating backend facts from presentation labels and inject the application at the whole-frontend entry point. The TUI still calls Store in these paths today.
 - [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is the neutral reviewer inspector and its coupled opening/stop/retry paths, followed by remaining command families, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is remaining command families and project/configuration metadata, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 

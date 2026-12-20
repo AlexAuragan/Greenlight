@@ -38,7 +38,10 @@ impl Application for FakeApplication {
     }
     fn submit(&self, command: Command) -> Result<Submission> {
         let session_id = command.target().session.clone();
-        let message = matches!(&command, Command::ChildMessage { .. });
+        let message = matches!(
+            &command,
+            Command::ChildMessage { .. } | Command::StopReviewer { .. }
+        );
         self.commands.borrow_mut().push(command);
         if let Some(outcome) = self.outcomes.borrow_mut().pop_front() {
             return outcome.map_err(anyhow::Error::msg);

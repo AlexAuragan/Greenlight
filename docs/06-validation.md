@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 neutral reviewer inspector and controls
+
+**978 ordinary tests pass**: 973 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new fake-adapter regressions cover neutral inspector and captured transcript loading, malformed/wrong-scope rejection, exact stop/retry command targets, draft/inspection retention on rejection and historical/uncertain continuation refusal. Extended real-adapter coverage reads frozen archived transcripts across sibling checkpoint progress and a later attempt, rejects foreign attempt captures and refuses cancellation without a live owner. Existing reviewer, Inbox/question, transcript and workspace interaction regressions pass through the migrated paths.
+
+Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass. Production TUI code no longer holds or loads executable reviewer snapshots or directly invokes reviewer stop/resume/transcript storage APIs. Native validation and archives remain backend-owned; reads cause no dispatch. Existing diagnostic wording, remaining command/metadata families, whole-frontend injection and boundary enforcement keep [GL-038 open](69-chat-first-ui-boundary.md#remaining-gl-038-delivery). No paid inference is needed.
+
 ## GL-038 grouped historical edit inspection
 
 **976 ordinary tests pass**: 971 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions verify frozen grouped-review rendering versus fresh reads, scoped rejection without replacing the open snapshot, native branch guards and inherited fork cutoffs. The original grouping tests retain separate rerun/restore/unknown attribution, history-gap handling, missing evidence and materialization/rendering limits. Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass.

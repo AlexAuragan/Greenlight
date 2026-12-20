@@ -489,3 +489,9 @@ Native edit aggregation moved from TUI code into a transaction-backed plain proj
 Grouped-edit storage now returns an owned application-port snapshot; labels and diff formatting moved into presentation. The backend still owns transaction consistency, lineage, attribution and read budgets. The snapshot carries its rendering budget rather than silently permitting larger diffs after the move. Scope validation checks both envelope and embedded session/branch. No staging, restore or permission behavior changes.
 
 Real/fake adapter tests distinguish a frozen open review from a fresh read after later journal changes, preserve fork cutoffs and reject scope changes. Reviewer inspectors remain coupled to executable checkpoint fields and their stop/retry/question/transcript consumers; their next migration must replace that entire read contract rather than expose the existing frame through the adapter.
+
+## GL-038 neutral reviewer inspector and controls
+
+Removed executable reviewer snapshots from production TUI state and reads. The application projection retains only identity, inspection fields and captured capabilities; full checkpoints, conversations and tool plans stay in the backend. Stop and explicit reviewer/workspace continuation use captured adapter commands and native execution guards. A rejected retry retains the inspector and composer draft. Detailed legacy diagnostic wording remains a separate presentation-label cleanup item.
+
+Historical transcript reads reconstruct a branch-visible archived checkpoint at the captured cutoff, validate exact group/attempt/agent identity and use the existing bounded reader. A frozen transcript remains stable across later checkpoint progress and attempts. Real/fake regressions cover native idle-stop rejection, historical transcript identity, scope/shape rejection, captured stop/retry payloads and uncertain-command replay refusal. No new scheduler, authority mechanism or model dispatch from reads.

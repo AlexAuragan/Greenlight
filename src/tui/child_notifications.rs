@@ -87,9 +87,11 @@ impl App {
             self.notice = "No unanswered child questions in this session.".into();
             return Ok(false);
         };
-        let snapshot = store
-            .reviewer_snapshot(&session)?
-            .context("Child group no longer available")?;
+        let snapshot = crate::tui::reviewers::read(
+            &crate::application::LiveApplication::new(store),
+            &session,
+        )?
+        .context("Child group no longer available")?;
         let index = snapshot
             .jobs()
             .iter()

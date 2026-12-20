@@ -21,7 +21,7 @@ pub(super) enum Page {
 }
 #[derive(Default)]
 pub(super) struct Details {
-    pub reviewers: Option<crate::parallel_review::Snapshot>,
+    pub reviewers: Option<crate::application::ReviewerInspection>,
     pub reviewer_index: usize,
     pub child_conversation: Option<String>,
     pub groups: Option<crate::edit_groups::Review>,
@@ -494,7 +494,12 @@ impl App {
                     .as_ref()
                     .context("Child snapshot unavailable")
                     .and_then(|snapshot| {
-                        store.child_conversation(&session, snapshot, self.details.reviewer_index)
+                        crate::tui::reviewers::transcript(
+                            &crate::application::LiveApplication::new(store),
+                            &session,
+                            snapshot,
+                            self.details.reviewer_index,
+                        )
                     })
                     .unwrap_or_else(|error| format!("Child conversation unavailable: {error:#}"));
                 self.details.text = text.clone();
@@ -505,7 +510,10 @@ impl App {
         }
         if matches!(page, Page::Reviewers | Page::ReviewerReport) {
             if page == Page::Reviewers {
-                let next = match store.reviewer_snapshot(&session) {
+                let next = match crate::tui::reviewers::read(
+                    &crate::application::LiveApplication::new(store),
+                    &session,
+                ) {
                     Ok(snapshot) => snapshot,
                     Err(error) => {
                         if let Some(old) = &mut self.details.reviewers {
@@ -798,8 +806,8 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                                 "{}{} · {}",
                                 job.agent
                                     .as_ref()
-                                    .and_then(|state| state.source.as_ref())
-                                    .map(|source| format!("step {} · ", source.step))
+                                    .and_then(|state| state.stage.as_ref())
+                                    .map(|source| format!("step {} · ", source))
                                     .unwrap_or_default(),
                                 job.model,
                                 job.output

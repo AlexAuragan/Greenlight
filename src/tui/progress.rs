@@ -463,7 +463,10 @@ impl App {
         if chat {
             if let Some((child, attempt)) = target {
                 let session = self.session().context("No session")?;
-                if let Some(snapshot) = store.reviewer_snapshot(session)? {
+                if let Some(snapshot) = crate::tui::reviewers::read(
+                    &crate::application::LiveApplication::new(store),
+                    session,
+                )? {
                     if snapshot.current && snapshot.checkpoint.attempt.as_ref() == Some(&attempt) {
                         if let Some(index) = snapshot.jobs().iter().position(|j| j.id == child) {
                             self.details.reviewers = Some(snapshot);

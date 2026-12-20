@@ -310,9 +310,11 @@ impl App {
                 attempt,
                 question,
             } => {
-                let snapshot = store
-                    .reviewer_snapshot(&session)?
-                    .context("No current child group")?;
+                let snapshot = crate::tui::reviewers::read(
+                    &crate::application::LiveApplication::new(store),
+                    &session,
+                )?
+                .context("No current child group")?;
                 let index = snapshot
                     .jobs()
                     .iter()

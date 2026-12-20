@@ -1238,7 +1238,7 @@ impl App {
             | BindWorkspace | ContinueWorkspace | ToggleWorkspaceFile | ImportWorkspace
             | DiscardWorkspace | WorkspaceStatus | ChooseWorkspace | ConfirmWorkspace
             | CancelWorkspace | WorkspaceRow(_) => {
-                self.workspace_action(action, root, store)?;
+                self.workspace_action(action, store)?;
             }
             AnswerPending => return self.open_pending_question(root, store),
             Reviewers => {
@@ -1353,9 +1353,11 @@ impl App {
                     .context("No selected child")?
                     .id
                     .clone();
-                let next = store
-                    .reviewer_snapshot(selected)?
-                    .context("No child group")?;
+                let next = crate::tui::reviewers::read(
+                    &crate::application::LiveApplication::new(store),
+                    selected,
+                )?
+                .context("No child group")?;
                 if old.checkpoint.session != next.checkpoint.session
                     || old.checkpoint.branch != next.checkpoint.branch
                     || old.checkpoint.attempt.is_none()
@@ -1450,8 +1452,8 @@ impl App {
                             s.jobs()[self.details.reviewer_index]
                                 .agent
                                 .as_ref()
-                                .and_then(|a| a.source.as_ref())
-                                .map(|source| source.step.as_str())
+                                .and_then(|a| a.stage.as_ref())
+                                .map(|source| source.as_str())
                                 .unwrap_or(&s.checkpoint.step)
                         )
                     })
@@ -1467,61 +1469,11 @@ impl App {
                 self.shell.actions_focus = false;
             }
             StopReviewer => {
-                let selected = self.session().context("No selected session")?;
-                let snapshot = self
-                    .details
-                    .reviewers
-                    .as_ref()
-                    .context("No reviewer snapshot")?;
-                let job = snapshot
-                    .jobs()
-                    .get(self.details.reviewer_index)
-                    .context("No selected reviewer")?;
-                self.notice=match store.request_reviewer_stop(selected,&snapshot.checkpoint.id,&job.id) {
-                    Ok(())=>"Reviewer cancellation requested; wait for acknowledgement. Its sibling continues; completion/billing may be uncertain.".into(),
-                    Err(error)=>format!("Reviewer stop not requested: {error:#}"),
-                };
+                self.stop_inspected_reviewer(&crate::application::LiveApplication::new(store));
                 self.refresh_run_details(store);
             }
             RetryReviewer => {
-                if self.runner.is_some() || self.manager_job.is_some() {
-                    self.notice = "Stop active execution before retrying a reviewer.".into();
-                    return Ok(false);
-                }
-                let session = self.session().context("No selected session")?;
-                let snapshot = self
-                    .details
-                    .reviewers
-                    .as_ref()
-                    .context("No reviewer snapshot")?;
-                let job = snapshot
-                    .jobs()
-                    .get(self.details.reviewer_index)
-                    .context("No selected reviewer")?;
-                if !snapshot.can_continue(self.details.reviewer_index) {
-                    self.notice = if job
-                        .agent
-                        .as_ref()
-                        .and_then(|state| state.command.as_ref())
-                        .is_some_and(|run| run.result.is_none())
-                    {
-                        "Command outcome uncertain; replay refused. Inspect the conversation and sandbox recovery, then use a fresh attempt.".into()
-                    } else {
-                        "Reviewer is historical, active or already retained; refresh before retrying.".into()
-                    };
-                    return Ok(false);
-                }
-                store.ensure_project_available()?;
-                self.runner = Some(tui_actions::resume_reviewer(
-                    root.to_path_buf(),
-                    session.id.clone(),
-                    snapshot.checkpoint.id.clone(),
-                    job.id.clone(),
-                ));
-                self.details.close();
-                self.clear_diagnostic();
-                self.result_open = false;
-                self.notice="Validating selected reviewer and saved workspace; other reviewers will not be dispatched.".into();
+                self.continue_inspected_reviewer(&crate::application::LiveApplication::new(store))?;
             }
             RetrySaved => {
                 if let Err(error) = store.ensure_project_available() {
