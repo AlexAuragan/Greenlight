@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 first backend query slice
+
+**961 ordinary tests pass**: 956 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Three focused regressions pass: session/branch/current-step attempt-window scope and database-error propagation; metadata-only event lookup with fork cutoffs, foreign/unknown rejection and an oversized body; and activity grouping/navigation driven entirely by plain session/attempt/history snapshots without Store, SQLite, workers or providers.
+
+Production TUI SQL in compose/progress/workspaces is replaced by guarded backend queries; remaining TUI `.db` references are test-only fault injection. Existing workspace stepper behavior uses the neutral Unicode-width utility instead of Ratatui in shared code. Full workflow/TUI regressions remain intact. This is the first query slice, not completed frontend/backend separation: the injectable query/command port, broader snapshot consumers and fake command-sink scenarios remain open in [GL-038's delivery contract](69-chat-first-ui-boundary.md#first-delivery-backend-query-ownership). No inference, tool authority or execution-policy change.
+
 ## GL-041 production host TLS trust
 
 **958 ordinary tests pass**: 953 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Two focused unit tests cover bounded/regular/absolute PEM loading, host symlinks, FIFO rejection, mixed invalid DER, and isolated startup snapshots across dotenv, recapture and file mutation. The new real-CLI TLS integration covers default and selected named providers, valid host trust, hostname mismatch, root/private project dotenv isolation and invalid/relative host bundles; rejected trust sends no HTTP request. These are ordinary deterministic loopback checks with a public test fixture, no external TLS service or OpenSSL/Python runtime dependency and no installed CA.
