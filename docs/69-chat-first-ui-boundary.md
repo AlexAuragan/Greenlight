@@ -1,6 +1,6 @@
 # Chat-first interaction and frontend/backend separation
 
-Recorded 2026-12-12 from user feedback. This is a backlog/design brief, not an implemented refactor or a committed replacement layout. GL-037 is accepted as good enough for now; its feature branch is still unmerged.
+Recorded 2026-12-12 from user feedback. This is the delivery contract for GL-038 and the product brief for GL-039, not a committed replacement layout. GL-037 was accepted and merged. The first GL-038 query slice is implemented on the current feature branch; the complete injectable boundary remains open.
 
 ## Product direction — GL-039
 
@@ -22,12 +22,36 @@ There is useful separation already, but it is not complete:
 | --- | --- | --- |
 | Engine, continuation, parallel-review and Store modules | The checked authority modules do not import the TUI/Ratatui; CLI and TUI share execution rules | Preserve this direction and enforce the import boundary |
 | `src/tui_actions.rs` | Existing typed worker/approval transport delegates to Engine and guarded operations | Evolve/reuse it as the application adapter; avoid a competing scheduler |
-| `src/tui/compose.rs`, `src/tui/progress.rs` | Direct SQL queries for attempt boundaries and grouping | Move authoritative queries behind backend query methods; expose plain snapshots |
+| `src/tui/compose.rs`, `src/tui/progress.rs` | Production SQL removed; scoped attempt windows come from Store, grouping consumes plain attempt snapshots | Feed the same data through the injectable application port |
 | `src/tui.rs` and action handlers | Frontend coordinates Store reads, workers and presentation state together | Make a small application boundary injectable instead of binding every UI test to a real Store/Engine |
-| `src/workspace_view.rs` | Shared workspace projection also does Ratatui-dependent width formatting | Keep backend state independent of widgets; move formatting to presentation or use neutral text utilities |
-| Existing TUI tests | Strong scripted/integration coverage, often with real SQLite/engine-generated fixtures | Retain these; add pure UI scenarios backed by a deterministic fake adapter |
+| `src/workspace_view.rs` | Ratatui width dependency removed; existing neutral Unicode width utility preserves layout calculations | Remaining shortcut/presentation labels should not define backend commands |
+| Existing TUI tests | Real-adapter coverage retained; activity grouping/navigation also has a plain-snapshot fixture that creates no Store or database | Add full fake-adapter scenarios and a command sink |
 
 This is a focused inspection, not proof that every module is already decoupled. Renaming files alone will not satisfy GL-038.
+
+## First delivery: backend query ownership
+
+All three audited production SQL sites are out of the frontend. The remaining `.db` uses under `src/tui/` are test-only fault injection, not application reads/mutations.
+
+| Backend query | Plain result | Scope and errors |
+| --- | --- | --- |
+| `Store::attempt_window(session, attempt)` | Optional start and exclusive next-start event IDs | Current session/branch/step only. Legacy untyped child records may follow an ended attempt until the next same-step attempt; `end_event` is not a substitute. Missing/foreign targets return None; database failures propagate. |
+| Existing `Store::attempts(session)` | Owned attempt records | Bounded branch lineage with fork cutoffs and inherited-partial state. Activity grouping receives these records, not a Store or SQL cursor. |
+| `Store::event_location(session, event)` | Branch and raw timestamp | Visible session lineage and ancestor cutoffs; hidden/foreign/unknown records fail. The event body is not loaded, including when it exceeds the body limit. Workspace presentation formats the returned timestamp. |
+
+The legacy-chat fallback now explicitly requires the selected step as well as session/branch identity. Typed historical records keep their existing exact-attempt selection. A time window for legacy untyped records is a fallback, not proof of child run/stage identity; the future conversation port must retain typed identities and uncertainty. Query failures no longer silently become empty grouping/chat state. These are read boundaries; execution, permission, retry and worker transport rules are unchanged.
+
+`App::rebuild_progress` accepts Session, AttemptInfo records and history values. A deterministic fixture constructs those values directly, groups interleaved questioning/working agents, distinguishes response-format errors from tool failures, drills into a group, preserves reading scope across refresh and clears it on a branch change. It opens no database, starts no worker and uses no provider. This is a pure fixture for one view, not a completed injectable application adapter.
+
+### Remaining GL-038 delivery
+
+- [x] Move audited production SQL into guarded backend queries; consume plain attempt records in activity grouping.
+- [x] Remove Ratatui from the shared workspace projection's width calculations using the existing neutral Unicode utility.
+- [ ] Introduce the reusable injectable application query/command port, evolving the existing `tui_actions` transport. Own session/branch/revision and captured command targets at the boundary; reuse Store/Engine guards instead of another scheduler or one wrapper per button.
+- [ ] Feed session/workspace, conversation/Inbox and request/review views through owned snapshots; finish separating backend facts from presentation labels/formatting. The TUI still calls Store directly in many places today.
+- [ ] Add a deterministic fake adapter plus typed command sink for the interaction scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
+
+The next implementation slice is the injectable port and its first real/fake consumers. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 
@@ -53,6 +77,6 @@ Keep three test layers:
 
 Done means we can change a layout or test a chat-first prototype by substituting the frontend/fake adapter, without changing execution policy or duplicating runtime state. No engine behavior change should be bundled merely to make a UI experiment pass.
 
-## Next existing coding item
+## Relationship to GL-022
 
-GL-022 protocol reliability, named provider routing, context measurements, advisory provenance, bounded candidates and versioned root projection support are implemented on the unmerged branch. The [root controller](72-context-measurement-and-compaction.md#opt-in-root-controller--2026-12-13) now requires an explicit threshold and stays off by default. Typed child/stage advisory provenance is implemented; scoped read-agent candidate/checkpoint support and an explicit opt-in child controller are implemented; bounded eligible-prefix selection is implemented; the [local Qwen evaluation harness](73-context-compaction-evaluation.md) is implemented; live evaluation is the next gate; live root/read-agent quality evaluation is still required before a default policy. Retrieval and MCP remain later slices. This work is independent of the deferred chat redesign; GL-038's backend boundary must be established before that redesign is implemented.
+Provider routing, bounded retrieval and guarded root MCP work are implemented. The bounded API compaction evidence supports the current [experimental opt-in policy](72-context-measurement-and-compaction.md#current-delivery-policy), not general quality/default-trigger acceptance. Provider host trust (GL-041) is implemented separately. Further repetitions of synthetic compaction trials do not block GL-038; indexing remains conditional on measured retrieval need. The frontend/backend boundary must be established before the GL-039 redesign.

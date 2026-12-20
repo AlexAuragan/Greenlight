@@ -104,8 +104,8 @@ impl App {
     }
     pub(super) fn rebuild_progress(
         &mut self,
-        store: &Store,
         session: &Session,
+        attempts: &[crate::store::AttemptInfo],
         history: &[(i64, String, String, String)],
     ) {
         let scope = (session.id.clone(), session.active_branch.clone());
@@ -117,12 +117,10 @@ impl App {
             None
         };
         let visible: BTreeSet<_> = history.iter().map(|e| e.0).collect();
-        let mut attempts = Vec::new();
-        if let Ok(mut query) = store.db.prepare("SELECT id,step,start_event,end_event FROM step_attempts WHERE session=?1 ORDER BY start_event") {
-            if let Ok(rows) = query.query_map([&session.id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,Option<i64>>(3)?))) {
-                attempts = rows.flatten().filter(|a|visible.contains(&a.2)).collect();
-            }
-        }
+        let attempts: Vec<_> = attempts
+            .iter()
+            .filter(|attempt| visible.contains(&attempt.start_event))
+            .collect();
         let mut groups: Vec<Group> = Vec::new();
         self.progress.records.clear();
         let mut roots = BTreeMap::new();
@@ -136,8 +134,8 @@ impl App {
             let attempt = attempts
                 .iter()
                 .rev()
-                .find(|a| a.1 == *step && a.2 <= *id)
-                .map(|a| a.0.clone())
+                .find(|a| a.step == *step && a.start_event <= *id)
+                .map(|a| a.id.clone())
                 .unwrap_or_else(|| format!("unknown:{fallback}"));
             let key = (attempt.clone(), step.clone());
             let root = *roots.entry(key).or_insert_with(|| {
@@ -626,6 +624,69 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn query_snapshots_group_and_navigate_agents_without_a_database() {
+        let mut session = Session {
+            id: "fixture-session".into(),
+            workflow: "review".into(),
+            goal: "Inspect changes".into(),
+            active_branch: "fixture-branch".into(),
+            current_step: "review".into(),
+            status: "running".into(),
+        };
+        let attempt = crate::store::AttemptInfo {
+            id: "attempt-1".into(),
+            step: "review".into(),
+            definition_event: 1,
+            start_event: 2,
+            end_event: None,
+            status: "running".into(),
+        };
+        let history: Vec<_> = [
+            (2,"step.started",""),
+            (3,"parallel.child-started",r#"{"job":"correctness","source":{"step":"inspect"}}"#),
+            (4,"parallel.child-started",r#"{"job":"safety","source":{"step":"inspect"}}"#),
+            (5,"parallel.child-question",r#"{"job":"correctness","question":{"text":"Which behavior should change?"}}"#),
+            (6,"parallel.child-tool-requested",r#"{"job":"safety","child_step":"inspect"}"#),
+            (7,"parallel.child-turn",r#"{"job":"safety","validation_error":"invalid action","result":"No tool attempted"}"#),
+        ].into_iter().map(|(id,kind,data)|(id,"review".into(),kind.into(),data.into())).collect();
+        let mut app = App::new(Some(&session.id));
+        app.rebuild_progress(&session, std::slice::from_ref(&attempt), &history);
+        let correctness = app
+            .progress
+            .groups
+            .iter()
+            .find(|g| g.child.as_deref() == Some("correctness"))
+            .unwrap();
+        assert_eq!(correctness.state, "Needs your answer");
+        assert_eq!(correctness.attempt.as_deref(), Some("attempt-1"));
+        let selected = correctness.id;
+        let safety = app
+            .progress
+            .groups
+            .iter()
+            .find(|g| g.child.as_deref() == Some("safety"))
+            .unwrap();
+        assert_eq!(
+            (safety.calls, safety.protocol_errors, safety.tool_failures),
+            (1, 1, 0)
+        );
+        app.progress.index = app
+            .progress
+            .rows()
+            .iter()
+            .position(|(i, event)| app.progress.groups[*i].id == selected && event.is_none())
+            .unwrap();
+        app.drill_progress();
+        assert_eq!(app.progress.zoom.last(), Some(&selected));
+        app.rebuild_progress(&session, std::slice::from_ref(&attempt), &history);
+        assert_eq!(app.progress.zoom.last(), Some(&selected));
+        session.active_branch = "another-branch".into();
+        app.rebuild_progress(&session, &[], &[]);
+        assert!(app.progress.zoom.is_empty());
+        assert!(app.progress.groups.is_empty());
+    }
 
     #[test]
     fn interleaved_children_keep_stages_and_original_records_without_writes() {

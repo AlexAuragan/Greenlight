@@ -707,7 +707,7 @@ impl App {
                 show_all: self.show_all,
             };
             if self.activity_generation.as_ref() != Some(&generation) {
-                self.rebuild_progress(store, &session, &history);
+                self.rebuild_progress(&session, &store.attempts(&session)?, &history);
                 self.activity_cards = crate::activity_cards::Projection::build(&history);
                 self.activity_generation = Some(generation);
                 self.activity_rows = history

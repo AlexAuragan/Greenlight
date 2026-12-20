@@ -374,7 +374,7 @@ impl SessionWorkspace {
             .map(|s| format!("{} {}", s.state.marker(), s.id))
             .collect();
         let all = labels.join("  ");
-        if ratatui::text::Line::raw(&all).width() <= width {
+        if unicode_width::UnicodeWidthStr::width(all.as_str()) <= width {
             return all;
         }
         let current = self.steps.iter().position(|s| s.id == current).unwrap_or(0);
@@ -395,7 +395,7 @@ impl SessionWorkspace {
             } else {
                 (left, right + 1)
             };
-            if ratatui::text::Line::raw(render(l, r)).width() > width {
+            if unicode_width::UnicodeWidthStr::width(render(l, r).as_str()) > width {
                 break;
             }
             left = l;
@@ -603,6 +603,6 @@ mod tests {
         let text = view.stepper("étape17", 78);
         assert!(text.contains("étape17"));
         assert!(text.starts_with('…') && text.ends_with('…'));
-        assert!(ratatui::text::Line::raw(text).width() <= 78);
+        assert!(unicode_width::UnicodeWidthStr::width(text.as_str()) <= 78);
     }
 }

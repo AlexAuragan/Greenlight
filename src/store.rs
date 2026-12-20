@@ -55,6 +55,20 @@ pub struct ArtifactMetadata {
     pub bytes: Option<u64>,
     pub(crate) blob: String,
 }
+/// Half-open event scope for legacy records in one current-branch step attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttemptWindow {
+    pub start_event: i64,
+    pub next_start_event: Option<i64>,
+}
+
+/// Branch-visible event metadata, without its potentially large body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventLocation {
+    pub branch: String,
+    pub timestamp: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct AttemptInfo {
     pub id: String,
@@ -562,6 +576,31 @@ impl Store {
         }
         Ok(events)
     }
+    pub fn event_location(&self, s: &Session, id: i64) -> Result<EventLocation> {
+        for (branch, cutoff) in self.lineage(&s.active_branch)? {
+            if id > cutoff {
+                continue;
+            }
+            let location = self
+                .db
+                .query_row(
+                    "SELECT branch,timestamp FROM events WHERE session=?1 AND branch=?2 AND id=?3",
+                    params![s.id, branch, id],
+                    |row| {
+                        Ok(EventLocation {
+                            branch: row.get(0)?,
+                            timestamp: row.get(1)?,
+                        })
+                    },
+                )
+                .optional()?;
+            if let Some(location) = location {
+                return Ok(location);
+            }
+        }
+        bail!("Event is not visible on the selected branch")
+    }
+
     pub fn event_body(&self, s: &Session, id: i64) -> Result<String> {
         for (branch, cutoff) in self.lineage(&s.active_branch)? {
             if id > cutoff {
@@ -869,6 +908,27 @@ impl Store {
         }
         Ok(versions.into_values().collect())
     }
+    /// Legacy child records lack an explicit attempt identity. Their fallback
+    /// scope stops at the next same-step attempt on this branch, not end_event:
+    /// saved answers may be recorded after a blocked attempt ends.
+    pub fn attempt_window(&self, s: &Session, attempt: &str) -> Result<Option<AttemptWindow>> {
+        let start = self.db.query_row(
+            "SELECT start_event FROM step_attempts WHERE id=?1 AND session=?2 AND branch=?3 AND step=?4",
+            params![attempt, s.id, s.active_branch, s.current_step], |row|row.get::<_,i64>(0),
+        ).optional()?;
+        let Some(start_event) = start else {
+            return Ok(None);
+        };
+        let next_start_event = self.db.query_row(
+            "SELECT min(start_event) FROM step_attempts WHERE session=?1 AND branch=?2 AND step=?3 AND start_event>?4",
+            params![s.id, s.active_branch, s.current_step, start_event], |row|row.get(0),
+        )?;
+        Ok(Some(AttemptWindow {
+            start_event,
+            next_start_event,
+        }))
+    }
+
     pub fn attempts(&self, s: &Session) -> Result<Vec<AttemptInfo>> {
         let mut result = Vec::new();
         for (branch, cutoff) in self.lineage(&s.active_branch)? {
@@ -1049,6 +1109,99 @@ mod tests {
             .current_run_artifacts(&session, "step")
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn query_snapshots_attempt_windows_scope_step_session_branch_and_errors() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let mut session = store.create("demo", "goal", "review").unwrap();
+        let first = store
+            .begin_attempt(&session, "review", "first", "fixture")
+            .unwrap();
+        let start = store.latest_attempt(&session, "review").unwrap().1;
+        let other_step = store
+            .begin_attempt(&session, "implement", "other", "fixture")
+            .unwrap();
+        assert_eq!(
+            store.attempt_window(&session, &first).unwrap(),
+            Some(AttemptWindow {
+                start_event: start,
+                next_start_event: None
+            })
+        );
+        assert!(store
+            .attempt_window(&session, &other_step)
+            .unwrap()
+            .is_none());
+        let second = store
+            .begin_attempt(&session, "review", "second", "fixture")
+            .unwrap();
+        let next = store.latest_attempt(&session, "review").unwrap().1;
+        assert_eq!(
+            store
+                .attempt_window(&session, &first)
+                .unwrap()
+                .unwrap()
+                .next_start_event,
+            Some(next)
+        );
+        assert!(store
+            .attempt_window(&session, &second)
+            .unwrap()
+            .unwrap()
+            .next_start_event
+            .is_none());
+        let foreign = store.create("demo", "foreign", "review").unwrap();
+        assert!(store.attempt_window(&foreign, &first).unwrap().is_none());
+        assert!(store.attempt_window(&session, "unknown").unwrap().is_none());
+        store.fork(&mut session, start, "review").unwrap();
+        assert!(
+            store.attempt_window(&session, &first).unwrap().is_none(),
+            "Legacy fallback must not expand into an ancestor branch"
+        );
+        store.db.execute_batch("DROP TABLE step_attempts").unwrap();
+        assert!(
+            store.attempt_window(&session, &first).is_err(),
+            "Database errors are not an empty chat"
+        );
+    }
+
+    #[test]
+    fn query_snapshots_event_locations_respect_lineage_cutoffs_without_loading_bodies() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let mut session = store.create("demo", "goal", "review").unwrap();
+        let parent = session.active_branch.clone();
+        let visible = store
+            .event(
+                &session,
+                Some("review"),
+                "user.message",
+                &"large body ".repeat(100),
+            )
+            .unwrap();
+        let hidden = store
+            .event(&session, Some("review"), "user.message", "later parent")
+            .unwrap();
+        let foreign = store.create("demo", "foreign", "review").unwrap();
+        let foreign_event = store
+            .event(&foreign, None, "user.message", "foreign")
+            .unwrap();
+        store.fork(&mut session, visible, "review").unwrap();
+        let own = store.event(&session, None, "user.message", "own").unwrap();
+        store.limits.blob_bytes = 16;
+        let location = store.event_location(&session, visible).unwrap();
+        assert_eq!(location.branch, parent);
+        assert!(!location.timestamp.is_empty());
+        assert!(store.event_body(&session, visible).is_err());
+        assert_eq!(
+            store.event_location(&session, own).unwrap().branch,
+            session.active_branch
+        );
+        for id in [hidden, foreign_event, i64::MAX] {
+            assert!(store.event_location(&session, id).is_err());
+        }
     }
 
     #[test]

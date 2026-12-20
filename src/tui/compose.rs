@@ -54,8 +54,14 @@ impl App {
     ) -> Result<()> {
         let question = target.question.as_ref();
         let history = store.history(session)?;
-        let start = target.attempt.as_ref().and_then(|attempt|store.db.query_row("SELECT start_event FROM step_attempts WHERE id=?1 AND session=?2 AND branch=?3", rusqlite::params![attempt,session.id,session.active_branch], |r|r.get::<_,i64>(0)).ok());
-        let next = start.and_then(|start|store.db.query_row("SELECT min(start_event) FROM step_attempts WHERE session=?1 AND branch=?2 AND step=?3 AND start_event>?4",rusqlite::params![session.id,session.active_branch,session.current_step,start],|r|r.get::<_,Option<i64>>(0)).ok().flatten());
+        let window = target
+            .attempt
+            .as_deref()
+            .map(|attempt| store.attempt_window(session, attempt))
+            .transpose()?
+            .flatten();
+        let start = window.as_ref().map(|window| window.start_event);
+        let next = window.as_ref().and_then(|window| window.next_start_event);
         let applied = history
             .iter()
             .filter(|e| e.2 == "parallel.child-answer-applied")

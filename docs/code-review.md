@@ -1,5 +1,11 @@
 # Code review
 
+## GL-038 first query boundary
+
+Production SQL in child chat, activity grouping and workspace rows now delegates to Store. Attempt-window lookup uses explicit session/branch/current-step scope and preserves the legacy exclusive next-same-step boundary, rather than incorrectly using end_event for late replies. Event metadata validates session lineage/fork cutoffs and does not materialize event bodies. Grouping reuses existing bounded lineage-aware attempts instead of a separate session-wide SQL scan. Database errors propagate instead of silently appearing as empty data.
+
+Activity grouping takes plain Session/AttemptInfo/history values; its new fixture opens no Store, starts no worker and exercises interleaved questions/tool work, format-error versus tool-failure counts, navigation, refresh and branch changes. Shared workspace width calculations now use the existing Unicode utility without importing Ratatui. Permissions, worker commands and execution policy are unchanged. This is the first slice: broad Store dependencies and presentation labels remain, and the injectable query/command port plus fake command sink are still GL-038 work. [Contract and remaining steps](69-chat-first-ui-boundary.md#first-delivery-backend-query-ownership).
+
 ## GL-041 frozen provider host trust
 
 A small startup snapshot replaces two inconsistent paths: inference ignored `SSL_CERT_FILE`, while pricing reread mutable ambient trust after dotenv. CLI startup and the dotenv boundary capture host roots once; provider/pricing construction only consumes that snapshot. Absent capture uses built-in public roots, not a late environment lookup. The private API-evaluation adapter is removed, so API trials now exercise production TLS setup. Provider construction returns a contextual error instead of panicking on invalid user-supplied roots; named transports propagate the same failure.

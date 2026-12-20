@@ -195,14 +195,11 @@ impl App {
             if !seen.insert(id.to_owned()) {
                 continue;
             }
-            let (branch, timestamp): (String, String) = store.db.query_row(
-                "SELECT branch,timestamp FROM events WHERE id=?1",
-                [event.0],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )?;
-            if branch != s.active_branch {
+            let location = store.event_location(&s, event.0)?;
+            if location.branch != s.active_branch {
                 continue;
             }
+            let timestamp = location.timestamp;
             let ordinal = history
                 .iter()
                 .filter(|prior| {
