@@ -50,10 +50,10 @@ The legacy-chat fallback now explicitly requires the selected step as well as se
 | Surface | Current contract |
 | --- | --- |
 | `Target` | Captured session ID and active branch; the real adapter resolves fresh storage state and refuses a changed branch. Historical read families will need explicit contracts rather than silently changing this target. |
-| Query families | Bounded attempts and event metadata, full/preview history, execution/workspace projections, current reviewer overview and captured child conversation. Legacy attempt windows are now internal to conversation projection, so the redundant public window query was removed. Existing Store scope/lineage/resource/error rules remain authoritative. Queries do not start a worker or dispatch provider/tool work. |
+| Query families | Bounded attempts and event metadata, full/preview history, execution/workspace projections, current reviewer overview, captured child conversation and session usage/accounting. Legacy attempt windows are now internal to conversation projection, so the redundant public window query was removed. Existing Store scope/lineage/resource/error rules remain authoritative. Queries do not start a worker or dispatch provider/tool work. |
 | `Snapshot` | Owned plain value plus target and connection-local read generation. Consumers check target and expected value family before consumption; activity loading retains the previous model on failure. The generation is not a durable revision, an atomic composite snapshot or a command grant. The existing whole-refresh generation remains captured before loading dependent views. |
-| Command family | Workspace prepare/bind/import/discard with original checkpoint, child, workspace, head, selected files, explicit choice and discard-stamp fields. Commands retain those values; they never replace them with a latest selection. |
-| Real command execution | Fresh branch preflight, then the original worker. The worker rechecks branch and native owner/checkpoint/head/stamp/permission rules after dispatch, closing the preflight race. The project root comes from the bound backend Store, not a frontend-supplied command path. |
+| Command families | Workspace prepare/bind/import/discard retains checkpoint, child, workspace, head, selected files, choice and discard stamp. Child replies/guidance retain attempt/agent/question or checkpoint identity and literal text. Reviewer continuation carries checkpoint/agent identity. Commands never replace captured values with the latest selection. |
+| Real command execution | Fresh branch preflight, then native persistence (`Saved`) or the original worker (`Worker`). Workers retain native owner/checkpoint/head/stamp/permission checks after dispatch; preflight and continuation hints are not authorization. The project root comes from the bound backend Store, not a frontend-supplied command path. |
 
 Activity loading, session discovery, full/preview history, Inbox/request overviews, child conversations and workspace projections use the real port. Activity loading also accepts the fake port directly. Workspace confirmation accepts either port: size/running-work/conflict-choice controls stay in presentation; submission goes through the backend. Immediate submission rejection retains the frozen confirmation for inspection; it does not start a worker, retarget or retry automatically. An asynchronous worker failure still follows the existing outcome path.
 
@@ -73,16 +73,23 @@ Question replies retain attempt/agent/question identity across unrelated sibling
 
 Fake-backed fixtures now load and render an Inbox with two waiting agents at narrow/wide sizes, preserve drafts across query failures, show unknown availability for incomplete history, and render child-chat delivery/failure/question entries without a Store or worker. Wrong-question data leaves the previous conversation intact. Real-adapter tests exercise history budget previews versus corruption, filtering of foreign-attempt evidence, stable questions across checkpoint progress and guidance/stale-question refusal. Existing opening/decision guards remain native and are not bypassed by these read models.
 
+### Child decisions and accounting delivery
+
+The command port now accepts captured child replies/guidance and explicit reviewer continuation. `Submission::Saved` is distinct from `Submission::Worker`: persistence succeeds independently of a later continuation attempt. The real adapter delegates saving to native question/attempt/agent checks and checkpoint-pinned guidance checks. A continuation hint only describes saved state; the existing worker revalidates ownership and checkpoint before execution. Replies remain literal, including slash-prefixed text and whitespace. Rejected saves retain drafts; successful saves clear them even if continuation cannot start, preventing misleading duplicate-send advice.
+
+Usage/accounting inspections use a session/branch-scoped query and retain selection by exact request ID. Missing requests are not replaced with the latest request. Fake-backed tests cover rejected saves, successful saves followed by continuation failure, guidance without automatic continuation and mismatched accounting scope. Real-adapter tests retain question identity across sibling progress, reject stale guidance and save literal answers without inference.
+
 ### Remaining GL-038 delivery
 
 - [x] Move audited production SQL into guarded backend queries; consume plain attempt records in activity grouping.
 - [x] Remove Ratatui from the shared workspace projection's width calculations using the existing neutral Unicode utility.
 - [x] Introduce the reusable injectable application query/command port with scoped read snapshots, workspace commands and first real/fake consumers, reusing existing worker/native guards.
 - [x] Feed project session discovery, full/preview history, workspace state, current reviewer/Inbox and child-chat loading through owned read models, with fake-backed Inbox rendering and captured question identities.
+- [x] Move child reply/guidance and automatic continuation decisions plus accounting inspections through the port, distinguishing saved input from worker startup.
 - [ ] Migrate remaining inspection/opening/decision paths and command families; finish separating backend facts from presentation labels and inject the application at the whole-frontend entry point. The TUI still calls Store in these paths today.
 - [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is remaining request/reviewer/artifact/edit inspections and command families, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is remaining reviewer/artifact/edit inspections and command families, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 

@@ -471,3 +471,9 @@ TUI checks cover explicit read-only versus Conversation recipients, cancellation
 ## Sandbox stack closure — 2026-11-28
 
 Reviewed supervisor lifetime/control pipe and quarantine, bounded pipeline results, pinned direct HTTPS transport/staging, recipe binding and copied-source/native import guards. No new blocker was found in these scoped paths. The final parallel suite exposed a fixture lock-release timing assumption; explicit unlock makes the intended recovery state deterministic without changing runtime recovery. Removed one duplicated edit-overflow assignment and a permanent TODO-status claim from benchmark errors. Final functional evidence, measured limits and deliberate GL-023/GL-025 follow-ups are recorded in the [acceptance review](57-sandbox-validation-review.md) and [validation results](06-validation.md). This is not an exhaustive application security audit.
+
+## GL-038 child decisions and accounting adapter
+
+Child-message persistence and worker startup are separate submission results. The application adapter owns native reply/guidance validation and optional continuation discovery; the TUI owns draft clearing, focus and notices. Optional observation after a successful save cannot turn that save into an error. Continuing remains a separate command using the returned checkpoint and the existing guarded worker. No scheduler or permission policy is duplicated.
+
+Usage inspections now query the adapter and validate both envelope and report scope. Exact selected request IDs remain presentation state; missing requests are never silently substituted. Tests cover save rejection, literal answers, stale guidance, sibling checkpoint progress, continuation failure after persistence and mismatched accounting scope. Remaining inspections, explicit opening/decision handlers and whole-frontend injection keep GL-038 open.

@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 child decisions and accounting migration
+
+**971 ordinary tests pass**: 966 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass. Two new fake-adapter regressions cover draft retention after save rejection, literal command payloads, successful persistence followed by continuation failure, guidance without automatic continuation and scoped accounting without request substitution. Extended real-adapter tests save literal answers across sibling checkpoint progress, reject stale guidance and verify reads/saving do not dispatch inference.
+
+Child commands reuse native persistence and guarded continuation workers; saved input is reported separately from worker startup. Usage queries retain exact request selection. No live model calls are needed for this slice. Remaining reviewer/artifact/edit inspections, opening/decision handlers and whole-frontend injection keep [GL-038 open](69-chat-first-ui-boundary.md#remaining-gl-038-delivery).
+
 ## GL-038 session/history and Inbox/chat read migration
 
 **969 ordinary tests pass**: 964 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Four new focused read-model regressions pass; strict all-target Clippy and actual Rust 1.89.0 all-target compilation pass. Backend tests preserve native full/preview history limits, distinguish corrupted storage from a resource-limited preview, filter foreign-attempt chat records and retain native question identity across checkpoint progress while rejecting stale questions/guidance. Reads add no scripted model requests.

@@ -29,6 +29,12 @@ fn application_adapter_queries_are_scoped_read_only_and_keep_storage_errors() {
         .unpack(&target)
         .unwrap();
     assert!(matches!(value, Value::EventLocation(location) if location.branch == target.branch));
+    let Value::Usage(report) = backend.query(&target, Query::Usage).unwrap().value else {
+        panic!("usage snapshot")
+    };
+    assert_eq!(report.session, target.session);
+    assert_eq!(report.branch, target.branch);
+    assert!(report.calls.is_empty());
     assert_eq!(store.history(&session).unwrap(), before);
     let foreign = store.create("demo", "foreign", "review").unwrap();
     let foreign_event = store
@@ -76,6 +82,8 @@ fn application_adapter_commands_refuse_stale_branches_and_reuse_guarded_worker()
             target: Target::from(&session),
             work,
         })
+        .unwrap()
+        .into_worker()
         .unwrap();
     // The existing worker rejects an invalid captured checkpoint/child; the port
     // must not synthesize success, grant authority or start model inference.
@@ -232,10 +240,39 @@ async fn application_reads_child_requests_keep_question_identity_and_filter_reco
             .is_err(),
         "Guidance keeps its checkpoint guard"
     );
-    let mut changed = request;
+    let mut changed = request.clone();
     changed.question = Some("different-question".into());
     assert!(backend
         .query(&scope, Query::ChildConversation(changed))
+        .is_err());
+    let mut stale_guide = request.clone();
+    stale_guide.question = None;
+    assert!(backend
+        .submit(Command::ChildMessage {
+            target: scope.clone(),
+            child: stale_guide,
+            text: "guide".into(),
+        })
+        .is_err());
+    let literal = "  /restart is evidence\nkeep whitespace  ";
+    let Submission::Saved { continuation } = backend
+        .submit(Command::ChildMessage {
+            target: scope.clone(),
+            child: request.clone(),
+            text: literal.into(),
+        })
+        .unwrap()
+    else {
+        panic!("saved reply")
+    };
+    assert_eq!(continuation.unwrap().checkpoint, checkpoint.id);
+    let history = engine.store.history(&session).unwrap();
+    assert!(history
+        .iter()
+        .any(|event| event.2 == "parallel.child-answer"
+            && serde_json::from_str::<serde_json::Value>(&event.3).unwrap()["message"] == literal));
+    assert!(backend
+        .query(&scope, Query::ChildConversation(request))
         .is_err());
     assert_eq!(
         script.lock().unwrap().requests.len(),

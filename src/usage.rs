@@ -579,7 +579,7 @@ pub enum Scope {
     Branch,
     Visible,
 }
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Report {
     pub scope: String,
     pub session: String,

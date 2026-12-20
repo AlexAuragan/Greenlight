@@ -362,7 +362,10 @@ impl App {
             },
             work,
         };
-        match application.submit(command) {
+        match application
+            .submit(command)
+            .and_then(crate::application::Submission::into_worker)
+        {
             Ok(runner) => self.runner = Some(runner),
             Err(error) => {
                 self.child_workspaces.pending = Some(pending);

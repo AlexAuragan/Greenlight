@@ -424,6 +424,21 @@ impl App {
         };
         Ok(history)
     }
+    pub(super) fn read_usage(
+        application: &dyn crate::application::Application,
+        session: &Session,
+    ) -> Result<crate::usage::Report> {
+        use crate::application::{Query, Target, Value};
+        let target = Target::from(session);
+        let (_, value) = application.query(&target, Query::Usage)?.unpack(&target)?;
+        let Value::Usage(report) = value else {
+            bail!("Unexpected application accounting snapshot");
+        };
+        if report.session != session.id || report.branch != session.active_branch {
+            bail!("Accounting scope changed; no request substituted");
+        }
+        Ok(*report)
+    }
     pub(super) fn read_workspace(
         application: &dyn crate::application::Application,
         session: &Session,
@@ -677,7 +692,7 @@ impl App {
             let usage = if unchanged && self.details.report.is_some() {
                 Ok(self.details.report.take().unwrap())
             } else {
-                store.usage_report(&session, crate::usage::Scope::Session)
+                Self::read_usage(&crate::application::LiveApplication::new(store), &session)
             };
             self.attention = self.workspace.as_ref().and_then(|workspace| {
                 attention::project(

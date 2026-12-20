@@ -8,6 +8,7 @@ pub(crate) struct FakeApplication {
     pub queries: RefCell<Vec<(Target, Query)>>,
     pub responses: RefCell<VecDeque<std::result::Result<Snapshot, String>>>,
     pub commands: RefCell<Vec<Command>>,
+    pub outcomes: RefCell<VecDeque<std::result::Result<Submission, String>>>,
     pub submit_error: RefCell<Option<String>>,
     pub workers: RefCell<Vec<FakeWorker>>,
 }
@@ -35,12 +36,18 @@ impl Application for FakeApplication {
             .context("No fixture query response")?
             .map_err(anyhow::Error::msg)
     }
-    fn submit(&self, command: Command) -> Result<Runner> {
-        let Command::Workspace { target, .. } = &command;
-        let session_id = target.session.clone();
+    fn submit(&self, command: Command) -> Result<Submission> {
+        let session_id = command.target().session.clone();
+        let message = matches!(&command, Command::ChildMessage { .. });
         self.commands.borrow_mut().push(command);
+        if let Some(outcome) = self.outcomes.borrow_mut().pop_front() {
+            return outcome.map_err(anyhow::Error::msg);
+        }
         if let Some(error) = self.submit_error.borrow().as_ref() {
             bail!("{error}");
+        }
+        if message {
+            return Ok(Submission::Saved { continuation: None });
         }
         let (prompt_tx, prompts) = mpsc::channel();
         let (finished_tx, finished) = mpsc::channel();
@@ -50,7 +57,7 @@ impl Application for FakeApplication {
             _prompts: prompt_tx,
             _answers: answer_rx,
         });
-        Ok(Runner {
+        Ok(Submission::Worker(Runner {
             workspace_outcome: Some(Default::default()),
             tool_rerun: false,
             live: None,
@@ -59,6 +66,6 @@ impl Application for FakeApplication {
             prompts,
             finished,
             answers,
-        })
+        }))
     }
 }

@@ -96,6 +96,7 @@ pub struct ChildConversation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
+    Usage,
     History,
     ExecutionState,
     Workspace,
@@ -106,6 +107,7 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    Usage(Box<crate::usage::Report>),
     History(HistoryView),
     ExecutionState(crate::session_execution::ExecutionState),
     Workspace(Box<crate::workspace_view::SessionWorkspace>),
@@ -131,13 +133,56 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
-    Workspace { target: Target, work: WorkspaceWork },
+    Workspace {
+        target: Target,
+        work: WorkspaceWork,
+    },
+    ChildMessage {
+        target: Target,
+        child: ConversationTarget,
+        text: String,
+    },
+    ContinueReviewer {
+        target: Target,
+        checkpoint: String,
+        job: String,
+    },
+}
+impl Command {
+    pub fn target(&self) -> &Target {
+        match self {
+            Self::Workspace { target, .. }
+            | Self::ChildMessage { target, .. }
+            | Self::ContinueReviewer { target, .. } => target,
+        }
+    }
+}
+#[derive(Clone, Debug)]
+pub struct ReviewerContinuation {
+    pub checkpoint: String,
+    pub job: String,
+}
+pub enum Submission {
+    Worker(Runner),
+    Saved {
+        continuation: Option<ReviewerContinuation>,
+    },
+}
+impl Submission {
+    pub fn into_worker(self) -> Result<Runner> {
+        match self {
+            Self::Worker(worker) => Ok(worker),
+            Self::Saved { .. } => {
+                bail!("Application command saved input without starting a worker")
+            }
+        }
+    }
 }
 pub trait Application {
     fn sessions(&self) -> Result<SessionCatalog>;
     fn generation(&self) -> Result<(u64, i64)>;
     fn query(&self, target: &Target, query: Query) -> Result<Snapshot>;
-    fn submit(&self, command: Command) -> Result<Runner>;
+    fn submit(&self, command: Command) -> Result<Submission>;
 }
 
 pub struct LiveApplication<'a> {
@@ -171,6 +216,10 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::Usage => Value::Usage(Box::new(
+                self.store
+                    .usage_report(&session, crate::usage::Scope::Session)?,
+            )),
             Query::Workspace => {
                 Value::Workspace(Box::new(crate::workspace_view::SessionWorkspace::load(
                     self.store,
@@ -210,25 +259,88 @@ impl Application for LiveApplication<'_> {
             value,
         })
     }
-    fn submit(&self, command: Command) -> Result<Runner> {
+    fn submit(&self, command: Command) -> Result<Submission> {
+        let target = command.target().clone();
+        let session = self.resolve(&target)?;
+        let root = self
+            .store
+            .directory
+            .parent()
+            .and_then(std::path::Path::parent)
+            .context("Application project root unavailable")?
+            .to_path_buf();
         match command {
-            Command::Workspace { target, work } => {
-                self.resolve(&target)?;
-                let root = self
-                    .store
-                    .directory
-                    .parent()
-                    .and_then(std::path::Path::parent)
-                    .context("Application project root unavailable")?
-                    .to_path_buf();
-                // The existing worker rechecks branch/owner/checkpoint/head and
-                // native policy after this preflight; this is not authorization.
-                Ok(tui_actions::workspace_action(
-                    root,
-                    target.session,
-                    target.branch,
-                    work,
-                ))
+            Command::Workspace { target, work } => Ok(Submission::Worker(
+                tui_actions::workspace_action(root, target.session, target.branch, work),
+            )),
+            Command::ContinueReviewer {
+                target,
+                checkpoint,
+                job,
+            } => Ok(Submission::Worker(tui_actions::resume_reviewer(
+                root,
+                target.session,
+                checkpoint,
+                job,
+            ))),
+            Command::ChildMessage { child, text, .. } => {
+                if let Some(question) = &child.question {
+                    self.store.answer_child_question(
+                        &root,
+                        &session,
+                        child.attempt.as_deref().context("Missing child attempt")?,
+                        &child.job,
+                        question,
+                        &text,
+                    )?;
+                } else {
+                    self.store.queue_reviewer_guidance(
+                        &root,
+                        &session,
+                        &child.checkpoint,
+                        &child.job,
+                        &text,
+                    )?;
+                }
+                // Saving succeeded. Subsequent observation can only affect the
+                // continuation hint, never turn persisted input into a failure.
+                let continuation = if child.question.is_some()
+                    && self.store.ensure_project_available().is_ok()
+                {
+                    self.store
+                        .pending_continuation(&session, false)
+                        .ok()
+                        .flatten()
+                        .filter(|checkpoint| {
+                            if checkpoint.attempt != child.attempt
+                                || checkpoint.branch != target.branch
+                            {
+                                return false;
+                            }
+                            let crate::continuation::Frame::ParallelReview { jobs, .. } =
+                                &checkpoint.frame
+                            else {
+                                return false;
+                            };
+                            jobs.iter().any(|job| {
+                                job.id == child.job
+                                    && job
+                                        .agent
+                                        .as_ref()
+                                        .and_then(|state| state.question.as_ref())
+                                        .is_some_and(|question| {
+                                            Some(question.id.as_str()) == child.question.as_deref()
+                                        })
+                            })
+                        })
+                        .map(|checkpoint| ReviewerContinuation {
+                            checkpoint: checkpoint.id,
+                            job: child.job,
+                        })
+                } else {
+                    None
+                };
+                Ok(Submission::Saved { continuation })
             }
         }
     }

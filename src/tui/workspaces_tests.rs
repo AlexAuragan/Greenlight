@@ -576,7 +576,9 @@ fn application_adapter_workspace_confirmation_keeps_exact_payload_and_can_reject
     let commands = fake.commands.borrow();
     assert_eq!(commands.len(), 2);
     for command in commands.iter() {
-        let Command::Workspace { target, work } = command;
+        let Command::Workspace { target, work } = command else {
+            panic!("Workspace command")
+        };
         assert_eq!(target.session, "fixture");
         assert_eq!(target.branch, "branch-a");
         let tui_actions::WorkspaceWork::Import {

@@ -375,7 +375,8 @@ impl App {
                 .as_ref()
                 .is_some_and(|r| r.session == scope.0 && r.branch == scope.1)
             {
-                self.details.report = store.usage_report(&s, crate::usage::Scope::Session).ok();
+                self.details.report =
+                    Self::read_usage(&crate::application::LiveApplication::new(store), &s).ok();
             }
             self.details.scope = Some(scope);
         } else if let Some(previous) = self.details.page {
@@ -1578,5 +1579,47 @@ mod diagnostic_tests {
         assert!(!app.details.reviewers.as_ref().unwrap().current);
         assert!(app.notice.contains("group changed"));
         assert!(received.try_recv().is_err());
+    }
+}
+
+#[cfg(test)]
+mod application_accounting_tests {
+    use super::*;
+    #[test]
+    fn application_accounting_rejects_mismatched_scope_without_substituting_a_request() {
+        use crate::application::{fixture::FakeApplication, Snapshot, Target, Value};
+        let session = Session {
+            id: "fixture".into(),
+            workflow: "review".into(),
+            goal: "Review".into(),
+            active_branch: "branch".into(),
+            current_step: "review".into(),
+            status: "blocked".into(),
+        };
+        let fake = FakeApplication::default();
+        let mut app = App::new(Some(&session.id));
+        app.details.selected = Some("captured-request".into());
+        for branch in ["branch", "foreign"] {
+            fake.responses.borrow_mut().push_back(Ok(Snapshot {
+                target: Target::from(&session),
+                revision: (1, 1),
+                value: Value::Usage(Box::new(crate::usage::Report {
+                    scope: "session".into(),
+                    session: session.id.clone(),
+                    branch: branch.into(),
+                    totals: Default::default(),
+                    by_model: Default::default(),
+                    by_attempt: Default::default(),
+                    calls: vec![],
+                })),
+            }));
+        }
+        app.details.report = Some(App::read_usage(&fake, &session).unwrap());
+        assert_eq!(app.details.selected.as_deref(), Some("captured-request"));
+        assert!(app.details.selected_call().is_none());
+        assert!(App::read_usage(&fake, &session).is_err());
+        assert_eq!(app.details.report.as_ref().unwrap().branch, "branch");
+        assert_eq!(app.details.selected.as_deref(), Some("captured-request"));
+        assert!(fake.commands.borrow().is_empty());
     }
 }

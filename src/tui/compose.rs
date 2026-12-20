@@ -294,14 +294,17 @@ impl App {
             self.notice = "Enter a message first; nothing sent.".into();
             return;
         }
-        if let Some(selected) = self.session() {
+        if let Some(selected) = self
+            .session()
+            .filter(|_| self.compose.mode != Mode::Reviewer)
+        {
             match store.session(&selected.id) {
                 Ok(current)
                     if current.active_branch == selected.active_branch
                         && (self.compose.mode != Mode::Step
                             || current.current_step == selected.current_step) => {}
                 Ok(_) => {
-                    self.notice="Target changed. Review the session/branch/step before sending; draft retained.".into();
+                    self.notice = "Target changed. Review the session/branch/step before sending; draft retained.".into();
                     return;
                 }
                 Err(e) => {
@@ -318,56 +321,7 @@ impl App {
                 self.compose.mode == Mode::Conversation,
             ),
             Mode::Reviewer => {
-                let result = (|| -> Result<_> {
-                    let selected = self.session().context("No selected session")?.clone();
-                    let target = self
-                        .compose
-                        .reviewer_targets
-                        .get(&self.compose.scope)
-                        .context("Choose Guide or Reply for a child first")?
-                        .clone();
-                    if let Some(question) = &target.question {
-                        store.answer_child_question(
-                            root,
-                            &selected,
-                            target.attempt.as_deref().context("Missing child attempt")?,
-                            &target.job,
-                            &question.id,
-                            &self.composer,
-                        )?;
-                    } else {
-                        store.queue_reviewer_guidance(
-                            root,
-                            &selected,
-                            &target.checkpoint,
-                            &target.job,
-                            &self.composer,
-                        )?;
-                    }
-                    Ok((selected, target))
-                })();
-                match result {
-                    Ok((selected,target))=>{
-                        self.composer.clear();
-                        self.focus=self.main_focus();
-                        if target.question.is_some() {
-                            self.notice="Reply saved verbatim. Continue the selected child after any active worker stops.".into();
-                            if self.runner.is_none() && store.ensure_project_available().is_ok() {
-                                if let Ok(Some(cp)) = store.pending_continuation(&selected, false) {
-                                    let same_question = cp.attempt == target.attempt && cp.branch == selected.active_branch
-                                        && matches!(&cp.frame, crate::continuation::Frame::ParallelReview { jobs, .. } if jobs.iter().any(|job| job.id == target.job && job.agent.as_ref().and_then(|state| state.question.as_ref()).is_some_and(|question| target.question.as_ref().is_some_and(|old| old.id == question.id))));
-                                    if same_question {
-                                        self.runner = Some(tui_actions::resume_reviewer(root.to_path_buf(), selected.id, cp.id, target.job));
-                                        self.clear_diagnostic();
-                                        self.result_open = false;
-                                        self.notice="Reply saved; validating and continuing the selected child. Tool permissions remain separate.".into();
-                                    } else { self.notice="Reply saved. The child or execution changed; inspect its current state before continuing.".into(); }
-                                }
-                            }
-                        } else { self.notice="Reviewer guidance queued. An in-flight request is unchanged; explicitly continue the reviewer after it pauses. Siblings continue.".into(); }
-                    },
-                    Err(error)=>self.notice=format!("Message not saved: {error:#}. Draft retained; refresh children and select Guide or Reply again."),
-                }
+                self.submit_child_message(&crate::application::LiveApplication::new(store))
             }
             Mode::Command => {
                 if !self.composer.starts_with('/') {
@@ -383,6 +337,74 @@ impl App {
             }
         }
     }
+    pub(super) fn submit_child_message(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) {
+        use crate::application::{Command, ConversationTarget, Submission, Target};
+        let saved = (|| -> Result<_> {
+            let selected = self.session().context("No selected session")?;
+            if self.compose.scope.0.as_deref() != Some(selected.id.as_str())
+                || self.compose.scope.1.as_deref() != Some(selected.active_branch.as_str())
+            {
+                bail!("Child message scope changed");
+            }
+            let child = self
+                .compose
+                .reviewer_targets
+                .get(&self.compose.scope)
+                .context("Choose Guide or Reply for a child first")?
+                .clone();
+            let target = Target::from(selected);
+            let result = application.submit(Command::ChildMessage {
+                target: target.clone(),
+                child: ConversationTarget::from(&child),
+                text: self.composer.clone(),
+            })?;
+            Ok((target, child, result))
+        })();
+        match saved {
+            Err(error) => {
+                self.notice = format!("Message not saved: {error:#}. Draft retained; refresh children and select Guide or Reply again.");
+            }
+            Ok((target, child, result)) => {
+                let Submission::Saved { continuation } = result else {
+                    self.notice = "Unexpected child-message outcome; saved state is uncertain. Inspect before retrying; draft retained.".into();
+                    return;
+                };
+                self.composer.clear();
+                self.focus = self.main_focus();
+                if child.question.is_none() {
+                    self.notice = "Reviewer guidance queued. An in-flight request is unchanged; explicitly continue the reviewer after it pauses. Siblings continue.".into();
+                    return;
+                }
+                self.notice = "Reply saved verbatim. Continue the selected child after any active worker stops.".into();
+                if self.runner.is_none() {
+                    if let Some(continuation) = continuation {
+                        match application
+                            .submit(Command::ContinueReviewer {
+                                target,
+                                checkpoint: continuation.checkpoint,
+                                job: continuation.job,
+                            })
+                            .and_then(Submission::into_worker)
+                        {
+                            Ok(runner) => {
+                                self.runner = Some(runner);
+                                self.clear_diagnostic();
+                                self.result_open = false;
+                                self.notice = "Reply saved; validating and continuing the selected child. Tool permissions remain separate.".into();
+                            }
+                            Err(error) => {
+                                self.notice = format!("Reply saved; continuation did not start: {error:#}. Inspect current state before continuing.");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn resume_instruction(&mut self, root: &Path, store: &Store, instruction: String) {
         let result = (|| -> Result<Session> {
             if self.runner.is_some() {
@@ -1762,6 +1784,90 @@ mod tests {
 #[cfg(test)]
 mod application_read_tests {
     use super::*;
+    #[test]
+    fn application_decisions_keep_drafts_and_distinguish_saved_from_continuation_failure() {
+        use crate::application::{
+            fixture::FakeApplication, ChildTarget, Command, ReviewerContinuation, Submission,
+        };
+        let session = Session {
+            id: "fixture".into(),
+            workflow: "review".into(),
+            goal: "Review".into(),
+            active_branch: "branch".into(),
+            current_step: "review".into(),
+            status: "blocked".into(),
+        };
+        let mut app = App::new(Some(&session.id));
+        app.sessions = vec![session.clone()];
+        app.compose.mode = Mode::Reviewer;
+        app.compose.scope = (
+            Some(session.id.clone()),
+            Some(session.active_branch.clone()),
+            Mode::Reviewer,
+        );
+        app.compose.reviewer_targets.insert(
+            app.compose.scope.clone(),
+            ChildTarget {
+                checkpoint: "old-checkpoint".into(),
+                job: "reader".into(),
+                attempt: Some("attempt".into()),
+                question: Some(crate::child_agent::Question {
+                    id: "question".into(),
+                    text: "Evidence?".into(),
+                }),
+            },
+        );
+        let literal = "  /restart is literal\nkeep this  ";
+        app.composer = literal.into();
+        let fake = FakeApplication::default();
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Err("question expired".into()));
+        app.submit_child_message(&fake);
+        assert_eq!(app.composer, literal);
+        assert!(app.notice.contains("Draft retained"));
+        fake.outcomes.borrow_mut().push_back(Ok(Submission::Saved {
+            continuation: Some(ReviewerContinuation {
+                checkpoint: "new-checkpoint".into(),
+                job: "reader".into(),
+            }),
+        }));
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Err("continuation scope changed".into()));
+        app.submit_child_message(&fake);
+        assert!(app.composer.is_empty());
+        assert!(app.runner.is_none());
+        assert!(app
+            .notice
+            .contains("Reply saved; continuation did not start"));
+        let commands = fake.commands.borrow();
+        assert_eq!(commands.len(), 3);
+        for command in &commands[..2] {
+            let Command::ChildMessage { child, text, .. } = command else {
+                panic!("child message")
+            };
+            assert_eq!(text, literal);
+            assert_eq!(child.question.as_deref(), Some("question"));
+            assert_eq!(child.attempt.as_deref(), Some("attempt"));
+        }
+        assert!(
+            matches!(&commands[2], Command::ContinueReviewer { checkpoint, job, .. } if checkpoint == "new-checkpoint" && job == "reader")
+        );
+        drop(commands);
+        app.compose
+            .reviewer_targets
+            .get_mut(&app.compose.scope)
+            .unwrap()
+            .question = None;
+        app.composer = "literal guidance".into();
+        app.submit_child_message(&fake);
+        assert!(app.composer.is_empty());
+        assert!(app.notice.contains("guidance queued"));
+        assert_eq!(fake.commands.borrow().len(), 4);
+        assert!(fake.workers.borrow().is_empty());
+    }
+
     #[test]
     fn application_reads_chat_renders_neutral_entries_and_refuses_a_changed_question() {
         use crate::application::{
