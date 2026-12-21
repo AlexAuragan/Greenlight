@@ -48,6 +48,7 @@ mod reading;
 #[path = "tui_reading_tests.rs"]
 mod reading_tests;
 mod recovery;
+mod recovery_controls;
 mod result;
 mod reviewers;
 mod routing;
@@ -1290,37 +1291,21 @@ impl App {
             return;
         }
         if instruction == "/mcp" {
-            match store.mcp_report() {
-                Ok(report) => {
-                    self.clear_diagnostic();
-                    self.context_detail = Some(report);
-                    self.detail_scroll = 0;
-                    self.composer.clear();
-                }
-                Err(error) => self.raise_diagnostic(format!("MCP outcomes unavailable: {error:#}")),
-            }
+            self.open_mcp_recovery(&crate::application::LiveApplication::new(store));
             return;
         }
         if let Some(command) = original
             .strip_prefix("/mcp-ack ")
             .filter(|_| !original.contains('\n'))
         {
-            if self.runner.is_some() || self.manager_job.is_some() {
-                self.notice = "Stop execution before acknowledging remote effects.".into();
-                return;
-            }
             let (id, note) = command
                 .split_once(char::is_whitespace)
                 .unwrap_or((command, ""));
-            match store.acknowledge_mcp(id, note.trim()) {
-                Ok(()) => {
-                    self.composer.clear();
-                    self.context_detail = store.mcp_report().ok();
-                    self.detail_scroll = 0;
-                    self.notice = "Recovery note recorded. No remote call was rerun or verified; workflow stays stopped.".into();
-                }
-                Err(error) => self.raise_diagnostic(format!("MCP recovery refused: {error:#}")),
-            }
+            self.acknowledge_mcp_recovery(
+                &crate::application::LiveApplication::new(store),
+                id,
+                note.trim(),
+            );
             return;
         }
         if instruction == "/recover" {
@@ -1328,14 +1313,12 @@ impl App {
                 self.notice = "Cannot recover while this TUI's worker is active.".into();
                 return;
             }
-            if let Some(session) = self.session() {
-                self.notice = match store.recover_session(&session.id) {
-                    Ok(message) => message,
-                    Err(error) => format!("Recovery refused: {error:#}"),
-                };
-            } else {
-                self.notice = "No session selected.".into();
-            }
+            self.notice = match self
+                .recover_selected_owner(&crate::application::LiveApplication::new(store))
+            {
+                Ok(message) => message,
+                Err(error) => format!("Recovery refused: {error:#}"),
+            };
             self.composer.clear();
             return;
         }

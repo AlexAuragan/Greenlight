@@ -226,6 +226,15 @@ impl Store {
     }
 
     pub fn recover_session(&self, id: &str) -> Result<String> {
+        self.recover_session_on(id, None)
+    }
+    pub(crate) fn recover_selected_session(
+        &self,
+        selected: &crate::store::Session,
+    ) -> Result<String> {
+        self.recover_session_on(&selected.id, Some(&selected.active_branch))
+    }
+    fn recover_session_on(&self, id: &str, branch: Option<&str>) -> Result<String> {
         // Never infer death from PID reuse, elapsed time, or a UI's status.
         let _project = self.project_lock()?;
         let project = self.project_record()?;
@@ -237,6 +246,10 @@ impl Store {
         }
         let _lock = self.session_lock(id)?;
         let mut session = self.session(id)?;
+        if branch.is_some_and(|expected| expected != session.active_branch) {
+            bail!("Recovery target branch changed; refresh without retargeting");
+        }
+
         if project.is_none() && !self.has_execution_record(id)? && session.status != "running" {
             return Ok("No interrupted execution to recover; session unchanged.".into());
         }

@@ -205,6 +205,9 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    RecoverOwner {
+        target: Target,
+    },
     StartSession {
         target: Target,
         step: String,
@@ -238,7 +241,8 @@ pub enum Command {
 impl Command {
     pub fn target(&self) -> &Target {
         match self {
-            Self::StartSession { target, .. }
+            Self::RecoverOwner { target }
+            | Self::StartSession { target, .. }
             | Self::ReviewArtifact { target, .. }
             | Self::StopReviewer { target, .. }
             | Self::Workspace { target, .. }
@@ -253,6 +257,9 @@ pub struct ReviewerContinuation {
     pub job: String,
 }
 pub enum Submission {
+    OwnerRecovered {
+        message: String,
+    },
     ArtifactReviewed {
         changed: bool,
     },
@@ -265,13 +272,15 @@ impl Submission {
     pub fn into_worker(self) -> Result<Runner> {
         match self {
             Self::Worker(worker) => Ok(worker),
-            Self::ArtifactReviewed { .. } | Self::Saved { .. } => {
+            Self::OwnerRecovered { .. } | Self::ArtifactReviewed { .. } | Self::Saved { .. } => {
                 bail!("Application command did not start a worker")
             }
         }
     }
 }
 pub trait Application {
+    fn mcp_report(&self) -> Result<String>;
+    fn acknowledge_mcp(&self, intent: &str, note: &str) -> Result<()>;
     fn workflows(&self) -> Result<Vec<crate::session_picker::WorkflowChoice>>;
     fn create_session(&self, workflow: &str, goal: &str) -> Result<Session>;
     fn project(&self) -> Result<ProjectState>;
@@ -297,6 +306,12 @@ impl<'a> LiveApplication<'a> {
     }
 }
 impl Application for LiveApplication<'_> {
+    fn mcp_report(&self) -> Result<String> {
+        self.store.mcp_report()
+    }
+    fn acknowledge_mcp(&self, intent: &str, note: &str) -> Result<()> {
+        self.store.acknowledge_mcp(intent, note)
+    }
     fn workflows(&self) -> Result<Vec<crate::session_picker::WorkflowChoice>> {
         let root = self
             .store
@@ -477,6 +492,9 @@ impl Application for LiveApplication<'_> {
             .context("Application project root unavailable")?
             .to_path_buf();
         match command {
+            Command::RecoverOwner { .. } => Ok(Submission::OwnerRecovered {
+                message: self.store.recover_selected_session(&session)?,
+            }),
             Command::StartSession { target, step } => {
                 if session.status != "ready" || session.current_step != step {
                     bail!(

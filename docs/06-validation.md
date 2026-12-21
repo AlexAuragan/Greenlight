@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 owner and MCP recovery controls
+
+**986 ordinary tests pass**: 981 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions cover live/stale owner recovery refusal, unchanged history on refusal/no-op, recovery without dispatch, unresolved MCP outcomes after owner recovery, exact acknowledgement notes and explicit no-replay/no-remote-verification evidence. Fake interactions preserve drafts after refusal and distinguish successful acknowledgement from later report failure. Existing ownership, quarantine, approval and real-CLI MCP recovery regressions remain intact.
+
+Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass. Owner/MCP recovery and project-owner navigation use the application boundary; native locks, ledger transitions and permission/grant rules remain authoritative. No paid inference or remote MCP call is required. Restart/restore, remaining commands/inspections and whole-frontend injection keep [GL-038 open](69-chat-first-ui-boundary.md#remaining-gl-038-delivery).
+
 ## GL-038 workflow discovery, creation and initial startup
 
 **984 ordinary tests pass**: 979 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions cover catalog reads, definition revalidation after discovery, empty/literal goals, draft retention after rejected creation, ready-session persistence without attempts, created-but-not-started feedback and captured startup commands without duplicate persistence. Native locked-claim checks reject stale branch/step/state without publishing ownership or modifying history; busy-project startup leaves the saved session ready.

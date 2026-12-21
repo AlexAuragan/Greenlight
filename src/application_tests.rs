@@ -737,3 +737,101 @@ fn application_creation_discovers_and_revalidates_definitions_without_starting_w
         .is_err());
     assert_eq!(store.history(&created).unwrap(), blocked);
 }
+
+#[test]
+fn application_recovery_retains_native_owner_and_mcp_guards_without_resuming_or_replay() {
+    use crate::mcp_journal::{Authorization, GrantKey, State};
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let mut session = store.create("demo", "goal", "work").unwrap();
+    let target = Target::from(&session);
+    let backend = LiveApplication::new(&store);
+    let owner = store.claim_execution(&session.id, None).unwrap();
+    store
+        .begin_attempt(&session, "work", "fixture", "fixture")
+        .unwrap();
+    let (context, guard) = store.approval_context(&session, "work").unwrap();
+    let intent = store
+        .prepare_mcp_call(
+            &context,
+            GrantKey {
+                alias: "mcp.issues.lookup".into(),
+                registration_sha256: "a".repeat(64),
+                definition_sha256: "b".repeat(64),
+            },
+            serde_json::json!({"issue":"fixture"}),
+            Authorization::Once,
+            None,
+        )
+        .unwrap();
+    store
+        .transition_mcp_call(&context, &intent.id, State::Dispatched, None)
+        .unwrap();
+    let live_history = store.history(&session).unwrap();
+    assert!(backend
+        .submit(Command::RecoverOwner {
+            target: target.clone()
+        })
+        .is_err());
+    assert!(backend
+        .acknowledge_mcp(&intent.id, "must wait for owner")
+        .is_err());
+    assert_eq!(store.history(&session).unwrap(), live_history);
+    drop(guard);
+    drop(owner); // Interrupted ownership and uncertain remote outcome remain durable.
+    let before_report = store.history(&session).unwrap();
+    assert!(backend.mcp_report().unwrap().contains(&intent.id));
+    assert_eq!(store.history(&session).unwrap(), before_report);
+    let Submission::OwnerRecovered { message } = backend
+        .submit(Command::RecoverOwner {
+            target: target.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("owner recovery")
+    };
+    assert!(message.contains("did not resume"));
+    assert_eq!(store.session(&session.id).unwrap().status, "blocked");
+    assert!(store.ensure_no_pending_mcp().is_err());
+    assert!(backend.acknowledge_mcp(&intent.id, " ").is_err());
+    let note = "  /resume is evidence, not an instruction\n";
+    backend.acknowledge_mcp(&intent.id, note).unwrap();
+    let saved = store.mcp_intents().unwrap().remove(0);
+    assert_eq!(saved.state, State::Acknowledged);
+    let evidence = saved.evidence.unwrap();
+    assert_eq!(evidence["user_note"], note);
+    assert_eq!(evidence["replayed"], false);
+    assert_eq!(evidence["remote_outcome_verified_by_greenlight"], false);
+    assert_eq!(
+        store.execution_state(&session.id).unwrap(),
+        crate::session_execution::ExecutionState::Idle
+    );
+    let acknowledged = store.history(&session).unwrap();
+    assert!(backend.acknowledge_mcp(&intent.id, "duplicate").is_err());
+    assert_eq!(store.history(&session).unwrap(), acknowledged);
+    let noop = backend
+        .submit(Command::RecoverOwner {
+            target: target.clone(),
+        })
+        .unwrap();
+    assert!(matches!(noop, Submission::OwnerRecovered { .. }));
+    assert_eq!(store.history(&session).unwrap(), acknowledged);
+    store
+        .fork(&mut session, acknowledged.last().unwrap().0, "work")
+        .unwrap();
+    let before_stale = store.history(&session).unwrap();
+    assert!(backend
+        .submit(Command::RecoverOwner {
+            target: target.clone()
+        })
+        .is_err());
+    let mut stale = session.clone();
+    stale.active_branch = target.branch;
+    assert!(store.recover_selected_session(&stale).is_err());
+    assert_eq!(store.history(&session).unwrap(), before_stale);
+    assert!(store
+        .usage_report(&session, crate::usage::Scope::Session)
+        .unwrap()
+        .calls
+        .is_empty());
+}

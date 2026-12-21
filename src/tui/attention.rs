@@ -374,12 +374,13 @@ impl App {
             self.notice = "Recovery refused: a local worker is active. No work resumed.".into();
             return Ok(());
         }
-        let id = self.session().context("No selected session")?.id.clone();
-        match store.recover_session(&id) {
+        match self.recover_selected_owner(&crate::application::LiveApplication::new(store)) {
             Ok(_) => {
                 self.clear_diagnostic();
-                self.refresh(store)?;
-                self.notice="Owner recovery check finished. No work resumed; review recorded state and unfinished writes.".into();
+                self.notice = match self.refresh(store) {
+                    Ok(()) => "Owner recovery check finished. No work resumed; review recorded state and unfinished writes.".into(),
+                    Err(error) => format!("Owner recovery finished; refresh failed: {error:#}. No work resumed; inspect recorded state before continuing."),
+                };
             }
             Err(error) => {
                 self.notice = format!("Owner recovery refused: {error:#}. No work resumed.")

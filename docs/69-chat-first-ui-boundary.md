@@ -133,6 +133,16 @@ Creation rejection keeps the workflow/goal draft. Once persistence succeeds, a r
 
 Real/fake adapter tests cover changed definitions after discovery, empty/literal goals, read-only catalogs, ready-state persistence without attempts, stale claim rejection with no ownership/history publication, project-busy startup and captured startup payloads. Existing child-only discovery and TUI creation/navigation regressions remain required. Remaining execution/decision commands, further inspections, whole-frontend injection and shared-label/import-boundary cleanup keep GL-038 open.
 
+### Owner and MCP recovery controls delivery
+
+`Command::RecoverOwner` carries the selected session/branch and returns the native recovery message without a worker. Native recovery retains project/session locking, live-owner refusal, quarantine/token checks, grant preservation and manager-route invalidation. The selected-branch guard runs inside those locks before any recovery mutation, closing the preflight race. The CLI's existing unscoped recovery entry point retains its behavior. Owner recovery never starts or resumes execution, reconciles source writes or acknowledges a remote outcome; native no-op recovery also remains a no-op.
+
+Project-bound MCP report and acknowledgement methods retain the exact intent ID and note, delegating to the existing native journal/control lease. No session target is invented for the project-wide ledger. Acknowledgement settles only the native recovery record; it neither replays a call nor certifies remote success. Active local work blocks the UI acknowledgement path, and native ownership, note-size, UUID and terminal-state checks remain authoritative. Menu report reading preserves drafts; explicit slash-command reading clears its own command text as before.
+
+Button and slash owner-recovery paths use the same adapter command. A completed recovery or acknowledgement remains distinct from a later view-refresh/report failure, preventing incorrect retry advice. Refused acknowledgements preserve command drafts. Project-owner navigation also observes ownership through the project read adapter and starts no work. Real/fake tests cover live/stale owner refusal, unchanged history on refusal/no-op, durable interrupted ownership, unresolved/dispatched MCP outcomes, non-replay evidence and saved-note/report-failure feedback.
+
+Restart/restore previews and manager-guided restart remain unchanged in this slice. They carry native restore plans and coupled route fingerprints, and require a separate migration preserving preview identity, live-file validation and explicit confirmation. Remaining commands/inspections, whole-frontend injection and shared-label/import-boundary cleanup keep GL-038 open.
+
 ### Remaining GL-038 delivery
 
 - [x] Move audited production SQL into guarded backend queries; consume plain attempt records in activity grouping.
@@ -146,10 +156,11 @@ Real/fake adapter tests cover changed definitions after discovery, empty/literal
 - [x] Route artifact draft preparation and literal revision/comment publication through the adapter, retaining native no-op, ownership and recovery semantics.
 - [x] Move project ownership/pending-MCP observation and restricted viewer settings/directory/capability metadata behind a project-level read, usable without a selected session.
 - [x] Move workflow catalogs and validated session persistence to project-bound adapter methods, keep form state in presentation, and submit captured initial startup separately with native locked target checks.
+- [x] Route selected owner recovery and project-bound MCP report/acknowledgement through the adapter, retaining native locks and non-replay semantics plus saved-versus-refresh feedback.
 - [ ] Migrate remaining inspection/opening/decision paths and command families; finish separating backend facts from presentation labels and inject the application at the whole-frontend entry point. The TUI still calls Store in these paths today.
 - [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is remaining execution/decision commands and technical/history inspections, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is restart/restore and remaining execution/decision commands plus technical/history inspections, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 

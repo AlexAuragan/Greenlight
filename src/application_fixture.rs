@@ -8,6 +8,9 @@ pub(crate) struct FakeApplication {
     pub workflow_reads: std::cell::Cell<usize>,
     pub creations: RefCell<Vec<(String, String)>>,
     pub created: RefCell<VecDeque<std::result::Result<Session, String>>>,
+    pub mcp_reports: RefCell<VecDeque<std::result::Result<String, String>>>,
+    pub mcp_notes: RefCell<Vec<(String, String)>>,
+    pub mcp_error: RefCell<Option<String>>,
     pub generation: std::cell::Cell<(u64, i64)>,
     pub projects: RefCell<VecDeque<std::result::Result<ProjectState, String>>>,
     pub project_reads: std::cell::Cell<usize>,
@@ -25,6 +28,22 @@ pub(crate) struct FakeWorker {
     _answers: mpsc::Receiver<crate::approval_prompt::ApprovalReply>,
 }
 impl Application for FakeApplication {
+    fn mcp_report(&self) -> Result<String> {
+        self.mcp_reports
+            .borrow_mut()
+            .pop_front()
+            .context("No fixture MCP report")?
+            .map_err(anyhow::Error::msg)
+    }
+    fn acknowledge_mcp(&self, intent: &str, note: &str) -> Result<()> {
+        self.mcp_notes
+            .borrow_mut()
+            .push((intent.into(), note.into()));
+        if let Some(error) = self.mcp_error.borrow().as_ref() {
+            bail!("{error}")
+        }
+        Ok(())
+    }
     fn workflows(&self) -> Result<Vec<crate::session_picker::WorkflowChoice>> {
         self.workflow_reads.set(self.workflow_reads.get() + 1);
         self.workflow_catalogs
@@ -71,6 +90,7 @@ impl Application for FakeApplication {
     }
     fn submit(&self, command: Command) -> Result<Submission> {
         let session_id = command.target().session.clone();
+        let recovery = matches!(&command, Command::RecoverOwner { .. });
         let artifact_review = matches!(&command, Command::ReviewArtifact { .. });
         let message = matches!(
             &command,
@@ -82,6 +102,11 @@ impl Application for FakeApplication {
         }
         if let Some(error) = self.submit_error.borrow().as_ref() {
             bail!("{error}");
+        }
+        if recovery {
+            return Ok(Submission::OwnerRecovered {
+                message: "Owner recovered; no work resumed".into(),
+            });
         }
         if artifact_review {
             return Ok(Submission::ArtifactReviewed { changed: true });

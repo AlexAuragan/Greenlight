@@ -1183,7 +1183,13 @@ impl App {
                 self.refresh(store)?;
             }
             OpenProjectOwner => {
-                if let Some(owner) = store.project_status()?.and_then(|p| p.session) {
+                use crate::application::Application;
+                if let Some(owner) = crate::application::LiveApplication::new(store)
+                    .project()?
+                    .ownership
+                    .map_err(anyhow::Error::msg)?
+                    .and_then(|project| project.session)
+                {
                     self.remember_creation();
                     self.new_session = None;
                     self.requested_session = Some(owner.id);
@@ -2031,8 +2037,10 @@ impl App {
                 }
             }
             McpOutcomes => {
+                use crate::application::Application;
                 self.clear_diagnostic();
-                self.context_detail = Some(store.mcp_report()?);
+                self.context_detail =
+                    Some(crate::application::LiveApplication::new(store).mcp_report()?);
                 self.detail_scroll = 0;
                 self.shell.more = false;
             }
