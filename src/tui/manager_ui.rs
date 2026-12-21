@@ -316,7 +316,7 @@ impl App {
             && !self.reading_overlay()
             && self.focus != Focus::Compose
         {
-            if let Err(error) = self.prepare_manager_restart(root, store, &route.message_id) {
+            if let Err(error) = self.prepare_manager_restart(store, &route.message_id) {
                 self.notice = format!(
                     "Restart proposed; stop the worker before reviewing restoration: {error:#}"
                 );

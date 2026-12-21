@@ -435,7 +435,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
         || app.help
         || app.diagnostic.is_some()
         || app.context_detail.is_some()
-        || app.restart_plan.is_some()
+        || app.restart_review.is_some()
         || !app.restart_choices.is_empty();
     let show_sessions = app.shell.sessions;
     let overlay = overlay && !show_sessions;
@@ -624,7 +624,7 @@ fn draw_workspace(frame: &mut Frame, app: &App) {
             border(title, true),
             columns[1],
         );
-    } else if app.restart_plan.is_some() || !app.restart_choices.is_empty() {
+    } else if app.restart_review.is_some() || !app.restart_choices.is_empty() {
         recovery::draw(frame, app, columns[1]);
     } else if app.navigation.error.is_some()
         || app.navigation.load_error.is_some()

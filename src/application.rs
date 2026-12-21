@@ -126,6 +126,13 @@ pub enum ArtifactChange {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
+    RestartCandidates,
+    RestartPreview {
+        candidate: crate::tui_actions::RestartCandidate,
+    },
+    ManagerRestartPreview {
+        message: String,
+    },
     ArtifactDraft {
         name: String,
         source: i64,
@@ -169,6 +176,8 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    RestartCandidates(Vec<crate::tui_actions::RestartCandidate>),
+    RestartReview(Box<RestartReview>),
     ArtifactDraft(ArtifactDraft),
     ReviewerInspection(Option<Box<ReviewerInspection>>),
     ReviewerTranscript(String),
@@ -205,6 +214,13 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    ConfirmRestart {
+        review: RestartReview,
+    },
+    ContinueRoute {
+        target: Target,
+        message: String,
+    },
     RecoverOwner {
         target: Target,
     },
@@ -241,7 +257,9 @@ pub enum Command {
 impl Command {
     pub fn target(&self) -> &Target {
         match self {
-            Self::RecoverOwner { target }
+            Self::ConfirmRestart { review } => &review.target,
+            Self::ContinueRoute { target, .. }
+            | Self::RecoverOwner { target }
             | Self::StartSession { target, .. }
             | Self::ReviewArtifact { target, .. }
             | Self::StopReviewer { target, .. }
@@ -257,6 +275,10 @@ pub struct ReviewerContinuation {
     pub job: String,
 }
 pub enum Submission {
+    Restarted {
+        session: Session,
+        route: Option<RestartDelivery>,
+    },
     OwnerRecovered {
         message: String,
     },
@@ -272,7 +294,10 @@ impl Submission {
     pub fn into_worker(self) -> Result<Runner> {
         match self {
             Self::Worker(worker) => Ok(worker),
-            Self::OwnerRecovered { .. } | Self::ArtifactReviewed { .. } | Self::Saved { .. } => {
+            Self::Restarted { .. }
+            | Self::OwnerRecovered { .. }
+            | Self::ArtifactReviewed { .. }
+            | Self::Saved { .. } => {
                 bail!("Application command did not start a worker")
             }
         }
@@ -377,6 +402,15 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::RestartCandidates => {
+                Value::RestartCandidates(self.restart_candidates(&session)?)
+            }
+            Query::RestartPreview { candidate } => Value::RestartReview(Box::new(
+                self.prepare_restart_review(&session, Some(candidate), None)?,
+            )),
+            Query::ManagerRestartPreview { message } => Value::RestartReview(Box::new(
+                self.prepare_restart_review(&session, None, Some(message))?,
+            )),
             Query::ArtifactDraft {
                 name,
                 source,
@@ -492,6 +526,13 @@ impl Application for LiveApplication<'_> {
             .context("Application project root unavailable")?
             .to_path_buf();
         match command {
+            Command::ConfirmRestart { review } => self.confirm_restart_review(session, review),
+            Command::ContinueRoute { message, .. } => {
+                self.store.ensure_project_available()?;
+                Ok(Submission::Worker(tui_actions::resume_route(
+                    root, session.id, message,
+                )))
+            }
             Command::RecoverOwner { .. } => Ok(Submission::OwnerRecovered {
                 message: self.store.recover_selected_session(&session)?,
             }),
@@ -626,3 +667,7 @@ mod reads;
 #[path = "application_inspectors.rs"]
 mod inspectors;
 pub use inspectors::*;
+
+#[path = "application_restart.rs"]
+mod restart;
+pub use restart::{RestartDelivery, RestartReview};

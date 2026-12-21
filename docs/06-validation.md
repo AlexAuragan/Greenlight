@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 restart review and confirmation
+
+**988 ordinary tests pass**: 983 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions cover preview reads without mutation, explicit confirmation, rejection after file/history/candidate drift, bad-scope reads that retain the preview and confirmed guided restarts whose worker cannot start. The guided-delivery regression now uses adapter preview/confirmation and verifies unchanged originals reach only the new target attempt. Existing cancellation, forensic restore without workflow config, historical retries, manual-file preservation and partial-restore/fork failure regressions remain intact.
+
+Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass. Native plans and guided route objects stay backend-owned; mutation-time ownership/history/file/journal guards remain authoritative. Ordinary restart does not auto-resume, while guided continuation is a separate captured command after a confirmed fork. No paid inference is needed. Remaining resume/decision commands, inspections and whole-frontend injection keep [GL-038 open](69-chat-first-ui-boundary.md#remaining-gl-038-delivery).
+
 ## GL-038 owner and MCP recovery controls
 
 **986 ordinary tests pass**: 981 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions cover live/stale owner recovery refusal, unchanged history on refusal/no-op, recovery without dispatch, unresolved MCP outcomes after owner recovery, exact acknowledgement notes and explicit no-replay/no-remote-verification evidence. Fake interactions preserve drafts after refusal and distinguish successful acknowledgement from later report failure. Existing ownership, quarantine, approval and real-CLI MCP recovery regressions remain intact.

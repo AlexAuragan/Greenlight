@@ -2,196 +2,199 @@
 use super::*;
 
 impl App {
-    pub(super) fn prepare_manager_restart(
-        &mut self,
-        root: &Path,
-        store: &Store,
-        message: &str,
-    ) -> Result<()> {
-        if self.runner.is_some() {
-            bail!("Stop the worker before reviewing a restart");
+    fn restart_read(
+        &self,
+        application: &dyn crate::application::Application,
+        query: crate::application::Query,
+    ) -> Result<crate::application::Value> {
+        let session = self.session().context("No selected session")?;
+        let target = crate::application::Target::from(session);
+        Ok(application.query(&target, query)?.unpack(&target)?.1)
+    }
+    fn capture_restart_review(&mut self, value: crate::application::Value) -> Result<()> {
+        let crate::application::Value::RestartReview(review) = value else {
+            bail!("Unexpected restart preview snapshot")
+        };
+        let session = self.session().context("No selected session")?;
+        if review.target != crate::application::Target::from(session) {
+            bail!("Restart preview scope changed")
         }
-        let session = self.session().context("No selected session")?.clone();
-        let review = store.prepare_manager_restart(root, &session.id, message)?;
-        self.restart_preview = format!(
-            "Confirm restart to {} with this original instruction:\n{}\n\n{}",
-            review.route.step,
-            review.route.original,
-            review.plan.preview_text()
-        );
-        self.restart_branch = Some(session.active_branch.clone());
-        self.restart_route = Some((review.route, review.fingerprint));
-        self.restart_choices = vec![review.candidate];
+        self.restart_preview = if let Some(route) = &review.route {
+            format!(
+                "Confirm restart to {} with this original instruction:\n{}\n\n{}",
+                review.candidate.step, route.original, review.preview
+            )
+        } else {
+            format!(
+                "Restart '{}' from event #{} (the previous checkpoint).\n\n{}",
+                tui_actions::restart_label(&self.restart_choices, self.restart_cursor),
+                review.candidate.prior_event,
+                review.preview
+            )
+        };
+        self.restart_review = Some(*review);
+        self.detail_scroll = 0;
+        Ok(())
+    }
+    pub(super) fn prepare_manager_restart(&mut self, store: &Store, message: &str) -> Result<()> {
+        if self.runner.is_some() {
+            bail!("Stop the worker before reviewing a restart")
+        }
+        let value = self.restart_read(
+            &crate::application::LiveApplication::new(store),
+            crate::application::Query::ManagerRestartPreview {
+                message: message.into(),
+            },
+        )?;
+        let crate::application::Value::RestartReview(review) = &value else {
+            bail!("Unexpected restart preview snapshot")
+        };
+        let candidate = review.candidate.clone();
+        self.capture_restart_review(value)?;
+        self.restart_choices = vec![candidate];
         self.restart_cursor = 0;
-        self.restart_plan = Some(review.plan);
         self.result_open = false;
         self.clear_diagnostic();
-        self.detail_scroll = 0;
         self.notice =
             "Review restore and original instruction. y confirms; n/Esc cancels without delivery."
                 .into();
         Ok(())
     }
-    pub(super) fn open_restart(&mut self, root: &Path, store: &Store) {
+    pub(super) fn open_restart(&mut self, store: &Store) {
         self.result_open = false;
-        self.restart_route = None;
         if self.runner.is_some() {
             self.notice = "Cannot restart while an agent is running.".into();
             return;
         }
-        let Some(session) = self.session() else {
-            return;
-        };
-        match tui_actions::candidates_for_session(root, store, session) {
-            Ok(choices) if !choices.is_empty() => {
+        let current_step = self.session().map(|session| session.current_step.clone());
+        match self.restart_read(
+            &crate::application::LiveApplication::new(store),
+            crate::application::Query::RestartCandidates,
+        ) {
+            Ok(crate::application::Value::RestartCandidates(choices)) if !choices.is_empty() => {
                 self.restart_cursor = choices
                     .iter()
-                    .rposition(|candidate| candidate.step == session.current_step)
+                    .rposition(|candidate| Some(&candidate.step) == current_step.as_ref())
                     .unwrap_or(choices.len() - 1);
                 self.restart_choices = choices;
                 self.notice =
                     "Select a historical run/checkpoint. Enter previews; Esc cancels.".into();
             }
-            Ok(_) => self.notice = "No recorded step attempts to restart.".into(),
+            Ok(crate::application::Value::RestartCandidates(_)) => {
+                self.notice = "No recorded step attempts to restart.".into()
+            }
+            Ok(_) => self.notice = "Unexpected restart candidates snapshot".into(),
             Err(error) => self.notice = format!("Restart unavailable: {error:#}"),
         }
     }
-    pub(super) fn prepare_restart(&mut self, root: &Path, store: &Store) {
+    pub(super) fn prepare_restart(&mut self, store: &Store) {
+        self.prepare_restart_with(&crate::application::LiveApplication::new(store));
+    }
+    pub(super) fn prepare_restart_with(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) {
         let Some(candidate) = self.restart_choices.get(self.restart_cursor).cloned() else {
             return;
         };
-        let Some(session) = self.session().cloned() else {
-            return;
-        };
-        let branch = session.active_branch.clone();
-        match RestorePlan::prepare(root, store, &session, candidate.prior_event) {
-            Ok(plan) => {
-                self.restart_preview = format!(
-                    "Restart '{}' from event #{} (the previous checkpoint).\n\n{}",
-                    tui_actions::restart_label(&self.restart_choices, self.restart_cursor),
-                    candidate.prior_event,
-                    plan.preview_text(),
-                );
-                let history = store.history(&session);
-                let warnings = (|| -> Result<String> {
-                    let history = history?;
-                    let mut text=String::from("\nLive workspace differences since its last recorded scan (not automatically restored):\n");
-                    if let Some((event, _, before)) = crate::workspace::latest(&history)? {
-                        let current = crate::workspace::scan(root)?;
-                        let changes = crate::workspace::differences(&before, &current);
-                        text.push_str(&format!(
-                            "Compared with scan #{event}; {} changed path(s).\n",
-                            changes.len()
-                        ));
-                        for change in changes {
-                            text.push_str(&format!(
-                                "{} · {}\n",
-                                change.change,
-                                change.path.escape_debug()
-                            ));
-                        }
-                        text.push_str(&format!("Omitted paths: recorded {} · current {}. Excluded files are outside coverage.\n",before.skipped.len(),current.skipped.len()));
-                    } else {
-                        text.push_str("No recorded scan: shell/manual/untracked differences cannot be assessed.\n");
-                    }
-                    crate::resource_limits::Budget::new(store.limits.materialized_bytes)
-                        .charge(text.len())?;
-                    Ok(text)
-                })();
-                match warnings {Ok(text)=>self.restart_preview.push_str(&text),Err(error)=>self.restart_preview.push_str(&format!("\nLive workspace inspection unavailable: {error:#}. Review manual/untracked changes separately.\n"))}
-                self.restart_branch = Some(branch);
-                self.restart_plan = Some(plan);
-                self.detail_scroll = 0;
-                self.notice = "Review the entire diff, then y confirms / n cancels.".into();
-            }
+        let result = self.restart_read(application, crate::application::Query::RestartPreview { candidate: candidate.clone() })
+            .and_then(|value| {
+                if !matches!(&value, crate::application::Value::RestartReview(review) if review.candidate == candidate) { bail!("Restart candidate changed; no preview substituted") }
+                self.capture_restart_review(value)
+            });
+        match result {
+            Ok(()) => self.notice = "Review the entire diff, then y confirms / n cancels.".into(),
             Err(error) => self.notice = format!("Restart refused: {error:#}"),
         }
     }
-    pub(super) fn confirm_restart(&mut self, root: &Path, store: &Store) {
-        let Some(candidate) = self.restart_choices.get(self.restart_cursor).cloned() else {
-            return;
+    pub(super) fn confirm_restart_with(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> bool {
+        use crate::application::{Command, Submission, Target};
+        if self.runner.is_some() {
+            self.notice = "Stop execution before confirming restart.".into();
+            return false;
+        }
+        let Some(review) = self.restart_review.take() else {
+            return false;
         };
-        let Some(selected) = self.session() else {
-            return;
-        };
-        let mut state = match store.session(&selected.id) {
-            Ok(session) => session,
-            Err(error) => {
-                self.notice = format!("Restart cancelled: {error:#}");
-                return;
-            }
-        };
-        if state.status == "running"
-            || self.restart_branch.as_deref() != Some(state.active_branch.as_str())
+        if self
+            .session()
+            .is_none_or(|session| Target::from(session) != review.target)
         {
             self.notice = "Restart cancelled: session changed since preview.".into();
-            self.restart_plan = None;
             self.restart_choices.clear();
-            return;
+            return false;
         }
-        let Some(plan) = self.restart_plan.take() else {
-            return;
-        };
-        if let Some((route, fingerprint)) = self.restart_route.take() {
-            let review = crate::manager_delivery::RouteRestart {
-                route,
-                candidate,
-                plan,
-                fingerprint,
-            };
-            match store.confirm_manager_restart(root, &mut state, review, false) {
-                Ok(route) => {
-                    self.requested_session = Some(state.id.clone());
-                    self.refresh(store).ok();
+        let candidate = review.candidate.clone();
+        let result = application.submit(Command::ConfirmRestart { review });
+        self.restart_choices.clear();
+        self.detail_scroll = 0;
+        match result {
+            Ok(Submission::Restarted { session, route }) => {
+                self.requested_session = Some(session.id.clone());
+                if let Some(route) = route {
                     self.compose.last_instruction = Some((
                         (
-                            Some(state.id.clone()),
-                            Some(state.active_branch),
+                            Some(session.id.clone()),
+                            Some(session.active_branch.clone()),
                             compose::Mode::Step,
                         ),
                         route.original,
                     ));
-                    self.runner = Some(tui_actions::resume_route(
-                        root.to_path_buf(),
-                        state.id,
-                        route.message_id,
-                    ));
-                    self.notice="Restart confirmed; original instruction reserved for the target. Starting the new attempt with normal approvals and verification.".into();
+                    let command = Command::ContinueRoute {
+                        target: Target::from(&session),
+                        message: route.message,
+                    };
+                    match application
+                        .submit(command)
+                        .and_then(Submission::into_worker)
+                    {
+                        Ok(worker) => {
+                            self.runner = Some(worker);
+                            self.notice = "Restart confirmed; original instruction reserved for the target. Starting the new attempt with normal approvals and verification.".into();
+                        }
+                        Err(error) => {
+                            self.notice = format!("Restart confirmed; original instruction queued, but execution did not start: {error:#}. Inspect the saved route before continuing.");
+                        }
+                    }
+                } else {
+                    self.notice = format!(
+                        "Forked from event #{} to '{}'. Type an instruction or /resume.",
+                        candidate.prior_event, candidate.step
+                    );
+                    self.focus_composer();
                 }
-                Err(error) => self.raise_diagnostic(format!("Guided restart failed: {error:#}")),
+                true
             }
-            self.restart_choices.clear();
-            self.restart_branch = None;
-            self.detail_scroll = 0;
-            return;
-        }
-        match store.restore_and_fork(
-            root,
-            &mut state,
-            plan,
-            candidate.prior_event,
-            &candidate.step,
-            false,
-        ) {
-            Ok(()) => {
-                self.notice = format!(
-                    "Forked from event #{} to '{}'. Type an instruction or /resume.",
-                    candidate.prior_event, candidate.step
-                )
+            Ok(_) => {
+                self.raise_diagnostic(
+                    "Unexpected restart outcome; inspect workspace/history before retrying.".into(),
+                );
+                false
             }
-            Err(error) => self.raise_diagnostic(format!(
-                "Restart failed: {error:#}. Inspect workspace and history before retrying."
-            )),
+            Err(error) => {
+                self.raise_diagnostic(format!(
+                    "Restart failed: {error:#}. Inspect workspace and history before retrying."
+                ));
+                false
+            }
         }
-        self.restart_choices.clear();
-        self.restart_branch = None;
-        self.focus_composer();
-        self.detail_scroll = 0;
+    }
+    pub(super) fn confirm_restart(&mut self, store: &Store) {
+        if self.confirm_restart_with(&crate::application::LiveApplication::new(store)) {
+            if let Err(error) = self.refresh(store) {
+                self.notice.push_str(&format!(
+                    " View refresh failed: {error:#}; the restart was already confirmed."
+                ));
+            }
+        }
     }
 }
 
 pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
-    if app.restart_plan.is_some() {
+    if app.restart_review.is_some() {
         draw_scrolled(
             frame,
             app,
@@ -268,18 +271,18 @@ mod tests {
         std::fs::write(root.path().join("manual.txt"), "keep this").unwrap();
         let mut app = App::new(Some(&session.id));
         app.refresh(&store).unwrap();
-        app.open_restart(root.path(), &store);
+        app.open_restart(&store);
         assert_eq!(app.restart_choices.len(), 2);
         assert_eq!(app.restart_cursor, 1);
         assert_eq!(app.restart_choices[1].prior_event, checkpoint);
-        app.prepare_restart(root.path(), &store);
+        app.prepare_restart(&store);
         assert!(app.restart_preview.contains("run 2"));
         assert!(app.restart_preview.contains("manual.txt"));
         assert_eq!(
             std::fs::read_to_string(root.path().join("code.txt")).unwrap(),
             "second"
         );
-        app.confirm_restart(root.path(), &store);
+        app.confirm_restart(&store);
         assert_eq!(
             std::fs::read_to_string(root.path().join("code.txt")).unwrap(),
             "first"
@@ -293,5 +296,112 @@ mod tests {
             session.active_branch
         );
         assert!(app.runner.is_none());
+    }
+}
+
+#[cfg(test)]
+mod application_tests {
+    use super::*;
+    use crate::application::{
+        fixture::FakeApplication, Command, RestartDelivery, RestartReview, Snapshot, Submission,
+        Target, Value,
+    };
+    #[test]
+    fn application_restart_review_keeps_confirmation_explicit_and_saved_route_on_start_failure() {
+        let session = Session {
+            id: "fixture".into(),
+            workflow: "demo".into(),
+            goal: "Goal".into(),
+            active_branch: "branch".into(),
+            current_step: "work".into(),
+            status: "blocked".into(),
+        };
+        let candidate = RestartCandidate {
+            step: "work".into(),
+            prior_event: 12,
+        };
+        let fake = FakeApplication::default();
+        let review = RestartReview {
+            target: Target::from(&session),
+            candidate: candidate.clone(),
+            stamp: "captured-stamp".into(),
+            route: None,
+            preview: "captured diff".into(),
+        };
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: Target::from(&session),
+            revision: (1, 13),
+            value: Value::RestartReview(Box::new(review.clone())),
+        }));
+        let mut app = App::new(Some(&session.id));
+        app.sessions = vec![session.clone()];
+        app.restart_choices = vec![candidate];
+        app.prepare_restart_with(&fake);
+        assert!(app.restart_preview.contains("captured diff"));
+        assert!(fake.commands.borrow().is_empty());
+        let preview = app.restart_preview.clone();
+        let mut wrong = review.clone();
+        wrong.target.branch = "foreign".into();
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: Target::from(&session),
+            revision: (1, 14),
+            value: Value::RestartReview(Box::new(wrong)),
+        }));
+        app.prepare_restart_with(&fake);
+        assert_eq!(app.restart_preview, preview);
+        assert_eq!(app.restart_review.as_ref().unwrap().stamp, "captured-stamp");
+        app.composer = "unsent draft".into();
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Err("history changed".into()));
+        assert!(!app.confirm_restart_with(&fake));
+        assert_eq!(app.composer, "unsent draft");
+        assert!(app.runner.is_none());
+        assert!(
+            matches!(&fake.commands.borrow()[0], Command::ConfirmRestart { review } if review.stamp == "captured-stamp" && review.target == Target::from(&session))
+        );
+        let delivery = RestartDelivery {
+            message: "message-id".into(),
+            original: "  literal instruction\n".into(),
+            fingerprint: "fingerprint".into(),
+            route_stamp: "route-stamp".into(),
+        };
+        let mut guided = review;
+        guided.route = Some(delivery.clone());
+        app.restart_review = Some(guided);
+        let mut fork = session.clone();
+        fork.active_branch = "fork".into();
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Ok(Submission::Restarted {
+                session: fork.clone(),
+                route: Some(delivery),
+            }));
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Err("project changed".into()));
+        assert!(app.confirm_restart_with(&fake));
+        assert!(app.notice.contains(
+            "Restart confirmed; original instruction queued, but execution did not start"
+        ));
+        assert!(app.runner.is_none());
+        assert_eq!(
+            app.compose.last_instruction.as_ref().unwrap().1,
+            "  literal instruction\n"
+        );
+        assert_eq!(
+            app.compose
+                .last_instruction
+                .as_ref()
+                .unwrap()
+                .0
+                 .1
+                .as_deref(),
+            Some("fork")
+        );
+        assert!(
+            matches!(fake.commands.borrow().last().unwrap(), Command::ContinueRoute { target, message } if target == &Target::from(&fork) && message == "message-id")
+        );
+        assert!(fake.workers.borrow().is_empty());
     }
 }

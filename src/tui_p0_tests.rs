@@ -409,7 +409,7 @@ fn partial_restore_is_reported_and_does_not_fork_or_claim_success() {
         step: "edit".into(),
         prior_event: checkpoint,
     }];
-    app.prepare_restart(root.path(), &store);
+    app.prepare_restart(&store);
     key(&mut app, &store, root.path(), KeyCode::Char('n'));
     assert_eq!(
         fs::read_to_string(root.path().join("a.txt")).unwrap(),
@@ -423,8 +423,8 @@ fn partial_restore_is_reported_and_does_not_fork_or_claim_success() {
         step: "edit".into(),
         prior_event: checkpoint,
     }];
-    app.prepare_restart(root.path(), &store);
-    app.confirm_restart(root.path(), &store);
+    app.prepare_restart(&store);
+    app.confirm_restart(&store);
     let message = app.diagnostic.as_ref().unwrap();
     assert!(message.contains("2 file(s) changed (1 journaled)"));
     assert!(screen(&app).contains("Needs attention"));

@@ -835,3 +835,98 @@ fn application_recovery_retains_native_owner_and_mcp_guards_without_resuming_or_
         .calls
         .is_empty());
 }
+
+#[test]
+fn application_restart_review_rejects_drift_and_restores_only_after_confirmation() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let session = store.create("demo", "goal", "work").unwrap();
+    let checkpoint = store.history(&session).unwrap()[0].0;
+    std::fs::write(root.path().join("code.txt"), "before").unwrap();
+    store
+        .apply_native_write(
+            root.path(),
+            &session,
+            "work",
+            "code.txt",
+            Some("before"),
+            "after",
+        )
+        .unwrap();
+    let target = Target::from(&session);
+    let backend = LiveApplication::new(&store);
+    let candidate = crate::tui_actions::RestartCandidate {
+        step: "work".into(),
+        prior_event: checkpoint,
+    };
+    let before = store.history(&session).unwrap();
+    let Value::RestartReview(review) = backend
+        .query(
+            &target,
+            Query::RestartPreview {
+                candidate: candidate.clone(),
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("preview")
+    };
+    assert_eq!(store.history(&session).unwrap(), before);
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("code.txt")).unwrap(),
+        "after"
+    );
+    let mut changed = (*review).clone();
+    changed.candidate.step = "other-step".into();
+    assert!(backend
+        .submit(Command::ConfirmRestart { review: changed })
+        .is_err());
+    std::fs::write(root.path().join("code.txt"), "manual edit").unwrap();
+    assert!(backend
+        .submit(Command::ConfirmRestart {
+            review: (*review).clone()
+        })
+        .is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("code.txt")).unwrap(),
+        "manual edit"
+    );
+    std::fs::write(root.path().join("code.txt"), "after").unwrap();
+    store
+        .event(&session, None, "fixture.progress", "new history")
+        .unwrap();
+    assert!(backend
+        .submit(Command::ConfirmRestart { review: *review })
+        .is_err());
+    let Value::RestartReview(fresh) = backend
+        .query(&target, Query::RestartPreview { candidate })
+        .unwrap()
+        .value
+    else {
+        panic!("fresh preview")
+    };
+    let Submission::Restarted {
+        session: fork,
+        route: None,
+    } = backend
+        .submit(Command::ConfirmRestart { review: *fresh })
+        .unwrap()
+    else {
+        panic!("restart")
+    };
+    assert_ne!(fork.active_branch, session.active_branch);
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("code.txt")).unwrap(),
+        "before"
+    );
+    assert_eq!(
+        store.execution_state(&session.id).unwrap(),
+        crate::session_execution::ExecutionState::Idle
+    );
+    assert!(store
+        .usage_report(&fork, crate::usage::Scope::Session)
+        .unwrap()
+        .calls
+        .is_empty());
+}

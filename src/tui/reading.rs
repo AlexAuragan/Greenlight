@@ -56,7 +56,7 @@ impl App {
             || self.activity_filtering
             || self.new_session.is_some()
             || self.artifact_browser.is_some()
-            || self.restart_plan.is_some()
+            || self.restart_review.is_some()
             || !self.restart_choices.is_empty()
     }
     pub(super) fn remember_reading(&mut self) {

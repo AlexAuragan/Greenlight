@@ -525,9 +525,8 @@ impl App {
             self.workspace_back(store);
         } else if self.details.page.is_some() {
             self.back_run_details(store);
-        } else if self.restart_plan.is_some() || !self.restart_choices.is_empty() {
-            self.restart_plan = None;
-            self.restart_route = None;
+        } else if self.restart_review.is_some() || !self.restart_choices.is_empty() {
+            self.restart_review = None;
             self.restart_choices.clear();
             self.notice = "Restart cancelled; no files modified.".into();
         } else if self.focus == Focus::Compose {

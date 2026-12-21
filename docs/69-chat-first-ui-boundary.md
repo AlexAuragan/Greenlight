@@ -141,7 +141,17 @@ Project-bound MCP report and acknowledgement methods retain the exact intent ID 
 
 Button and slash owner-recovery paths use the same adapter command. A completed recovery or acknowledgement remains distinct from a later view-refresh/report failure, preventing incorrect retry advice. Refused acknowledgements preserve command drafts. Project-owner navigation also observes ownership through the project read adapter and starts no work. Real/fake tests cover live/stale owner refusal, unchanged history on refusal/no-op, durable interrupted ownership, unresolved/dispatched MCP outcomes, non-replay evidence and saved-note/report-failure feedback.
 
-Restart/restore previews and manager-guided restart remain unchanged in this slice. They carry native restore plans and coupled route fingerprints, and require a separate migration preserving preview identity, live-file validation and explicit confirmation. Remaining commands/inspections, whole-frontend injection and shared-label/import-boundary cleanup keep GL-038 open.
+The restart/restore migration below replaces native plans and guided route objects in presentation while preserving preview identity, live-file validation and explicit confirmation. Remaining commands/inspections, whole-frontend injection and shared-label/import-boundary cleanup keep GL-038 open.
+
+### Restart review and confirmation delivery
+
+The TUI now holds a plain `RestartReview` (captured target/candidate, preview text and change stamps), not a native restore plan or manager route. Candidate discovery, ordinary preview and manager-guided preview use scoped adapter queries. Preparing/cancelling a review performs no restore, fork or model dispatch. Live workspace scan warnings remain advisory: untracked/manual files are not included in the restore merely because they appear in the warning.
+
+Confirmation reconstructs the native restore plan in the bound backend and compares the reviewed structural stamp, including candidate step/event and the plan's history cutoff/current/desired images. Guided confirmation additionally compares the captured route identity/original, route stamp and native control fingerprint. Stamps detect changed review data; they are not permission or authorization tokens. Native project ownership, branch/history/file checks, write locks, restore journaling and guarded fork publication remain authoritative and repeat validation at mutation time. Ordinary forensic restore remains available without requiring an intact workflow catalog, preserving existing recovery behavior.
+
+`Submission::Restarted` returns the confirmed session and optional queued guided delivery. Ordinary restarts stop after restore/fork and still require an explicit instruction/resume. Guided startup is a separate captured `ContinueRoute` command; a startup rejection is reported as restart confirmed/original queued, never as an unsaved proposal. Native attempt/route inclusion guards retain literal delivery to the selected new target. Refresh failure is likewise separate from successful confirmation. Partial native restore/fork failures retain their original diagnostics and inspection requirements.
+
+Real/fake tests cover changed files/history/candidate data, explicit confirmation, stale scope without replacing the open preview, original delivery on only the new target and queued-route startup rejection. Existing cancellation, historical retry, manual-file preservation and partial-restore journal failure regressions remain required. Remaining resume/decision commands, technical/history inspections, whole-frontend injection and shared-label/import-boundary cleanup keep GL-038 open.
 
 ### Remaining GL-038 delivery
 
@@ -157,10 +167,11 @@ Restart/restore previews and manager-guided restart remain unchanged in this sli
 - [x] Move project ownership/pending-MCP observation and restricted viewer settings/directory/capability metadata behind a project-level read, usable without a selected session.
 - [x] Move workflow catalogs and validated session persistence to project-bound adapter methods, keep form state in presentation, and submit captured initial startup separately with native locked target checks.
 - [x] Route selected owner recovery and project-bound MCP report/acknowledgement through the adapter, retaining native locks and non-replay semantics plus saved-versus-refresh feedback.
+- [x] Move ordinary/guided restart previews and confirmation through scoped queries/commands; keep native plans backend-owned, revalidate reviewed contents, and separate confirmed fork/queued delivery from startup.
 - [ ] Migrate remaining inspection/opening/decision paths and command families; finish separating backend facts from presentation labels and inject the application at the whole-frontend entry point. The TUI still calls Store in these paths today.
 - [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is restart/restore and remaining execution/decision commands plus technical/history inspections, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is remaining resume/decision commands and technical/history inspections, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 

@@ -229,9 +229,9 @@ fn restart_confirmation_restores_and_creates_fork() {
         step: "implement".into(),
         prior_event: checkpoint,
     }];
-    app.prepare_restart(root.path(), &store);
-    assert!(app.restart_plan.is_some(), "{}", app.notice);
-    app.confirm_restart(root.path(), &store);
+    app.prepare_restart(&store);
+    assert!(app.restart_review.is_some(), "{}", app.notice);
+    app.confirm_restart(&store);
     assert_eq!(
         std::fs::read_to_string(root.path().join("file.txt")).unwrap(),
         "before\n"

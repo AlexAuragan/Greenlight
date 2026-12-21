@@ -150,10 +150,8 @@ struct App {
     checkpoint: checkpoint::State,
     restart_choices: Vec<RestartCandidate>,
     restart_cursor: usize,
-    restart_plan: Option<RestorePlan>,
-    restart_route: Option<(crate::manager_delivery::Route, String)>,
+    restart_review: Option<crate::application::RestartReview>,
     restart_preview: String,
-    restart_branch: Option<String>,
     diagnostic: Option<String>,
     diagnostic_detail: bool,
     diagnostic_revision: u64,
@@ -256,10 +254,8 @@ impl App {
             checkpoint: checkpoint::State::default(),
             restart_choices: Vec::new(),
             restart_cursor: 0,
-            restart_plan: None,
-            restart_route: None,
+            restart_review: None,
             restart_preview: String::new(),
-            restart_branch: None,
             diagnostic: None,
             diagnostic_detail: false,
             diagnostic_revision: 0,
@@ -1246,7 +1242,7 @@ impl App {
         }
         if instruction == "/restart" {
             self.composer.clear();
-            self.open_restart(root, store);
+            self.open_restart(store);
             return;
         }
         if instruction == "/events" {

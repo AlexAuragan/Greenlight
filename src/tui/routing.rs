@@ -1015,7 +1015,7 @@ impl App {
             && self.new_session.is_none()
             && self.diagnostic.is_none()
             && self.context_detail.is_none()
-            && self.restart_plan.is_none()
+            && self.restart_review.is_none()
             && self.restart_choices.is_empty()
         {
             match key.code {
@@ -1077,7 +1077,7 @@ impl App {
         let scrolling = self.approval_visible()
             || self.diagnostic.is_some()
             || self.context_detail.is_some()
-            || self.restart_plan.is_some()
+            || self.restart_review.is_some()
             || self.focus == Focus::Detail
             || (self.blocker_card && self.focus == Focus::Events);
         if scrolling
@@ -1186,12 +1186,11 @@ impl App {
             return Ok(false);
         }
 
-        if self.restart_plan.is_some() {
+        if self.restart_review.is_some() {
             match key.code {
-                KeyCode::Char('y') => self.confirm_restart(root, store),
+                KeyCode::Char('y') => self.confirm_restart(store),
                 KeyCode::Esc | KeyCode::Char('n') => {
-                    self.restart_plan = None;
-                    self.restart_route = None;
+                    self.restart_review = None;
                     self.restart_choices.clear();
                     self.notice = "Restart cancelled; no files modified.".into();
                 }
@@ -1216,7 +1215,7 @@ impl App {
                     self.restart_cursor =
                         move_index(self.restart_cursor, -1, self.restart_choices.len());
                 }
-                KeyCode::Enter => self.prepare_restart(root, store),
+                KeyCode::Enter => self.prepare_restart(store),
                 _ => {}
             }
             return Ok(false);
@@ -1323,7 +1322,7 @@ impl App {
                 self.set_content_view(View::Conversation);
                 self.focus = Focus::Events;
             }
-            KeyCode::Char('r') => self.open_restart(root, store),
+            KeyCode::Char('r') => self.open_restart(store),
             KeyCode::Char('q') if self.runner.is_none() && self.manager_job.is_none() => {
                 return Ok(true)
             }

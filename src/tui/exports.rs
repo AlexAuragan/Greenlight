@@ -111,7 +111,7 @@ impl App {
                     .unwrap_or_else(|| self.edits.display_text())
                     .to_owned(),
             )
-        } else if self.restart_plan.is_some() {
+        } else if self.restart_review.is_some() {
             ("restore preview".into(), self.restart_preview.clone())
         } else if !self.restart_choices.is_empty() {
             bail!("Choose a restore preview before exporting")

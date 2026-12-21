@@ -79,7 +79,7 @@ impl App {
             self.context_detail.is_some(),
             self.details.page.is_some(),
             self.edits.pending.is_some(),
-            self.restart_plan.is_some(),
+            self.restart_review.is_some(),
             self.new_session.is_some(),
             self.searching,
             self.activity_filtering,
@@ -185,7 +185,7 @@ impl App {
             || self.new_session.is_some()
             || self.diagnostic.is_some()
             || self.context_detail.is_some()
-            || self.restart_plan.is_some()
+            || self.restart_review.is_some()
             || !self.restart_choices.is_empty()
             || self.edits.pending.is_some()
             || self.artifact_browser.is_some()
@@ -1149,7 +1149,7 @@ impl App {
                 let message = self
                     .selected_route_message()
                     .context("Select an undelivered instruction")?;
-                if let Err(error) = self.prepare_manager_restart(root, store, &message) {
+                if let Err(error) = self.prepare_manager_restart(store, &message) {
                     self.notice = format!("Restart review unavailable: {error:#}");
                 }
             }
@@ -1673,7 +1673,7 @@ impl App {
             }
             RestartReview => {
                 self.clear_diagnostic();
-                self.open_restart(root, store);
+                self.open_restart(store);
             }
             SendStep | SendQuestion | SendConversation | SendCommand | SendReviewer
             | SendChildReply => {
@@ -1773,7 +1773,7 @@ impl App {
                 if self.session().is_some_and(|s| s.status == "completed")
                     && !self.approval_visible()
                     && self.edits.pending.is_none()
-                    && self.restart_plan.is_none()
+                    && self.restart_review.is_none()
                 {
                     self.artifact_browser = None;
                     self.context_detail = None;
@@ -2173,7 +2173,7 @@ impl App {
                     || self.edits.pending.is_some()
                     || self.child_workspaces.pending.is_some()
                     || self.compose.code.is_some()
-                    || self.restart_plan.is_some()
+                    || self.restart_review.is_some()
                 {
                     return Ok(false);
                 }

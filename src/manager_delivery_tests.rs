@@ -473,16 +473,46 @@ async fn confirmed_restart_rebinds_the_original_to_only_the_new_target_attempt()
     let event = f.proposal("TO_B restart exact é\n  original ").await;
     let route = f.accept(event).0;
     assert_eq!(route.state, "restart_proposed");
-    let review = f
-        .engine
-        .store
-        .prepare_manager_restart(f.root.path(), &f.session.id, &route.message_id)
-        .unwrap();
-    let rebound = f
-        .engine
-        .store
-        .confirm_manager_restart(f.root.path(), &mut f.session, review, false)
-        .unwrap();
+    use crate::application::{
+        Application, Command, LiveApplication, Query, Submission, Target, Value,
+    };
+    let target = Target::from(&f.session);
+    let backend = LiveApplication::new(&f.engine.store);
+    let before = f.engine.store.history(&f.session).unwrap();
+    let Value::RestartReview(review) = backend
+        .query(
+            &target,
+            Query::ManagerRestartPreview {
+                message: route.message_id.clone(),
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("guided review")
+    };
+    assert_eq!(f.engine.store.history(&f.session).unwrap(), before);
+    let mut changed = (*review).clone();
+    changed
+        .route
+        .as_mut()
+        .unwrap()
+        .original
+        .push_str(" changed");
+    assert!(backend
+        .submit(Command::ConfirmRestart { review: changed })
+        .is_err());
+    assert_eq!(f.engine.store.history(&f.session).unwrap(), before);
+    let Submission::Restarted {
+        session,
+        route: Some(rebound),
+    } = backend
+        .submit(Command::ConfirmRestart { review: *review })
+        .unwrap()
+    else {
+        panic!("confirmed restart")
+    };
+    f.session = session;
     assert_ne!(f.session.active_branch, old_branch);
     assert_eq!(f.session.current_step, "b");
     assert_eq!(rebound.original, route.original);

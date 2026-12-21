@@ -12,12 +12,14 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[derive(serde::Serialize)]
 pub struct RestorePlan {
     event: i64,
     history_cutoff: Option<i64>,
     items: Vec<RestoreItem>,
 }
 
+#[derive(serde::Serialize)]
 struct RestoreItem {
     relative: String,
     current: Option<String>,
@@ -110,6 +112,10 @@ impl RestorePlan {
         self.event
     }
 
+    pub(crate) fn review_stamp(&self) -> Result<String> {
+        use sha2::{Digest, Sha256};
+        Ok(format!("{:x}", Sha256::digest(serde_json::to_vec(self)?)))
+    }
     pub fn prepare(root: &Path, store: &Store, session: &Session, event: i64) -> Result<Self> {
         Self::prepare_paths(root, store, session, event, None)
     }
