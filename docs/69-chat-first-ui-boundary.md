@@ -153,6 +153,16 @@ Confirmation reconstructs the native restore plan in the bound backend and compa
 
 Real/fake tests cover changed files/history/candidate data, explicit confirmation, stale scope without replacing the open preview, original delivery on only the new target and queued-route startup rejection. Existing cancellation, historical retry, manual-file preservation and partial-restore journal failure regressions remain required. Remaining resume/decision commands, technical/history inspections, whole-frontend injection and shared-label/import-boundary cleanup keep GL-038 open.
 
+### Step resume, explicit rerun and accepted-route startup delivery
+
+`Command::ResumeStep` carries the captured session/branch, selected step and literal instruction. The backend performs the existing ready/blocked, project/pending-write and idle-owner preflight. The worker repeats branch/step/state validation inside the shared native execution-claim locks before ownership or instruction publication. Initial-start claims still require ready state; ordinary selected resume retains ready/blocked behavior. CLI engine execution remains unchanged, and the generic unscoped worker factory is now test-only.
+
+The TUI clears a step draft only after receiving a worker and retains the exact instruction in its scoped restoration history. Immediate rejection keeps both the draft and prior instruction history. Local active work prevents another dispatch. As before, receiving a worker means startup was requested, not proof of request inclusion or successful tool execution; asynchronous errors use the existing lifecycle and the retained instruction remains available for review.
+
+Explicit tool rerun submits only the original recorded request ID and captured target. Native preflight retains idle/project/pending-write/MCP guards and immutable branch-visible request validation. The existing rerun engine rechecks ownership, branch, tool/profile/check/MCP identities and recorded arguments; the frontend supplies no replacement arguments or permission decisions. A refused submission leaves the selected evidence and drafts intact. Fake worker metadata distinguishes reruns from workspace operations.
+
+Newly accepted current-step manager routes now start through the existing `ContinueRoute` command. The original remains durably saved if startup is refused; the UI no longer turns an immediate startup error into misleading unsaved-delivery feedback. Native route/attempt inclusion checks and separate tool approvals remain authoritative. Saved-workflow/saved-manager request retries are not changed here: they need their own captured checkpoint contract. Remaining decisions/inspections, whole-frontend injection and shared-label/import-boundary cleanup keep GL-038 open.
+
 ### Remaining GL-038 delivery
 
 - [x] Move audited production SQL into guarded backend queries; consume plain attempt records in activity grouping.
@@ -168,10 +178,11 @@ Real/fake tests cover changed files/history/candidate data, explicit confirmatio
 - [x] Move workflow catalogs and validated session persistence to project-bound adapter methods, keep form state in presentation, and submit captured initial startup separately with native locked target checks.
 - [x] Route selected owner recovery and project-bound MCP report/acknowledgement through the adapter, retaining native locks and non-replay semantics plus saved-versus-refresh feedback.
 - [x] Move ordinary/guided restart previews and confirmation through scoped queries/commands; keep native plans backend-owned, revalidate reviewed contents, and separate confirmed fork/queued delivery from startup.
+- [x] Move selected step resume, explicit recorded-tool rerun and accepted current-route startup through captured commands; retain drafts on rejection and repeat selected resume checks under native claim locks.
 - [ ] Migrate remaining inspection/opening/decision paths and command families; finish separating backend facts from presentation labels and inject the application at the whole-frontend entry point. The TUI still calls Store in these paths today.
 - [ ] Expand the fake adapter and typed command sink to the interaction/render scenarios below, retain real-adapter parity/recovery coverage, and enforce the backend-to-presentation import direction.
 
-The next implementation slice is remaining resume/decision commands and technical/history inspections, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
+The next implementation slice is saved-request retry and remaining manager/decision commands plus technical/history inspections, followed by whole-frontend injection and shared presentation-label cleanup, preserving scoped opening/revalidation and completing whole-frontend injection. GL-038 is not complete and GL-039's chat redesign has not started.
 
 ## Boundary to establish
 

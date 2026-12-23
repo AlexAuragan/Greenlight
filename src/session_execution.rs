@@ -19,6 +19,10 @@ pub enum ExecutionState {
     Interrupted,
 }
 
+enum ClaimTarget<'a> {
+    Created(&'a str, &'a str),
+    Resume(&'a str, &'a str),
+}
 impl Store {
     pub fn execution_state(&self, id: &str) -> Result<ExecutionState> {
         // Do not briefly lock idle sessions during polling: a resume may start concurrently.
@@ -98,7 +102,28 @@ impl Store {
         branch: &str,
         step: &str,
     ) -> Result<ExecutionOwner> {
-        self.claim_owner(id, None, None, None, Some((branch, step)))
+        self.claim_owner(
+            id,
+            None,
+            None,
+            None,
+            Some(ClaimTarget::Created(branch, step)),
+        )
+    }
+    pub(crate) fn claim_selected_execution(
+        &self,
+        id: &str,
+        branch: &str,
+        step: &str,
+        instruction: &str,
+    ) -> Result<ExecutionOwner> {
+        self.claim_owner(
+            id,
+            Some(instruction),
+            None,
+            None,
+            Some(ClaimTarget::Resume(branch, step)),
+        )
     }
     fn claim_owner(
         &self,
@@ -106,7 +131,7 @@ impl Store {
         instruction: Option<&str>,
         rerun_branch: Option<&str>,
         route: Option<&str>,
-        created: Option<(&str, &str)>,
+        selected: Option<ClaimTarget<'_>>,
     ) -> Result<ExecutionOwner> {
         let initial = self.session(id)?;
         let project = self.acquire_project(
@@ -121,12 +146,19 @@ impl Store {
         self.ensure_no_pending_writes()?;
         self.ensure_no_pending_mcp()?;
         let mut session = self.session(id)?;
-        if created.is_some_and(|(branch, step)| {
-            session.active_branch != branch
+        if let Some(selected) = selected {
+            let (branch, step, requires_ready) = match selected {
+                ClaimTarget::Created(branch, step) => (branch, step, true),
+                ClaimTarget::Resume(branch, step) => (branch, step, false),
+            };
+            if session.active_branch != branch
                 || session.current_step != step
-                || session.status != "ready"
-        }) {
-            bail!("Created session target/state changed before execution claim; no work started");
+                || requires_ready && session.status != "ready"
+            {
+                bail!(
+                    "Selected session target/state changed before execution claim; no work started"
+                );
+            }
         }
         if initial.active_branch != session.active_branch {
             bail!("Session branch changed before execution claim");

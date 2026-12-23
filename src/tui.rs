@@ -1334,7 +1334,7 @@ impl App {
         } else {
             instruction
         };
-        self.resume_instruction(root, store, input);
+        self.resume_instruction(store, input);
     }
 }
 

@@ -78,6 +78,16 @@ pub struct Runner {
 pub fn start_created(root: PathBuf, session_id: String, branch: String, step: String) -> Runner {
     start(root, session_id, Work::Created(branch, step))
 }
+pub fn resume_selected(
+    root: PathBuf,
+    session_id: String,
+    branch: String,
+    step: String,
+    instruction: String,
+) -> Runner {
+    start(root, session_id, Work::Selected(branch, step, instruction))
+}
+#[cfg(test)]
 pub fn resume(root: PathBuf, session_id: String, instruction: String) -> Runner {
     start(root, session_id, Work::Resume(instruction))
 }
@@ -111,10 +121,12 @@ pub fn workspace_action(
     start(root, session, Work::Workspace(branch, work))
 }
 enum Work {
+    Selected(String, String, String),
     Created(String, String),
     Workspace(String, WorkspaceWork),
     Reviewer(String, String),
     Route(String),
+    #[cfg(test)]
     Resume(String),
     Rerun(String, i64),
     Saved,
@@ -147,6 +159,9 @@ fn start(root: PathBuf, session_id: String, work: Work) -> Runner {
                 .enable_all()
                 .build()?;
             match work {
+                Work::Selected(branch, step, instruction) => {
+                    runtime.block_on(engine.run_selected(&session_id, &branch, &step, &instruction))
+                }
                 Work::Created(branch, step) => {
                     runtime.block_on(engine.run_created(&session_id, &branch, &step))
                 }
@@ -209,6 +224,7 @@ fn start(root: PathBuf, session_id: String, work: Work) -> Runner {
                 Work::Rerun(branch, request) => {
                     runtime.block_on(engine.rerun_tool(&session_id, &branch, request))
                 }
+                #[cfg(test)]
                 Work::Resume(instruction) => {
                     runtime.block_on(engine.run(&session_id, Some(&instruction), None))
                 }

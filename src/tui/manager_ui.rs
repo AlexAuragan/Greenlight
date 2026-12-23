@@ -325,17 +325,28 @@ impl App {
             self.compose.last_instruction = Some((
                 (
                     Some(session.id.clone()),
-                    Some(session.active_branch),
+                    Some(session.active_branch.clone()),
                     compose::Mode::Step,
                 ),
                 route.original,
             ));
-            self.runner = Some(tui_actions::resume_route(
-                root.to_path_buf(),
-                session.id,
-                route.message_id,
-            ));
-            self.notice="Starting the routed step with your saved original. Permissions and verification remain separate.".into();
+            use crate::application::{Application, Command, Target};
+            let command = Command::ContinueRoute {
+                target: Target::from(&session),
+                message: route.message_id,
+            };
+            match crate::application::LiveApplication::new(store)
+                .submit(command)
+                .and_then(crate::application::Submission::into_worker)
+            {
+                Ok(worker) => {
+                    self.runner = Some(worker);
+                    self.notice = "Starting the routed step with your saved original. Permissions and verification remain separate.".into();
+                }
+                Err(error) => {
+                    self.notice = format!("Instruction saved; route execution did not start: {error:#}. Inspect its saved delivery state before continuing.");
+                }
+            }
         }
         Ok(())
     }

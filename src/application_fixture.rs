@@ -90,6 +90,8 @@ impl Application for FakeApplication {
     }
     fn submit(&self, command: Command) -> Result<Submission> {
         let session_id = command.target().session.clone();
+        let tool_rerun = matches!(&command, Command::RerunTool { .. });
+        let workspace = matches!(&command, Command::Workspace { .. });
         let recovery = matches!(&command, Command::RecoverOwner { .. });
         let artifact_review = matches!(&command, Command::ReviewArtifact { .. });
         let message = matches!(
@@ -123,8 +125,8 @@ impl Application for FakeApplication {
             _answers: answer_rx,
         });
         Ok(Submission::Worker(Runner {
-            workspace_outcome: Some(Default::default()),
-            tool_rerun: false,
+            workspace_outcome: workspace.then(Default::default),
+            tool_rerun,
             live: None,
             cancel_retry: Some(Default::default()),
             session_id: Some(session_id),

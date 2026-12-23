@@ -439,6 +439,30 @@ impl App {
         }
         value["message_id"].as_str().map(str::to_owned)
     }
+    pub(super) fn submit_selected_tool_rerun(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
+        if self.runner.is_some() || self.manager_job.is_some() {
+            self.notice = "Stop execution before rerunning a tool.".into();
+            return Ok(());
+        }
+        let request = self
+            .selected_tool_request()
+            .context("Select a recorded tool call first")?;
+        let session = self.session().context("No selected session")?;
+        let worker = application
+            .submit(crate::application::Command::RerunTool {
+                target: crate::application::Target::from(session),
+                request,
+            })?
+            .into_worker()?;
+        self.runner = Some(worker);
+        self.result_open = false;
+        self.shell.more = false;
+        self.notice = "Running exact recorded tool arguments at your request. Partial effects may repeat; original history is preserved.".into();
+        Ok(())
+    }
     pub(super) fn selected_tool_request(&self) -> Option<i64> {
         if self.view != View::Conversation {
             return None;
@@ -1529,7 +1553,7 @@ impl App {
                 self.clear_diagnostic();
                 let draft = self.composer.clone();
                 let last_instruction = self.compose.last_instruction.clone();
-                self.resume_instruction(root, store, String::new());
+                self.resume_instruction(store, String::new());
                 self.composer = draft;
                 self.compose.last_instruction = last_instruction;
             }
@@ -2045,32 +2069,7 @@ impl App {
                 self.shell.more = false;
             }
             RerunTool => {
-                if self.runner.is_some() || self.manager_job.is_some() {
-                    self.notice = "Stop execution before rerunning a tool.".into();
-                    return Ok(false);
-                }
-                let request = self
-                    .selected_tool_request()
-                    .context("Select a recorded tool call first")?;
-                let session = self.session().context("No selected session")?;
-                if store.execution_state(&session.id)?
-                    != crate::session_execution::ExecutionState::Idle
-                {
-                    self.notice = "Stop or recover the session before rerunning a tool.".into();
-                    return Ok(false);
-                }
-                store.ensure_no_pending_writes()?;
-                store.ensure_no_pending_mcp()?;
-                store.rerun_request(session, request)?;
-                self.runner = Some(tui_actions::rerun(
-                    root.to_path_buf(),
-                    session.id.clone(),
-                    session.active_branch.clone(),
-                    request,
-                ));
-                self.result_open = false;
-                self.shell.more = false;
-                self.notice = "Running exact recorded tool arguments at your request. Partial effects may repeat; original history is preserved.".into();
+                self.submit_selected_tool_rerun(&crate::application::LiveApplication::new(store))?
             }
             Stop => {
                 if let Some(cancel) = self

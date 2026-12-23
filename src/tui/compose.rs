@@ -296,7 +296,7 @@ impl App {
         }
         if let Some(selected) = self
             .session()
-            .filter(|_| self.compose.mode != Mode::Reviewer)
+            .filter(|_| !matches!(self.compose.mode, Mode::Reviewer | Mode::Step))
         {
             match store.session(&selected.id) {
                 Ok(current)
@@ -333,7 +333,7 @@ impl App {
                 self.submit(root, store)
             }
             Mode::Step => {
-                self.resume_instruction(root, store, self.composer.clone());
+                self.resume_instruction(store, self.composer.clone());
             }
         }
     }
@@ -405,42 +405,42 @@ impl App {
         }
     }
 
-    pub(super) fn resume_instruction(&mut self, root: &Path, store: &Store, instruction: String) {
-        let result = (|| -> Result<Session> {
+    pub(super) fn resume_instruction(&mut self, store: &Store, instruction: String) {
+        self.submit_step_resume(
+            &crate::application::LiveApplication::new(store),
+            instruction,
+        );
+    }
+    pub(super) fn submit_step_resume(
+        &mut self,
+        application: &dyn crate::application::Application,
+        instruction: String,
+    ) {
+        use crate::application::{Command, Target};
+        let result = (|| -> Result<_> {
             if self.runner.is_some() {
                 bail!("A workflow worker is already active; this draft was not sent.")
             }
-            store.ensure_project_available()?;
-            store.ensure_no_pending_writes()?;
             let selected = self.session().context("Choose a session first")?;
-            let session = store.session(&selected.id)?;
-            if !matches!(session.status.as_str(), "ready" | "blocked") {
-                bail!("Session is {}; resume requires ready/blocked state. Recover or review a restart first.",session.status)
-            }
-            if session.active_branch != selected.active_branch
-                || session.current_step != selected.current_step
-            {
-                bail!("Session branch/step changed; review the current target first")
-            }
-            let _lock = store.lock_idle_session(&session.id)?;
-            Ok(session)
+            application
+                .submit(Command::ResumeStep {
+                    target: Target::from(selected),
+                    step: selected.current_step.clone(),
+                    instruction: instruction.clone(),
+                })?
+                .into_worker()
         })();
-        let session = match result {
-            Ok(s) => s,
-            Err(e) => {
-                self.notice = format!("Not sent: {e:#}. Draft retained.");
-                return;
+        match result {
+            Ok(worker) => {
+                self.compose.last_instruction = Some((self.compose.scope.clone(), instruction));
+                self.runner = Some(worker);
+                self.composer.clear();
+                self.focus = self.main_focus();
+                self.notice =
+                    "Starting step with your instructions. Approvals remain separate.".into();
             }
-        };
-        self.compose.last_instruction = Some((self.compose.scope.clone(), instruction.clone()));
-        self.runner = Some(tui_actions::resume(
-            root.to_path_buf(),
-            session.id,
-            instruction,
-        ));
-        self.composer.clear();
-        self.focus = self.main_focus();
-        self.notice = "Starting step with your instructions. Approvals remain separate.".into();
+            Err(error) => self.notice = format!("Not sent: {error:#}. Draft retained."),
+        }
     }
     pub(super) fn restore_instruction(&mut self) {
         if let Some((scope, text)) = &self.compose.last_instruction {
@@ -1961,5 +1961,72 @@ mod application_read_tests {
         assert_eq!(app.compose.chat, original);
         assert_eq!(app.composer, "unsent draft");
         assert!(fake.commands.borrow().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod application_resume_tests {
+    use super::*;
+    use crate::application::{fixture::FakeApplication, Command, Target};
+    #[test]
+    fn application_resume_and_rerun_preserve_drafts_and_capture_exact_command_targets() {
+        let session = Session {
+            id: "fixture".into(),
+            workflow: "demo".into(),
+            goal: "Goal".into(),
+            active_branch: "branch".into(),
+            current_step: "work".into(),
+            status: "blocked".into(),
+        };
+        let fake = FakeApplication::default();
+        let mut app = App::new(Some(&session.id));
+        app.sessions = vec![session.clone()];
+        app.compose.scope = (
+            Some(session.id.clone()),
+            Some(session.active_branch.clone()),
+            Mode::Step,
+        );
+        let literal = "  /restart is literal guidance\nkeep whitespace  ";
+        app.composer = literal.into();
+        *fake.submit_error.borrow_mut() = Some("target changed".into());
+        app.submit_step_resume(&fake, literal.into());
+        assert_eq!(app.composer, literal);
+        assert!(app.runner.is_none());
+        assert!(app.compose.last_instruction.is_none());
+        *fake.submit_error.borrow_mut() = None;
+        app.submit_step_resume(&fake, literal.into());
+        assert!(app.runner.is_some());
+        assert!(app.composer.is_empty());
+        assert_eq!(app.compose.last_instruction.as_ref().unwrap().1, literal);
+        assert!(fake.commands.borrow().iter().all(|command| matches!(command, Command::ResumeStep { target, step, instruction } if target == &Target::from(&session) && step == "work" && instruction == literal)));
+        app.composer = "next unsent draft".into();
+        let count = fake.commands.borrow().len();
+        app.submit_step_resume(&fake, app.composer.clone());
+        assert_eq!(fake.commands.borrow().len(), count);
+        assert_eq!(app.composer, "next unsent draft");
+        app.runner = None; // Deterministic fixture completion; no real worker exists.
+        app.events = vec![std::sync::Arc::new(EventRow {
+            id: 77,
+            step: "earlier".into(),
+            kind: "tool.request".into(),
+            data: "exact recorded args".into(),
+        })];
+        app.result_open = true;
+        app.shell.more = true;
+        *fake.submit_error.borrow_mut() = Some("request not visible".into());
+        assert!(app.submit_selected_tool_rerun(&fake).is_err());
+        assert!(app.result_open && app.shell.more);
+        assert_eq!(app.selected_tool_request(), Some(77));
+        *fake.submit_error.borrow_mut() = None;
+        app.submit_selected_tool_rerun(&fake).unwrap();
+        assert!(app.runner.as_ref().unwrap().tool_rerun);
+        assert!(!app.result_open && !app.shell.more);
+        assert!(
+            matches!(fake.commands.borrow().last().unwrap(), Command::RerunTool { target, request: 77 } if target == &Target::from(&session))
+        );
+        assert_eq!(app.composer, "next unsent draft");
+        let count = fake.commands.borrow().len();
+        app.submit_selected_tool_rerun(&fake).unwrap();
+        assert_eq!(fake.commands.borrow().len(), count);
     }
 }

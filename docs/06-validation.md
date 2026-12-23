@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 selected step resume and explicit rerun
+
+**990 ordinary tests pass**: 985 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions cover literal instruction bytes, draft/history retention on rejection, captured rerun IDs, local concurrent-dispatch refusal, native locked branch/step checks and refusal without model dispatch or history mutation. The native claim still permits ordinary resume from blocked state; initial-start ready-only behavior remains separate. Foreign/non-tool recorded requests are rejected. Existing real rerun, ownership, busy-project, manager delivery and workflow lifecycle tests remain intact.
+
+Strict all-target Clippy, formatting, build and actual Rust 1.89.0 all-target compilation pass. Production TUI step resume/rerun/current-route startup uses the application adapter and original workers/engine guards; accepted delivery remains saved when startup fails. Fake workers identify rerun versus workspace outcomes correctly. No paid inference is needed. Saved-request retry, remaining decisions/inspections and whole-frontend injection keep [GL-038 open](69-chat-first-ui-boundary.md#remaining-gl-038-delivery).
+
 ## GL-038 restart review and confirmation
 
 **988 ordinary tests pass**: 983 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions cover preview reads without mutation, explicit confirmation, rejection after file/history/candidate drift, bad-scope reads that retain the preview and confirmed guided restarts whose worker cannot start. The guided-delivery regression now uses adapter preview/confirmation and verifies unchanged originals reach only the new target attempt. Existing cancellation, forensic restore without workflow config, historical retries, manual-file preservation and partial-restore/fork failure regressions remain intact.

@@ -930,3 +930,89 @@ fn application_restart_review_rejects_drift_and_restores_only_after_confirmation
         .calls
         .is_empty());
 }
+
+#[test]
+fn application_resume_and_rerun_keep_locked_targets_and_do_not_dispatch_on_refusal() {
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let session = store.create("demo", "goal", "work").unwrap();
+    let backend = LiveApplication::new(&store);
+    let target = Target::from(&session);
+    let before = store.history(&session).unwrap();
+    let literal = "  /restart is literal step guidance\nkeep whitespace  ";
+    assert!(backend
+        .submit(Command::ResumeStep {
+            target: target.clone(),
+            step: "different".into(),
+            instruction: literal.into()
+        })
+        .is_err());
+    assert!(store
+        .claim_selected_execution(&session.id, "foreign", "work", literal)
+        .is_err());
+    assert!(store
+        .claim_selected_execution(&session.id, &session.active_branch, "different", literal)
+        .is_err());
+    assert_eq!(store.history(&session).unwrap(), before);
+    let owner = store
+        .claim_selected_execution(&session.id, &session.active_branch, "work", literal)
+        .unwrap();
+    let claimed = store.history(&session).unwrap();
+    assert!(claimed
+        .iter()
+        .any(|event| event.2 == "user.instruction" && event.3 == literal));
+    assert!(backend
+        .submit(Command::ResumeStep {
+            target: target.clone(),
+            step: "work".into(),
+            instruction: "not sent".into()
+        })
+        .is_err());
+    assert!(backend
+        .submit(Command::RerunTool {
+            target: target.clone(),
+            request: 999
+        })
+        .is_err());
+    assert_eq!(store.history(&session).unwrap(), claimed);
+    store.finish_execution(&session.id, &owner, None).unwrap();
+    drop(owner);
+    // Blocked sessions retain the normal resume path, unlike initial-start-only claims.
+    let owner = store
+        .claim_selected_execution(
+            &session.id,
+            &session.active_branch,
+            "work",
+            "second instruction",
+        )
+        .unwrap();
+    store.finish_execution(&session.id, &owner, None).unwrap();
+    drop(owner);
+    let foreign = store.create("demo", "foreign", "work").unwrap();
+    let foreign_request = store
+        .event(
+            &foreign,
+            Some("work"),
+            "tool.request",
+            "action: tool\ntool: read\ninput: file.txt",
+        )
+        .unwrap();
+    let invalid = store
+        .event(&session, Some("work"), "user.message", "not a tool")
+        .unwrap();
+    let before_refusal = store.history(&session).unwrap();
+    for request in [foreign_request, invalid] {
+        assert!(backend
+            .submit(Command::RerunTool {
+                target: target.clone(),
+                request
+            })
+            .is_err());
+    }
+    assert_eq!(store.history(&session).unwrap(), before_refusal);
+    assert!(store
+        .usage_report(&session, crate::usage::Scope::Session)
+        .unwrap()
+        .calls
+        .is_empty());
+}

@@ -29,7 +29,7 @@ fn busy_project_keeps_step_drafts_and_offers_owner_navigation_without_stealing_h
         .footer_actions()
         .contains(&shell::Action::RefreshProject));
     app.composer = "Keep these original instructions".into();
-    app.resume_instruction(root.path(), &store, app.composer.clone());
+    app.resume_instruction(&store, app.composer.clone());
     assert_eq!(app.composer, "Keep these original instructions");
     assert!(app.runner.is_none());
     assert!(app.notice.contains("Project busy"));

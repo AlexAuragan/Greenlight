@@ -214,6 +214,15 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    ResumeStep {
+        target: Target,
+        step: String,
+        instruction: String,
+    },
+    RerunTool {
+        target: Target,
+        request: i64,
+    },
     ConfirmRestart {
         review: RestartReview,
     },
@@ -258,6 +267,7 @@ impl Command {
     pub fn target(&self) -> &Target {
         match self {
             Self::ConfirmRestart { review } => &review.target,
+            Self::ResumeStep { target, .. } | Self::RerunTool { target, .. } => target,
             Self::ContinueRoute { target, .. }
             | Self::RecoverOwner { target }
             | Self::StartSession { target, .. }
@@ -325,7 +335,7 @@ impl<'a> LiveApplication<'a> {
     fn resolve(&self, target: &Target) -> Result<Session> {
         let session = self.store.session(&target.session)?;
         if session.active_branch != target.branch {
-            bail!("Application target branch changed; refresh without retargeting");
+            bail!("Target changed: session branch changed; refresh without retargeting");
         }
         Ok(session)
     }
@@ -526,6 +536,46 @@ impl Application for LiveApplication<'_> {
             .context("Application project root unavailable")?
             .to_path_buf();
         match command {
+            Command::ResumeStep {
+                target,
+                step,
+                instruction,
+            } => {
+                self.store.ensure_project_available()?;
+                self.store.ensure_no_pending_writes()?;
+                if !matches!(session.status.as_str(), "ready" | "blocked") {
+                    bail!("Session is {}; resume requires ready/blocked state. Recover or review a restart first.", session.status)
+                }
+                if session.current_step != step {
+                    bail!("Target changed: session step changed; review the target before resuming")
+                }
+                let preflight = self.store.lock_idle_session(&session.id)?;
+                drop(preflight);
+                Ok(Submission::Worker(tui_actions::resume_selected(
+                    root,
+                    target.session,
+                    target.branch,
+                    step,
+                    instruction,
+                )))
+            }
+            Command::RerunTool { target, request } => {
+                if self.store.execution_state(&session.id)?
+                    != crate::session_execution::ExecutionState::Idle
+                {
+                    bail!("Stop or recover the session before rerunning a tool")
+                }
+                self.store.ensure_project_available()?;
+                self.store.ensure_no_pending_writes()?;
+                self.store.ensure_no_pending_mcp()?;
+                self.store.rerun_request(&session, request)?;
+                Ok(Submission::Worker(tui_actions::rerun(
+                    root,
+                    target.session,
+                    target.branch,
+                    request,
+                )))
+            }
             Command::ConfirmRestart { review } => self.confirm_restart_review(session, review),
             Command::ContinueRoute { message, .. } => {
                 self.store.ensure_project_available()?;

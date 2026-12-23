@@ -215,6 +215,19 @@ impl Engine {
         self.run_claimed(session_id, extra, model_override, owner)
             .await
     }
+    pub(crate) async fn run_selected(
+        &mut self,
+        session_id: &str,
+        branch: &str,
+        step: &str,
+        instruction: &str,
+    ) -> Result<()> {
+        let owner = self
+            .store
+            .claim_selected_execution(session_id, branch, step, instruction)?;
+        self.run_claimed(session_id, Some(instruction), None, owner)
+            .await
+    }
     pub(crate) async fn run_created(
         &mut self,
         session_id: &str,
