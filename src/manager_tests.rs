@@ -501,7 +501,18 @@ async fn manager_checkpoint_reopens_exact_original_question_and_snapshot() {
     let mut reopened = Engine::open(f.root.path()).unwrap();
     f.script.lock().unwrap().responder = Some(respond);
     reopened.provider.script = Some(f.script.clone());
-    let reply = reopened.resume_manager_saved(&f.s.id).await.unwrap();
+    let captured = reopened.store.saved_request(&f.s, true).unwrap().unwrap();
+    let mut stale = captured.clone();
+    stale.reference.push_str("-stale");
+    assert!(reopened
+        .resume_manager_captured(&f.s.id, &stale)
+        .await
+        .is_err());
+    assert_eq!(f.script.lock().unwrap().requests.len(), 1);
+    let reply = reopened
+        .resume_manager_captured(&f.s.id, &captured)
+        .await
+        .unwrap();
     assert_eq!(reply.status, "answered");
     assert_eq!(f.script.lock().unwrap().requests[1], original);
     let history = reopened.store.history(&f.s).unwrap();

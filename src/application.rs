@@ -126,6 +126,9 @@ pub enum ArtifactChange {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
+    SavedRequest {
+        manager: bool,
+    },
     RestartCandidates,
     RestartPreview {
         candidate: crate::tui_actions::RestartCandidate,
@@ -176,6 +179,7 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    SavedRequest(Option<crate::continuation::SavedRequest>),
     RestartCandidates(Vec<crate::tui_actions::RestartCandidate>),
     RestartReview(Box<RestartReview>),
     ArtifactDraft(ArtifactDraft),
@@ -214,6 +218,10 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    RetrySaved {
+        target: Target,
+        request: crate::continuation::SavedRequest,
+    },
     ResumeStep {
         target: Target,
         step: String,
@@ -267,7 +275,9 @@ impl Command {
     pub fn target(&self) -> &Target {
         match self {
             Self::ConfirmRestart { review } => &review.target,
-            Self::ResumeStep { target, .. } | Self::RerunTool { target, .. } => target,
+            Self::RetrySaved { target, .. }
+            | Self::ResumeStep { target, .. }
+            | Self::RerunTool { target, .. } => target,
             Self::ContinueRoute { target, .. }
             | Self::RecoverOwner { target }
             | Self::StartSession { target, .. }
@@ -285,6 +295,7 @@ pub struct ReviewerContinuation {
     pub job: String,
 }
 pub enum Submission {
+    ManagerWorker(tui_actions::ManagerJob),
     Restarted {
         session: Session,
         route: Option<RestartDelivery>,
@@ -304,7 +315,8 @@ impl Submission {
     pub fn into_worker(self) -> Result<Runner> {
         match self {
             Self::Worker(worker) => Ok(worker),
-            Self::Restarted { .. }
+            Self::ManagerWorker(_)
+            | Self::Restarted { .. }
             | Self::OwnerRecovered { .. }
             | Self::ArtifactReviewed { .. }
             | Self::Saved { .. } => {
@@ -412,6 +424,9 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::SavedRequest { manager } => {
+                Value::SavedRequest(self.store.saved_request(&session, manager)?)
+            }
             Query::RestartCandidates => {
                 Value::RestartCandidates(self.restart_candidates(&session)?)
             }
@@ -536,6 +551,24 @@ impl Application for LiveApplication<'_> {
             .context("Application project root unavailable")?
             .to_path_buf();
         match command {
+            Command::RetrySaved { request, .. } => {
+                self.store.captured_continuation(&session, &request)?;
+                if request.manager {
+                    Ok(Submission::ManagerWorker(tui_actions::retry_saved_manager(
+                        root, session, request,
+                    )))
+                } else {
+                    self.store.ensure_project_available()?;
+                    if self.store.execution_state(&session.id)?
+                        != crate::session_execution::ExecutionState::Idle
+                    {
+                        bail!("Recover the interrupted owner before retrying the saved request")
+                    }
+                    Ok(Submission::Worker(tui_actions::retry_saved(
+                        root, session.id, request,
+                    )))
+                }
+            }
             Command::ResumeStep {
                 target,
                 step,

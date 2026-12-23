@@ -104,8 +104,12 @@ pub fn resume_reviewer(
 ) -> Runner {
     start(root, session_id, Work::Reviewer(checkpoint, job))
 }
-pub fn resume_saved(root: PathBuf, session_id: String) -> Runner {
-    start(root, session_id, Work::Saved)
+pub fn retry_saved(
+    root: PathBuf,
+    session_id: String,
+    request: crate::continuation::SavedRequest,
+) -> Runner {
+    start(root, session_id, Work::Saved(request))
 }
 
 pub fn resume_route(root: PathBuf, session_id: String, message: String) -> Runner {
@@ -129,7 +133,7 @@ enum Work {
     #[cfg(test)]
     Resume(String),
     Rerun(String, i64),
-    Saved,
+    Saved(crate::continuation::SavedRequest),
 }
 fn start(root: PathBuf, session_id: String, work: Work) -> Runner {
     let (prompt_tx, prompts) = mpsc::channel();
@@ -231,7 +235,9 @@ fn start(root: PathBuf, session_id: String, work: Work) -> Runner {
                 Work::Reviewer(checkpoint, job) => {
                     runtime.block_on(engine.resume_saved_reviewer(&session_id, &checkpoint, &job))
                 }
-                Work::Saved => runtime.block_on(engine.resume_saved(&session_id)),
+                Work::Saved(request) => {
+                    runtime.block_on(engine.resume_saved_captured(&session_id, &request))
+                }
                 Work::Route(message) => {
                     runtime.block_on(engine.run_manager_route(&session_id, &message))
                 }
@@ -375,6 +381,67 @@ pub fn candidates_for_session(
     }
     let workflow = config::load_workflow(root, &session.workflow)?;
     historical_restart_candidates(store, session, &workflow)
+}
+
+/// Toolkit-independent background manager transport, shared by real and fake frontends.
+pub(crate) struct ManagerJob {
+    pub session: String,
+    pub branch: String,
+    pub finished: Receiver<std::result::Result<i64, String>>,
+    pub root: PathBuf,
+    pub automatic: bool,
+    pub summary: bool,
+    pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+pub(crate) fn manager_result_event(store: &Store, session: &Session, message: &str) -> Result<i64> {
+    use anyhow::Context;
+    store
+        .history(session)?
+        .iter()
+        .rev()
+        .find(|event| {
+            event.2 == "manager.result"
+                && serde_json::from_str::<crate::manager::Reply>(&event.3)
+                    .is_ok_and(|reply| reply.decision.message_id() == message)
+        })
+        .map(|event| event.0)
+        .context("Manager result was not persisted")
+}
+pub(crate) fn retry_saved_manager(
+    root: PathBuf,
+    session: Session,
+    request: crate::continuation::SavedRequest,
+) -> ManagerJob {
+    let (sent, finished) = mpsc::channel();
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_cancel = cancel.clone();
+    let worker_root = root.clone();
+    let id = session.id.clone();
+    std::thread::spawn(move || {
+        let result = (|| -> Result<i64> {
+            let mut engine = Engine::open(&worker_root)?;
+            engine.provider.retry_cancel = worker_cancel;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let reply = runtime.block_on(engine.resume_manager_captured(&id, &request))?;
+            manager_result_event(
+                &engine.store,
+                &engine.store.session(&id)?,
+                reply.decision.message_id(),
+            )
+        })();
+        let _ = sent.send(result.map_err(|error| format!("{error:#}")));
+    });
+    ManagerJob {
+        session: session.id,
+        branch: session.active_branch,
+        root,
+        automatic: false,
+        summary: false,
+        cancel,
+        finished,
+    }
 }
 
 #[cfg(test)]

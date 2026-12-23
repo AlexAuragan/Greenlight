@@ -1,5 +1,13 @@
 # Validation
 
+## GL-038 R1 — captured saved-request retry
+
+**991 ordinary tests pass**: 986 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. Workflow and manager retries cross the application port with exact checkpoint/attempt/purpose and durable-reference captures. Scripted backend regressions reject stale captures before model dispatch, recheck workflow identity under the native owner claim and reuse original prepared messages. A fake-backed UI test covers both transports, draft retention, unavailable snapshots and explicit manager forwarding. No paid inference or local model is required.
+
+Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+The frontend is intended to be replaceable; the existing backend remains authoritative. R2–R8 remain in the [specific remaining checklist](69-chat-first-ui-boundary.md#remaining-gl-038-delivery), starting with manager conversation and delivery decisions.
+
 ## GL-038 selected step resume and explicit rerun
 
 **990 ordinary tests pass**: 985 unit and five real-CLI integrations, with nineteen opt-in cases ignored. Two new real/fake adapter regressions cover literal instruction bytes, draft/history retention on rejection, captured rerun IDs, local concurrent-dispatch refusal, native locked branch/step checks and refusal without model dispatch or history mutation. The native claim still permits ordinary resume from blocked state; initial-start ready-only behavior remains separate. Foreign/non-tool recorded requests are rejected. Existing real rerun, ownership, busy-project, manager delivery and workflow lifecycle tests remain intact.

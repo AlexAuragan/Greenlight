@@ -52,6 +52,7 @@ mod recovery_controls;
 mod result;
 mod reviewers;
 mod routing;
+mod saved_retry;
 mod shell;
 mod theme;
 mod view;

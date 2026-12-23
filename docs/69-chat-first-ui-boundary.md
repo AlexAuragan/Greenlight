@@ -181,7 +181,7 @@ Newly accepted current-step manager routes now start through the existing `Conti
 - [x] Move selected step resume, explicit recorded-tool rerun and accepted current-route startup through captured commands; retain drafts on rejection and repeat selected resume checks under native claim locks.
 The remaining scope is the following fixed checklist. These are work packages, not estimates of commits or equal amounts of effort. Future status updates should name their IDs rather than only saying GL-038 remains open. Any additional scope must be identified explicitly.
 
-- [ ] **R1 — Saved-request retry** — Move workflow and manager saved-request retry through captured checkpoint/attempt/purpose identities. Retain the same prepared messages and completed tool results; reject changed checkpoints without starting a replacement attempt.
+- [x] **R1 — Saved-request retry** — Move workflow and manager saved-request retry through captured checkpoint/attempt/purpose identities. Retain the same prepared messages and completed tool results; reject changed checkpoints without starting a replacement attempt.
 - [ ] **R2 — Manager conversation and delivery decisions** — Move manager worker startup, clarification discovery/replies, route acceptance/withdrawal and continuation after guidance behind the adapter. Keep originals durable and distinguish saved messages from failed startup.
 - [ ] **R3 — Human-checkpoint validation** — Move remaining session/branch/owner/attempt, pinned-input manifest and exact-document checks out of the TUI. Keep decision keys, focus and presentation in the UI and preserve existing expiry/recheck transport.
 - [ ] **R4 — Edit keep/revert decisions** — Move Keep/unkeep recording and selected/all-file revert preview/confirmation behind the adapter. Remove native restore plans from edit UI state; preserve revision/cutoff, write-lock, drift and partial-failure checks.
@@ -190,7 +190,7 @@ The remaining scope is the following fixed checklist. These are work packages, n
 - [ ] **R7 — Whole-frontend injection** — Inject one bound application adapter at the TUI entry point instead of constructing LiveApplication throughout handlers. Production presentation must no longer instantiate Engine, read Store or enforce execution/storage policy.
 - [ ] **R8 — Boundary cleanup and acceptance tests** — Finish shared presentation-label separation; enforce backend/presentation import direction and prohibit direct backend access in UI handlers. Run complete fake-backed interaction/render flows without SQLite, credentials, inference or real tools, alongside real-adapter/CLI policy regressions. Cover running work, multiple notifications, expiry, provider failures, stale replies/confirmations, drafts and narrow/wide layouts.
 
-**Next implementation: R1.** GL-038 closes after R1–R8 pass their stated conditions and the fake-backed whole-frontend test can exercise complete UI flows without changing or duplicating backend policy. GL-039's chat redesign remains separate.
+**Next implementation: R2 — manager conversation and delivery decisions.** GL-038 closes after R1–R8 pass their stated conditions and the fake-backed whole-frontend test can exercise complete UI flows without changing or duplicating backend policy. GL-039's chat redesign remains separate.
 
 ## Boundary to establish
 
@@ -219,3 +219,11 @@ Done means we can change a layout or test a chat-first prototype by substituting
 ## Relationship to GL-022
 
 Provider routing, bounded retrieval and guarded root MCP work are implemented. The bounded API compaction evidence supports the current [experimental opt-in policy](72-context-measurement-and-compaction.md#current-delivery-policy), not general quality/default-trigger acceptance. Provider host trust (GL-041) is implemented separately. Further repetitions of synthetic compaction trials do not block GL-038; indexing remains conditional on measured retrieval need. The frontend/backend boundary must be established before the GL-039 redesign.
+
+## R1 delivery — captured saved-request retry
+
+The goal is to replace the frontend while retaining the existing backend. The application port separates frontend state and interaction from engine ownership, persistence and execution policy. It does not replace the engine.
+
+Workflow and manager retries now query a plain saved-request identity (session, branch, step, attempt, checkpoint ID, purpose and durable reference), then submit that exact capture. Messages, continuation frames and completed tool results stay in the backend. A changed capture is rejected before startup and rechecked under the existing workflow-owner or manager lock; no replacement attempt is selected. Existing native continuation validation and execution cleanup remain authoritative. Manager retries retain independent background execution and require explicit acceptance of forwarding.
+
+Fake-backed controls exercise both retry transports without Store or inference, preserve drafts and reject unavailable snapshots. Scripted engine tests verify stale capture refusal and exact original request reuse. Remaining work is R2–R8 above; whole-frontend injection is still R7.

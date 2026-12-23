@@ -21,6 +21,7 @@ pub(crate) struct FakeApplication {
     pub outcomes: RefCell<VecDeque<std::result::Result<Submission, String>>>,
     pub submit_error: RefCell<Option<String>>,
     pub workers: RefCell<Vec<FakeWorker>>,
+    pub manager_workers: RefCell<Vec<mpsc::Sender<std::result::Result<i64, String>>>>,
 }
 pub(crate) struct FakeWorker {
     pub finished: mpsc::Sender<std::result::Result<(), tui_actions::RunnerError>>,
@@ -90,6 +91,9 @@ impl Application for FakeApplication {
     }
     fn submit(&self, command: Command) -> Result<Submission> {
         let session_id = command.target().session.clone();
+        let branch = command.target().branch.clone();
+        let manager_retry =
+            matches!(&command, Command::RetrySaved { request, .. } if request.manager);
         let tool_rerun = matches!(&command, Command::RerunTool { .. });
         let workspace = matches!(&command, Command::Workspace { .. });
         let recovery = matches!(&command, Command::RecoverOwner { .. });
@@ -104,6 +108,19 @@ impl Application for FakeApplication {
         }
         if let Some(error) = self.submit_error.borrow().as_ref() {
             bail!("{error}");
+        }
+        if manager_retry {
+            let (sent, finished) = mpsc::channel();
+            self.manager_workers.borrow_mut().push(sent);
+            return Ok(Submission::ManagerWorker(tui_actions::ManagerJob {
+                session: session_id,
+                branch,
+                finished,
+                root: "/fixture".into(),
+                automatic: false,
+                summary: false,
+                cancel: Default::default(),
+            }));
         }
         if recovery {
             return Ok(Submission::OwnerRecovered {

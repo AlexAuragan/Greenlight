@@ -5,15 +5,8 @@ use std::sync::{
     mpsc, Arc,
 };
 
-pub(super) struct ManagerJob {
-    session: String,
-    branch: String,
-    finished: mpsc::Receiver<std::result::Result<i64, String>>,
-    root: PathBuf,
-    automatic: bool,
-    summary: bool,
-    cancel: Arc<AtomicBool>,
-}
+use crate::tui_actions::manager_result_event as result_event;
+pub(super) use crate::tui_actions::ManagerJob;
 impl App {
     pub(super) fn start_manager(
         &mut self,
@@ -151,60 +144,6 @@ impl App {
         });
         self.notice="Generating an optional summary in the background (provider usage is recorded). Workflow continues independently.".into();
         Ok(())
-    }
-    pub(super) fn retry_saved_manager(&mut self, root: &Path, store: &Store) {
-        if self.manager_job.is_some() {
-            self.notice = "A manager request is already active.".into();
-            return;
-        }
-        let Some(session) = self.session().cloned() else {
-            return;
-        };
-        match store.pending_continuation(&session, true) {
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                self.notice = "No saved manager request.".into();
-                return;
-            }
-            Err(error) => {
-                self.notice = format!("Saved manager request unavailable: {error:#}");
-                return;
-            }
-        }
-        let job_root = root.to_path_buf();
-        let root = root.to_path_buf();
-        let id = session.id.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancel.clone();
-        let (sent, finished) = mpsc::channel();
-        std::thread::spawn(move || {
-            let result = (|| -> Result<i64> {
-                let mut engine = crate::engine::Engine::open(&root)?;
-                engine.provider.retry_cancel = worker_cancel;
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()?;
-                let reply = runtime.block_on(engine.resume_manager_saved(&id))?;
-                result_event(
-                    &engine.store,
-                    &engine.store.session(&id)?,
-                    reply.decision.message_id(),
-                )
-            })();
-            let _ = sent.send(result.map_err(|error| format!("{error:#}")));
-        });
-        self.manager_job = Some(ManagerJob {
-            session: session.id,
-            branch: session.active_branch,
-            root: job_root,
-            automatic: false,
-            summary: false,
-            cancel,
-            finished,
-        });
-        self.notice =
-            "Retrying the exact saved manager request; any forward will require explicit acceptance."
-                .into();
     }
     pub(super) fn poll_manager(&mut self) {
         let Some(job) = self.manager_job.as_ref() else {
@@ -359,20 +298,6 @@ impl App {
             self.notice = "No background request is active.".into();
         }
     }
-}
-
-fn result_event(store: &Store, session: &crate::store::Session, message: &str) -> Result<i64> {
-    store
-        .history(session)?
-        .iter()
-        .rev()
-        .find(|e| {
-            e.2 == "manager.result"
-                && serde_json::from_str::<crate::manager::Reply>(&e.3)
-                    .is_ok_and(|r| r.decision.message_id() == message)
-        })
-        .map(|e| e.0)
-        .context("Manager result was not persisted")
 }
 
 #[cfg(test)]

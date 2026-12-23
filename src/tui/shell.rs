@@ -1506,36 +1506,10 @@ impl App {
                 self.continue_inspected_reviewer(&crate::application::LiveApplication::new(store))?;
             }
             RetrySaved => {
-                if let Err(error) = store.ensure_project_available() {
-                    self.notice = format!("Not started: {error:#}");
-                    return Ok(false);
-                }
-                if self.runner.is_some() || self.manager_job.is_some() {
-                    self.notice = "Stop active execution before retrying the saved request.".into();
-                    return Ok(false);
-                }
-                let session = self.session().context("No selected session")?;
-                if store.execution_state(&session.id)?
-                    != crate::session_execution::ExecutionState::Idle
-                {
-                    self.notice =
-                        "Recover the interrupted owner before retrying the saved request.".into();
-                    return Ok(false);
-                }
-                if store.pending_continuation(session, false)?.is_none() {
-                    self.refresh(store)?;
-                    return Ok(false);
-                }
-                self.runner = Some(tui_actions::resume_saved(
-                    root.to_path_buf(),
-                    session.id.clone(),
-                ));
-                self.clear_diagnostic();
-                self.result_open = false;
-                self.notice = "Validating saved work and workspace. Continue the saved request or unexecuted response in the same attempt; earlier tools will not run again. Credentials reload from current settings; remote billing may be uncertain.".into();
+                self.retry_saved_request(&crate::application::LiveApplication::new(store), false);
             }
             RetrySavedManager => {
-                self.retry_saved_manager(root, store);
+                self.retry_saved_request(&crate::application::LiveApplication::new(store), true);
             }
             ResumeProvider => {
                 self.refresh(store)?;

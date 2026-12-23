@@ -243,7 +243,7 @@ impl Engine {
         let owner = self.store.claim_routed_execution(session_id, message)?;
         self.run_claimed(session_id, None, None, owner).await
     }
-    async fn run_claimed(
+    pub(crate) async fn run_claimed(
         &mut self,
         session_id: &str,
         extra: Option<&str>,

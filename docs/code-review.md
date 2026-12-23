@@ -1,3 +1,7 @@
+## GL-038 R1 saved-request retry
+
+Saved-request identity is queried separately from executable continuation data. The adapter rejects replacement slots before worker startup; native workflow-owner and manager locks repeat capture checks before execution. Exact original messages, frames and completed tool results stay backend-owned. Workflow cleanup reuses the existing claimed-execution lifecycle; manager retry stays independent and does not auto-accept forwarding. Toolkit-independent manager transport now lives with the other worker transports. Whole-frontend injection and remaining manager commands are explicitly deferred to R7 and R2 respectively.
+
 # Code review
 
 ## GL-038 session/history and request read models

@@ -20,6 +20,7 @@ pub enum ExecutionState {
 }
 
 enum ClaimTarget<'a> {
+    Saved(&'a crate::continuation::SavedRequest),
     Created(&'a str, &'a str),
     Resume(&'a str, &'a str),
 }
@@ -125,6 +126,13 @@ impl Store {
             Some(ClaimTarget::Resume(branch, step)),
         )
     }
+    pub(crate) fn claim_saved_execution(
+        &self,
+        id: &str,
+        expected: &crate::continuation::SavedRequest,
+    ) -> Result<ExecutionOwner> {
+        self.claim_owner(id, None, None, None, Some(ClaimTarget::Saved(expected)))
+    }
     fn claim_owner(
         &self,
         id: &str,
@@ -148,6 +156,14 @@ impl Store {
         let mut session = self.session(id)?;
         if let Some(selected) = selected {
             let (branch, step, requires_ready) = match selected {
+                ClaimTarget::Saved(expected) => {
+                    if expected.manager
+                        || self.saved_request(&session, false)?.as_ref() != Some(expected)
+                    {
+                        bail!("Saved checkpoint changed before execution claim; no work started")
+                    }
+                    (expected.branch.as_str(), expected.step.as_str(), false)
+                }
                 ClaimTarget::Created(branch, step) => (branch, step, true),
                 ClaimTarget::Resume(branch, step) => (branch, step, false),
             };

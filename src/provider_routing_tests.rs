@@ -194,7 +194,21 @@ async fn routed_resume_retains_exact_messages_and_refuses_changed_default_identi
         &mut restored.provider,
         vec![Ok("passed: true\nreason: fixture")],
     );
-    restored.resume_saved(&s.id).await.unwrap();
+    let current = restored.store.session(&s.id).unwrap();
+    let captured = restored
+        .store
+        .saved_request(&current, false)
+        .unwrap()
+        .unwrap();
+    let mut stale = captured.clone();
+    stale.attempt = Some("replacement".into());
+    assert!(restored.resume_saved_captured(&s.id, &stale).await.is_err());
+    assert!(resumed.lock().unwrap().requests.is_empty());
+    assert!(restored.store.claim_saved_execution(&s.id, &stale).is_err());
+    restored
+        .resume_saved_captured(&s.id, &captured)
+        .await
+        .unwrap();
     assert_eq!(resumed.lock().unwrap().requests[0], input);
     assert_eq!(restored.store.session(&s.id).unwrap().status, "completed");
     let calls = restored

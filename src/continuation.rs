@@ -76,7 +76,58 @@ pub fn pending_reference(
     }
     Ok(None)
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedRequest {
+    pub session: String,
+    pub branch: String,
+    pub step: String,
+    pub attempt: Option<String>,
+    pub checkpoint: String,
+    pub purpose: String,
+    pub manager: bool,
+    pub reference: String,
+}
 impl Store {
+    pub(crate) fn saved_request(
+        &self,
+        session: &Session,
+        manager: bool,
+    ) -> Result<Option<SavedRequest>> {
+        let Some(reference) = pending_reference(&self.history(session)?, manager)? else {
+            return Ok(None);
+        };
+        let checkpoint: Checkpoint =
+            serde_json::from_value(crate::conversation_dump::load_message(self, &reference)?)?;
+        if checkpoint.session != session.id
+            || checkpoint.branch != session.active_branch
+            || (checkpoint.purpose == "manager") != manager
+        {
+            bail!("Saved request scope changed; no replacement selected");
+        }
+        Ok(Some(SavedRequest {
+            session: checkpoint.session,
+            branch: checkpoint.branch,
+            step: checkpoint.step,
+            attempt: checkpoint.attempt,
+            checkpoint: checkpoint.id,
+            purpose: checkpoint.purpose,
+            manager,
+            reference,
+        }))
+    }
+    pub(crate) fn captured_continuation(
+        &self,
+        session: &Session,
+        expected: &SavedRequest,
+    ) -> Result<Checkpoint> {
+        if self.saved_request(session, expected.manager)?.as_ref() != Some(expected) {
+            bail!("Saved checkpoint changed; refresh without retrying a replacement")
+        }
+        let checkpoint: Checkpoint = serde_json::from_value(
+            crate::conversation_dump::load_message(self, &expected.reference)?,
+        )?;
+        Ok(checkpoint)
+    }
     pub(crate) fn manager_lock(&self, id: &str) -> Result<crate::locks::LockGuard> {
         let name = format!(
             "manager-continuation-{:x}.lock",
@@ -486,13 +537,17 @@ impl Engine {
         }
         Ok(())
     }
-    pub async fn resume_manager_saved(&self, id: &str) -> Result<crate::manager::Reply> {
+    pub(crate) async fn resume_manager_captured(
+        &self,
+        id: &str,
+        expected: &SavedRequest,
+    ) -> Result<crate::manager::Reply> {
+        if !expected.manager {
+            bail!("Expected a saved manager request")
+        }
         let s = self.store.session(id)?;
         let _lock = self.store.manager_lock(id)?;
-        let cp = self
-            .store
-            .pending_continuation(&s, true)?
-            .context("No saved manager request")?;
+        let cp = self.store.captured_continuation(&s, expected)?;
         self.validate_continuation(&s, &cp)?;
         let payload: Value = serde_json::from_str(
             cp.messages
@@ -516,6 +571,22 @@ impl Engine {
         *self.continuation.borrow_mut() = Some(cp);
         self.manager_exchange(&saved.session, &saved.message_id, &saved.text, &[])
             .await
+    }
+    pub(crate) async fn resume_saved_captured(
+        &mut self,
+        id: &str,
+        expected: &SavedRequest,
+    ) -> Result<()> {
+        if expected.manager {
+            bail!("Expected a saved workflow request")
+        }
+        let session = self.store.session(id)?;
+        let checkpoint = self.store.captured_continuation(&session, expected)?;
+        let owner = self.store.claim_saved_execution(id, expected)?;
+        *self.frame.borrow_mut() = checkpoint.frame.clone();
+        *self.checks.borrow_mut() = checkpoint.checks.clone();
+        *self.continuation.borrow_mut() = Some(checkpoint);
+        self.run_claimed(id, None, None, owner).await
     }
     pub async fn resume_saved(&mut self, id: &str) -> Result<()> {
         let s = self.store.session(id)?;
