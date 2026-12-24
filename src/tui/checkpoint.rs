@@ -16,89 +16,65 @@ impl App {
             .review
             .as_ref()
     }
-    fn checkpoint_valid(&self, store: &Store) -> Result<()> {
-        let Some(r) = self.human_review() else {
-            return Ok(());
-        };
-        if self.runner.as_ref().and_then(|w| w.session_id.as_deref()) != Some(r.session.as_str()) {
-            bail!("Review owner unavailable. This viewer cannot approve another worker's request.");
-        }
-        let s = store.session(&r.session)?;
-        if s.active_branch != r.branch || s.current_step != r.step || s.status != "running" {
-            bail!("Session, branch or step changed. This review cannot approve the changed run.");
-        }
-        if store.execution_state(&s.id)? != crate::session_execution::ExecutionState::Live {
-            bail!("Execution owner is no longer live. The approval is unavailable.");
-        }
-        if store.active_attempt(&s, &r.step)?.0 != r.attempt {
-            bail!("The attempt changed. Review the current attempt before approving.");
-        }
-        if r.kind == HumanReviewKind::ChildCheckpoint {
-            return store.check_child_review(&s, r);
-        }
-        if r.kind == HumanReviewKind::Checkpoint {
-            let id = r.manifest.context("Pinned-input manifest not recorded")?;
-            let raw = store
-                .history(&s)?
-                .into_iter()
-                .find(|e| e.0 == id && e.1 == r.step && e.2 == "context.inputs")
-                .context("Pinned-input manifest unavailable")?
-                .3;
-            let manifest: crate::input_pins::InputManifest = serde_json::from_str(&raw)?;
-            if manifest.attempt != r.attempt
-                || manifest.artifacts.len() != r.documents.len()
-                || manifest.artifacts.iter().any(|v| {
-                    !r.documents
-                        .iter()
-                        .any(|d| d.name == v.name && d.event_id == v.event_id)
-                })
-            {
-                bail!("The recorded input manifest does not match this review.");
-            }
-        }
-        for doc in &r.documents {
-            let exact = store.artifact_version(&s, &doc.name, doc.event_id)?;
-            if exact.content != doc.content {
-                bail!("Recorded document body changed: {}", doc.name);
-            }
-            if !store
-                .artifacts(&s, &doc.step)?
-                .iter()
-                .any(|a| a.name == doc.name && a.event_id == doc.event_id)
-            {
-                bail!("A displayed document has a newer version: {}. Decline and review the new inputs.",doc.name);
-            }
-        }
-        Ok(())
+    pub(super) fn refresh_checkpoint(&mut self, application: &dyn crate::application::Application) {
+        self.checkpoint.error = self
+            .human_review()
+            .map(|review| {
+                use crate::application::{Query, Target, Value};
+                let target = Target {
+                    session: review.session.clone(),
+                    branch: review.branch.clone(),
+                };
+                let (_, Value::HumanReviewValid) = application
+                    .query(
+                        &target,
+                        Query::ValidateHumanReview {
+                            review: Box::new(review.clone()),
+                            worker_session: self
+                                .runner
+                                .as_ref()
+                                .and_then(|worker| worker.session_id.clone()),
+                        },
+                    )?
+                    .unpack(&target)?
+                else {
+                    bail!("Unexpected human-review validation response");
+                };
+                Ok(())
+            })
+            .unwrap_or(Ok(()))
+            .err()
+            .map(|e| format!("{e:#}"));
     }
-    pub(super) fn refresh_checkpoint(&mut self, store: &Store) {
-        self.checkpoint.error = self.checkpoint_valid(store).err().map(|e| format!("{e:#}"));
-    }
-    pub(super) fn checkpoint_open(&mut self, store: &Store) {
+    pub(super) fn checkpoint_open(&mut self, application: &dyn crate::application::Application) {
         if self.human_review().is_some() {
-            self.refresh_checkpoint(store);
+            self.refresh_checkpoint(application);
             self.checkpoint.text = self.review_document_text().unwrap_or_default();
             self.checkpoint.reading = true;
             self.detail_scroll = 0;
             self.shell.actions_focus = false;
         }
     }
-    pub(super) fn checkpoint_back(&mut self, store: &Store) {
+    pub(super) fn checkpoint_back(&mut self, application: &dyn crate::application::Application) {
         self.checkpoint.reading = false;
         self.detail_scroll = 0;
-        self.refresh_checkpoint(store);
+        self.refresh_checkpoint(application);
     }
     pub(super) fn checkpoint_select(&mut self, delta: isize) {
         let len = self.human_review().map(|r| r.documents.len()).unwrap_or(0);
         self.checkpoint.index = move_index(self.checkpoint.index, delta, len);
         self.detail_scroll = 0;
     }
-    pub(super) fn deliver_checked_approval(&mut self, choice: char, store: &Store) -> Result<()> {
+    pub(super) fn deliver_checked_approval(
+        &mut self,
+        choice: char,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         if self.human_review().is_some() {
             if self.checkpoint.reading {
                 return Ok(());
             }
-            self.refresh_checkpoint(store);
+            self.refresh_checkpoint(application);
             if choice == 'y' && self.checkpoint.error.is_some() {
                 self.notice =
                     "Approval unavailable: review the changed state; Decline remains available."
@@ -396,7 +372,7 @@ pub(super) mod tests {
                 documents: docs,
             }),
         });
-        app.refresh_checkpoint(&store);
+        app.refresh_checkpoint(&crate::application::LiveApplication::new(&store));
         assert!(app.checkpoint.error.is_none(), "{:?}", app.checkpoint.error);
         (root, store, s, app, received, owner)
     }
@@ -440,11 +416,11 @@ pub(super) mod tests {
     #[test]
     fn newer_input_and_missing_body_disable_approval_without_substituting_evidence() {
         let (root, store, s, mut app, received, _owner) = fixture();
-        app.checkpoint_open(&store);
+        app.checkpoint_open(&crate::application::LiveApplication::new(&store));
         store
             .add_artifact(&s, "plan", "plan.md", "New unseen plan")
             .unwrap();
-        app.checkpoint_back(&store);
+        app.checkpoint_back(&crate::application::LiveApplication::new(&store));
         assert!(app
             .checkpoint
             .error
@@ -472,9 +448,10 @@ pub(super) mod tests {
                 [&s.id],
             )
             .unwrap();
-        app.refresh_checkpoint(&store);
+        app.refresh_checkpoint(&crate::application::LiveApplication::new(&store));
         assert!(app.checkpoint.error.is_some());
-        app.deliver_checked_approval('y', &store).unwrap();
+        app.deliver_checked_approval('y', &crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(received.try_recv().is_err());
     }
     #[test]
@@ -489,14 +466,16 @@ pub(super) mod tests {
         let (_root, store, mut s, mut app, received, _owner) = fixture();
         s.active_branch = "changed-branch".into();
         store.save(&s).unwrap();
-        app.deliver_checked_approval('y', &store).unwrap();
+        app.deliver_checked_approval('y', &crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(received.try_recv().is_err());
         assert!(app.checkpoint.error.as_ref().unwrap().contains("changed"));
         let (_root, store, s, mut app, received, _owner) = fixture();
         store
             .begin_attempt(&s, "investigate", "new definition", "fixture")
             .unwrap();
-        app.deliver_checked_approval('y', &store).unwrap();
+        app.deliver_checked_approval('y', &crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(received.try_recv().is_err());
         assert!(app
             .checkpoint
@@ -512,12 +491,12 @@ pub(super) mod tests {
         review.kind = HumanReviewKind::StepResult;
         review.manifest = None;
         review.documents.clear();
-        app.refresh_checkpoint(&store);
+        app.refresh_checkpoint(&crate::application::LiveApplication::new(&store));
         assert!(app.checkpoint.error.is_none());
         let text = app.review_document_text().unwrap();
         assert!(text.contains("verification.human"));
         assert!(!text.contains("complete pinned input selection"));
-        app.checkpoint_open(&store);
+        app.checkpoint_open(&crate::application::LiveApplication::new(&store));
         app.viewport = (35, 12);
         key(&mut app, root.path(), &store, KeyCode::Char('y'));
         assert!(received.try_recv().is_err());
@@ -563,12 +542,12 @@ pub(super) mod tests {
             .unwrap();
         };
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left));
-        app.checkpoint_open(&store);
+        app.checkpoint_open(&crate::application::LiveApplication::new(&store));
         terminal.draw(|f| view::draw(f, &app)).unwrap();
         mouse(&mut app, MouseEventKind::Up(MouseButton::Left));
         assert!(received.try_recv().is_err());
         assert!(app.approval.is_some());
-        app.checkpoint_back(&store);
+        app.checkpoint_back(&crate::application::LiveApplication::new(&store));
         terminal.draw(|f| view::draw(f, &app)).unwrap();
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left));
         mouse(&mut app, MouseEventKind::Up(MouseButton::Left));
@@ -580,16 +559,104 @@ pub(super) mod tests {
         let (_root, store, _, mut app, received, _owner) = fixture();
         app.approval.as_mut().unwrap().review.as_mut().unwrap().kind =
             HumanReviewKind::ChildCheckpoint;
-        app.refresh_checkpoint(&store);
+        app.refresh_checkpoint(&crate::application::LiveApplication::new(&store));
         assert!(app.checkpoint.error.is_some());
         let text = app.review_document_text().unwrap();
         assert!(text.contains("Child human checkpoint"));
         assert!(text.contains("selected child input snapshots"));
         assert!(text.contains("Original exact plan"));
         assert!(!text.contains("verification.human"));
-        app.deliver_checked_approval('y', &store).unwrap();
+        app.deliver_checked_approval('y', &crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(received.try_recv().is_err());
-        app.deliver_checked_approval('n', &store).unwrap();
+        app.deliver_checked_approval('n', &crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(received.recv().unwrap().answer, "n");
+    }
+    #[test]
+    fn fake_checkpoint_validation_preserves_evidence_and_routes_only_explicit_live_decisions() {
+        use crate::application::{fixture::FakeApplication, Query, Snapshot, Target, Value};
+        let fake = FakeApplication::default();
+        let review = HumanReview {
+            kind: HumanReviewKind::Checkpoint,
+            session: "session".into(),
+            branch: "branch".into(),
+            step: "review".into(),
+            attempt: "attempt".into(),
+            manifest: Some(12),
+            question: "Review all documents".into(),
+            documents: vec![crate::store::Artifact {
+                name: "plan.md".into(),
+                step: "plan".into(),
+                event_id: 11,
+                content: "Original exact plan".into(),
+            }],
+        };
+        let target = Target {
+            session: review.session.clone(),
+            branch: review.branch.clone(),
+        };
+        let mut app = App::new(None);
+        let (_requests, prompts) = mpsc::channel();
+        let (_done, finished) = mpsc::channel();
+        let (answers, received) = mpsc::channel();
+        app.runner = Some(Runner {
+            workspace_outcome: None,
+            tool_rerun: false,
+            live: None,
+            cancel_retry: None,
+            session_id: Some(review.session.clone()),
+            prompts,
+            finished,
+            answers,
+        });
+        app.approval = Some(ApprovalPrompt {
+            origin: None,
+            live: Default::default(),
+            request_id: uuid::Uuid::new_v4(),
+            review: Some(review.clone()),
+            content: "Review".into(),
+            mode: ApprovalMode::Human,
+            command: None,
+        });
+        let request = app.approval.as_ref().unwrap().request_id;
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: target.clone(),
+            revision: (0, 0),
+            value: Value::HumanReviewValid,
+        }));
+        app.checkpoint_open(&fake);
+        assert!(app.checkpoint.error.is_none());
+        assert!(app.checkpoint.text.contains("Original exact plan"));
+        assert!(
+            matches!(&fake.queries.borrow()[0], (scope, Query::ValidateHumanReview { review: captured, worker_session: Some(worker) }) if scope == &target && captured.as_ref() == &review && worker == "session")
+        );
+        for choice in ['y', 'n'] {
+            app.deliver_checked_approval(choice, &fake).unwrap();
+        }
+        assert!(received.try_recv().is_err());
+        assert_eq!(fake.queries.borrow().len(), 1);
+        fake.responses
+            .borrow_mut()
+            .push_back(Err("newer input version".into()));
+        app.checkpoint_back(&fake);
+        fake.responses
+            .borrow_mut()
+            .push_back(Err("owner changed".into()));
+        app.deliver_checked_approval('y', &fake).unwrap();
+        assert!(received.try_recv().is_err());
+        assert_eq!(app.approval.as_ref().unwrap().request_id, request);
+        assert!(app
+            .review_document_text()
+            .unwrap()
+            .contains("Original exact plan"));
+        fake.responses
+            .borrow_mut()
+            .push_back(Err("owner changed".into()));
+        app.deliver_checked_approval('n', &fake).unwrap();
+        let reply = received.try_recv().unwrap();
+        assert_eq!(reply.request_id, request);
+        assert_eq!(reply.answer, "n");
+        assert!(fake.commands.borrow().is_empty());
     }
 }

@@ -943,7 +943,7 @@ impl App {
             self.context_detail = None;
         }
         self.refresh_revert(store);
-        self.refresh_checkpoint(store);
+        self.refresh_checkpoint(&crate::application::LiveApplication::new(store));
         self.refresh_run_details(store);
         if (self.view == View::Edits
             || self

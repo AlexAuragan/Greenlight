@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 R3 — human-checkpoint validation query
+
+**995 ordinary tests pass**: 990 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. New real/fake regressions cover captured session/branch/step/attempt and local-worker observations, complete input selection, exact document bodies, child-versus-result contracts, newer versions and owner expiry. Validation reads do not record human decisions. Fixture-only reader/back/approval controls retain exact evidence, reject unavailable validation and preserve explicit decline/request identity. Existing real UI tests retain help/reader isolation, mouse-layer changes, tiny-terminal behavior and native expiry/rechecks.
+
+Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass. No inference or manual test is required. [R4–R8 remain](69-chat-first-ui-boundary.md#remaining-gl-038-delivery), starting with edit keep/revert decisions.
+
 ## GL-038 R2 — manager conversation and delivery commands
 
 **993 ordinary tests pass**: 988 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. New real/fake regressions cover backend clarification discovery without mutation, literal linked replies, foreign/stale session targets, worker failure after durable saving with no inference, saved-versus-started UI outcomes, and captured guidance hold event/step/attempt. The guidance lifecycle regression now goes through the adapter for withdrawal/continuation, rejects stale holds without history mutation and advances the recorded success edge without repeating a step. Existing scripted manager routing, cancellation, live-owner and navigation regressions pass.

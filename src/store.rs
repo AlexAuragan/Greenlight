@@ -39,7 +39,7 @@ pub struct WorkspaceEdit {
     pub before: Option<String>,
     pub after: Option<String>,
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Artifact {
     pub name: String,
     pub content: String,

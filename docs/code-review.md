@@ -1,3 +1,7 @@
+## GL-038 R3 human-checkpoint observations
+
+The TUI no longer reads Store to validate human checkpoints. A typed application query delegates session/owner/attempt, manifest and exact-version checks to backend code; child reviews use the native validator. Review snapshots and artifact records support value equality for exact query fixtures, without changing persistence. Validation is read-only and never grants approval. The existing request-bound transport and engine rechecks remain intact; presentation keeps reader/key/focus state and immutable evidence. Whole-frontend adapter injection remains R7.
+
 ## GL-038 R2 manager commands
 
 Manager/summary startup and result reads, clarification discovery and reply persistence, route acceptance/withdrawal and exact guidance-hold continuation now cross the application adapter. Literal originals stay durable before inference; partial routing-intent failure and accepted-but-not-started delivery are distinct results. Scoped native entrypoints retain transaction/owner/definition guards, with exact hold identity rechecked under project control. CLI keeps its existing APIs and engine. Polling/bootstrap still instantiate live adapters pending R7; no whole-frontend decoupling claim is made.

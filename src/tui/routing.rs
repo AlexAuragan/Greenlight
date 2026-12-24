@@ -103,7 +103,10 @@ impl App {
                             .as_ref()
                             .is_some_and(|p| p.mode.accepts(choice.to_ascii_lowercase())) =>
                 {
-                    self.deliver_checked_approval(choice.to_ascii_lowercase(), store)?;
+                    self.deliver_checked_approval(
+                        choice.to_ascii_lowercase(),
+                        &crate::application::LiveApplication::new(store),
+                    )?;
                 }
                 KeyCode::Down | KeyCode::PageDown => {
                     self.scroll_detail(if key.code == KeyCode::PageDown { 8 } else { 1 })
@@ -672,7 +675,9 @@ impl App {
 
         if self.decision_layer() == actions::DecisionLayer::HumanEvidence {
             match key.code {
-                KeyCode::Esc => self.checkpoint_back(store),
+                KeyCode::Esc => {
+                    self.checkpoint_back(&crate::application::LiveApplication::new(store))
+                }
                 KeyCode::Char('C') => self.start_copy(),
                 KeyCode::Down => self.scroll_detail(1),
                 KeyCode::Up => self.scroll_detail(-1),
@@ -686,7 +691,10 @@ impl App {
         }
         if self.too_small() {
             if key.code == KeyCode::Esc && self.approval_visible() {
-                self.deliver_checked_approval('n', store)?;
+                self.deliver_checked_approval(
+                    'n',
+                    &crate::application::LiveApplication::new(store),
+                )?;
             }
             if key.code == KeyCode::Esc && self.edits.pending.is_some() {
                 self.edits.pending = None;
@@ -716,7 +724,7 @@ impl App {
                         return Ok(false);
                     }
                     KeyCode::Enter | KeyCode::Char('e') => {
-                        self.checkpoint_open(store);
+                        self.checkpoint_open(&crate::application::LiveApplication::new(store));
                         return Ok(false);
                     }
                     _ => {}
@@ -729,9 +737,15 @@ impl App {
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
                         && mode.accepts(choice.to_ascii_lowercase()) =>
                 {
-                    self.deliver_checked_approval(choice.to_ascii_lowercase(), store)?;
+                    self.deliver_checked_approval(
+                        choice.to_ascii_lowercase(),
+                        &crate::application::LiveApplication::new(store),
+                    )?;
                 }
-                KeyCode::Esc => self.deliver_checked_approval('n', store)?,
+                KeyCode::Esc => self.deliver_checked_approval(
+                    'n',
+                    &crate::application::LiveApplication::new(store),
+                )?,
                 // Enter is intentionally inert. Approval must be an explicit
                 // choice, never an accidental confirmation of a default.
                 KeyCode::Enter => {}

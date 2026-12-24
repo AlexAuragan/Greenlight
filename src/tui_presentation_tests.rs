@@ -719,7 +719,7 @@ fn human_checkpoint_and_step_result_have_distinct_review_surfaces() {
     .unwrap();
     assert!(received.try_recv().is_err());
     app.viewport = (80, 24);
-    app.checkpoint_open(&store);
+    app.checkpoint_open(&crate::application::LiveApplication::new(&store));
     let output = text(&screen(&mut app, 80, 24, "checkpoint-evidence"));
     assert!(output.contains("Read-only evidence"));
     assert!(output.contains("Original exact plan"));
@@ -730,11 +730,11 @@ fn human_checkpoint_and_step_result_have_distinct_review_surfaces() {
     )
     .unwrap();
     assert!(received.try_recv().is_err());
-    app.checkpoint_back(&store);
+    app.checkpoint_back(&crate::application::LiveApplication::new(&store));
     store
         .add_artifact(&s, "plan", "plan.md", "A newer unseen plan")
         .unwrap();
-    app.refresh_checkpoint(&store);
+    app.refresh_checkpoint(&crate::application::LiveApplication::new(&store));
     let output = text(&screen(&mut app, 80, 24, "checkpoint-changed"));
     assert!(!output.contains("Approve & continue"));
     assert!(output.contains("Decline"));
@@ -744,7 +744,7 @@ fn human_checkpoint_and_step_result_have_distinct_review_surfaces() {
     review.manifest = None;
     review.documents.clear();
     review.question = "Approve this step result? Review the available result evidence.".into();
-    app.refresh_checkpoint(&store);
+    app.refresh_checkpoint(&crate::application::LiveApplication::new(&store));
     for (w, h) in [(80, 24), (120, 36), (40, 20)] {
         let output = text(&screen(&mut app, w, h, "checkpoint-step-result"));
         assert!(output.contains("Review step result"));

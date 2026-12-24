@@ -1966,10 +1966,10 @@ impl App {
                 self.detail_scroll = 0;
             }
             ReviewOpen => {
-                self.checkpoint_open(store);
+                self.checkpoint_open(&crate::application::LiveApplication::new(store));
             }
             ReviewBack => {
-                self.checkpoint_back(store);
+                self.checkpoint_back(&crate::application::LiveApplication::new(store));
             }
             Usage => {
                 self.open_run_details(details::Page::Usage, store);
@@ -2070,7 +2070,10 @@ impl App {
             }
             Decision(choice) => {
                 if !self.too_small() {
-                    self.deliver_checked_approval(choice, store)?;
+                    self.deliver_checked_approval(
+                        choice,
+                        &crate::application::LiveApplication::new(store),
+                    )?;
                 }
             }
             Event(id) => {

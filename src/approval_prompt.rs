@@ -4,6 +4,8 @@ use std::{
     io::{self, Write},
     sync::mpsc::Sender,
 };
+#[path = "human_review.rs"]
+mod human_review;
 #[path = "approval_router.rs"]
 mod router;
 #[path = "approval_terminal.rs"]
@@ -49,7 +51,7 @@ pub enum HumanReviewKind {
     StepResult,
     ChildCheckpoint,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HumanReview {
     pub kind: HumanReviewKind,
     pub session: String,

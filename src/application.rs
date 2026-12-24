@@ -126,6 +126,10 @@ pub enum ArtifactChange {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
+    ValidateHumanReview {
+        review: Box<crate::approval_prompt::HumanReview>,
+        worker_session: Option<String>,
+    },
     GuidanceHold,
     ManagerClarifications,
     ManagerReply {
@@ -188,6 +192,7 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    HumanReviewValid,
     GuidanceHold(crate::manager_inbox::GuidanceHold),
     ManagerClarifications(Vec<crate::manager::Clarification>),
     ManagerReply(Box<crate::manager::Reply>),
@@ -473,6 +478,17 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::ValidateHumanReview {
+                review,
+                worker_session,
+            } => {
+                if review.session != session.id || review.branch != session.active_branch {
+                    bail!("Human review target changed; refresh without retargeting");
+                }
+                self.store
+                    .validate_human_review(&review, worker_session.as_deref())?;
+                Value::HumanReviewValid
+            }
             Query::GuidanceHold => Value::GuidanceHold(self.store.guidance_hold(&session)?),
             Query::ManagerClarifications => {
                 Value::ManagerClarifications(crate::manager::clarifications(self.store, &session)?)

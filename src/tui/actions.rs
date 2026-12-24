@@ -431,7 +431,7 @@ impl App {
             return Ok(());
         }
         if self.human_review().is_some() {
-            self.checkpoint_open(store);
+            self.checkpoint_open(&crate::application::LiveApplication::new(store));
         } else if self.new_session.is_some() {
             self.submit_new_session(store)?;
         } else if self.searching {
@@ -473,14 +473,14 @@ impl App {
     pub(super) fn close_surface(&mut self, store: &Store) -> Result<()> {
         if self.help {
             self.help = false;
-            self.refresh_checkpoint(store);
+            self.refresh_checkpoint(&crate::application::LiveApplication::new(store));
             self.detail_scroll = self.shell.help_scroll;
         } else if self.permission_popup_visible() {
             self.dismiss_permission();
         } else if self.human_review().is_some() && self.checkpoint.reading {
-            self.checkpoint_back(store);
+            self.checkpoint_back(&crate::application::LiveApplication::new(store));
         } else if self.approval_visible() {
-            self.deliver_checked_approval('n', store)?;
+            self.deliver_checked_approval('n', &crate::application::LiveApplication::new(store))?;
         } else if self.shell.more {
             self.shell.more = false;
         } else if self.new_session.is_some() {

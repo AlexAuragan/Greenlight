@@ -183,14 +183,14 @@ The remaining scope is the following fixed checklist. These are work packages, n
 
 - [x] **R1 — Saved-request retry** — Move workflow and manager saved-request retry through captured checkpoint/attempt/purpose identities. Retain the same prepared messages and completed tool results; reject changed checkpoints without starting a replacement attempt.
 - [x] **R2 — Manager conversation and delivery decisions** — Move manager worker startup, clarification discovery/replies, route acceptance/withdrawal and continuation after guidance behind the adapter. Keep originals durable and distinguish saved messages from failed startup.
-- [ ] **R3 — Human-checkpoint validation** — Move remaining session/branch/owner/attempt, pinned-input manifest and exact-document checks out of the TUI. Keep decision keys, focus and presentation in the UI and preserve existing expiry/recheck transport.
+- [x] **R3 — Human-checkpoint validation** — Move remaining session/branch/owner/attempt, pinned-input manifest and exact-document checks out of the TUI. Keep decision keys, focus and presentation in the UI and preserve existing expiry/recheck transport.
 - [ ] **R4 — Edit keep/revert decisions** — Move Keep/unkeep recording and selected/all-file revert preview/confirmation behind the adapter. Remove native restore plans from edit UI state; preserve revision/cutoff, write-lock, drift and partial-failure checks.
 - [ ] **R5 — Remaining inspections and navigation rechecks** — Migrate exact event bodies, technical/provider historical evidence, branch comparisons/latest summaries, remaining workspace-history reads and session/Inbox opening revalidation. Reads must retain exact selection and report unavailable evidence without dispatch.
 - [ ] **R6 — Export and Git-checkpoint commands** — Move native patch/verification export, stored-text saving and Git-checkpoint operations behind backend commands. Clipboard/editor interaction stays in presentation; native path, size, ownership and publication guards remain authoritative.
 - [ ] **R7 — Whole-frontend injection** — Inject one bound application adapter at the TUI entry point instead of constructing LiveApplication throughout handlers. Production presentation must no longer instantiate Engine, read Store or enforce execution/storage policy.
 - [ ] **R8 — Boundary cleanup and acceptance tests** — Finish shared presentation-label separation; enforce backend/presentation import direction and prohibit direct backend access in UI handlers. Run complete fake-backed interaction/render flows without SQLite, credentials, inference or real tools, alongside real-adapter/CLI policy regressions. Cover running work, multiple notifications, expiry, provider failures, stale replies/confirmations, drafts and narrow/wide layouts.
 
-**Next implementation: R3 — human-checkpoint validation.** GL-038 closes after R1–R8 pass their stated conditions and the fake-backed whole-frontend test can exercise complete UI flows without changing or duplicating backend policy. GL-039's chat redesign remains separate.
+**Next implementation: R4 — edit keep/revert decisions.** GL-038 closes after R1–R8 pass their stated conditions and the fake-backed whole-frontend test can exercise complete UI flows without changing or duplicating backend policy. GL-039's chat redesign remains separate.
 
 ## Boundary to establish
 
@@ -237,3 +237,13 @@ Inbox and reply opening share a backend clarification projection, including answ
 Real tests cover read-only clarification discovery, immutable reply threading, foreign/stale targets, failure after saving without inference, withdrawal and exact guidance-hold continuation. Fake controls cover literal drafts, partial saving, worker metadata, reply focus/routing mode, captured holds and accepted-but-not-started delivery. Existing scripted manager, live-owner, cancellation and navigation tests remain in place.
 
 R3–R8 remain. In particular, the polling/bootstrap wrappers still open Store and construct live adapters; injecting one adapter through the entire frontend remains R7. Presentation labels and import enforcement remain R8. This delivery does not claim complete frontend separation or introduce the GL-039 chat redesign.
+
+## R3 delivery — human-checkpoint validation
+
+Human checkpoint observations now use a typed application query carrying the captured review and local worker-session observation. Backend validation owns current session/branch/step and live-owner checks, active-attempt matching, complete pinned-input manifest matching, exact recorded bodies and current artifact-version checks. Child checkpoint validation delegates to the existing native child-review validator. Step-result verdicts retain their separate semantics.
+
+A successful query is only a fresh observation, not an approval grant. The local worker-session ID describes the available reply transport, not an execution capability. The original request-ID-bound reply channel, expiry and post-decision engine rechecks remain authoritative. Readers still display the original captured evidence; unavailable/changed inputs disable approval without substituting new documents. Decline remains available. Decision keys, reader/help layers, focus, selection, text and rendering remain presentation concerns.
+
+Real-adapter tests exercise scope/worker/attempt/manifest/body/selection errors without writes, distinguish step-result and child contracts, and reject newer documents/expired owners. A Store-free fixture drives reader/back/decision controls through backend responses, preserves exact evidence and request IDs, blocks approval on error and still sends an explicit decline. Existing real checkpoint UI and engine tests retain the expiry/recheck behavior.
+
+R4–R8 remain: edit decisions; remaining inspections/navigation rechecks; exports/Git checkpoints; whole-frontend injection; boundary cleanup/import enforcement. Live adapters are still constructed at production call sites pending R7. The existing backend is preserved, and GL-039's replacement frontend remains separate.

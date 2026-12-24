@@ -1166,3 +1166,104 @@ fn application_manager_projection_scopes_clarifications_and_retains_original_aft
         .calls
         .is_empty());
 }
+
+#[test]
+fn application_human_review_validation_is_read_only_scoped_and_preserves_exact_inputs() {
+    use crate::approval_prompt::{HumanReview, HumanReviewKind};
+    let root = tempfile::tempdir().unwrap();
+    crate::project::init(root.path()).unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let session = store.create("demo", "Goal", "review").unwrap();
+    store
+        .add_artifact(&session, "plan", "plan.md", "Original plan")
+        .unwrap();
+    store
+        .add_artifact(&session, "plan", "risk.md", "Original risk")
+        .unwrap();
+    let owner = store.claim_execution(&session.id, None).unwrap();
+    let session = store.session(&session.id).unwrap();
+    let attempt = store
+        .begin_attempt(&session, "review", "definition", "fixture")
+        .unwrap();
+    let documents = store.artifacts(&session, "plan").unwrap();
+    let manifest = store
+        .record_input_manifest(&session, "review", &documents)
+        .unwrap();
+    let review = HumanReview {
+        kind: HumanReviewKind::Checkpoint,
+        session: session.id.clone(),
+        branch: session.active_branch.clone(),
+        step: "review".into(),
+        attempt,
+        manifest: Some(manifest),
+        question: "Review all inputs".into(),
+        documents,
+    };
+    let target = Target::from(&session);
+    let backend = LiveApplication::new(&store);
+    let check = |review: HumanReview, worker_session| {
+        backend.query(
+            &target,
+            Query::ValidateHumanReview {
+                review: Box::new(review),
+                worker_session,
+            },
+        )
+    };
+    let before = store.history(&session).unwrap();
+    assert!(matches!(
+        check(review.clone(), Some(session.id.clone()))
+            .unwrap()
+            .unpack(&target)
+            .unwrap()
+            .1,
+        Value::HumanReviewValid
+    ));
+    assert!(check(review.clone(), None).is_err());
+    assert!(check(review.clone(), Some("other-worker".into())).is_err());
+    for field in [
+        "session",
+        "branch",
+        "step",
+        "attempt",
+        "manifest",
+        "body",
+        "selection",
+        "child",
+    ] {
+        let mut stale = review.clone();
+        match field {
+            "session" => stale.session = "other-session".into(),
+            "branch" => stale.branch = "other-branch".into(),
+            "step" => stale.step = "other-step".into(),
+            "attempt" => stale.attempt = "other-attempt".into(),
+            "manifest" => stale.manifest = None,
+            "body" => stale.documents[0].content = "Unrecorded body".into(),
+            "selection" => stale.documents[0] = stale.documents[1].clone(),
+            "child" => stale.kind = HumanReviewKind::ChildCheckpoint,
+            _ => unreachable!(),
+        }
+        assert!(check(stale, Some(session.id.clone())).is_err(), "{field}");
+    }
+    let mut result = review.clone();
+    result.kind = HumanReviewKind::StepResult;
+    result.manifest = None;
+    result.documents.clear();
+    assert!(check(result, Some(session.id.clone())).is_ok());
+    assert_eq!(store.history(&session).unwrap(), before);
+    store
+        .add_artifact(&session, "plan", "plan.md", "New unseen plan")
+        .unwrap();
+    assert!(check(review.clone(), Some(session.id.clone())).is_err());
+    assert!(review
+        .documents
+        .iter()
+        .any(|doc| doc.content == "Original plan"));
+    drop(owner);
+    assert!(check(review, Some(session.id.clone())).is_err());
+    assert!(!store
+        .history(&session)
+        .unwrap()
+        .iter()
+        .any(|e| e.2 == "human.approved" || e.2 == "verification.human"));
+}
