@@ -1159,8 +1159,7 @@ impl App {
                 self.open_progress_selection(root, store)?;
             }
             ContinueGuidance => {
-                let session = self.session().context("No selected session")?.id.clone();
-                match store.continue_after_guidance(root, &session) {
+                match self.continue_guidance(&crate::application::LiveApplication::new(store)) {
                     Ok(()) => {
                         self.clear_diagnostic();
                         self.refresh(store)?;
@@ -1179,7 +1178,15 @@ impl App {
             }
             RouteStatus => {
                 let session = self.session().context("No session selected")?;
-                let routes = store.manager_routes(session)?;
+                use crate::application::{Application, Query, Target, Value};
+                let target = Target::from(session);
+                let (_, Value::ManagerRoutes(routes)) =
+                    crate::application::LiveApplication::new(store)
+                        .query(&target, Query::ManagerRoutes)?
+                        .unpack(&target)?
+                else {
+                    bail!("Unexpected route response");
+                };
                 self.context_detail = Some(if routes.is_empty() {
                     "Instruction delivery · no accepted routes on this branch. Select a manager forward proposal and use Deliver original. Ask/Answer alone never executes it.".into()
                 } else {
@@ -1191,7 +1198,7 @@ impl App {
                 let event = self
                     .selected_route_event()
                     .context("Select a manager forward proposal")?;
-                if let Err(error) = self.deliver_manager_result(root, store, event) {
+                if let Err(error) = self.deliver_manager_result(store, event) {
                     self.notice = format!("Route not delivered: {error:#}. Original retained.");
                 }
             }
@@ -1199,9 +1206,15 @@ impl App {
                 let message = self
                     .selected_route_message()
                     .context("Select a manager delivery record")?;
-                let session = self.session().context("No session")?.id.clone();
-                self.notice = match store.withdraw_manager_route(&session, &message) {
-                    Ok(()) => "Instruction withdrawn; original evidence retained.".into(),
+                use crate::application::{Application, Command, Submission, Target};
+                let target = Target::from(self.session().context("No session")?);
+                self.notice = match crate::application::LiveApplication::new(store)
+                    .submit(Command::WithdrawRoute { target, message })
+                {
+                    Ok(Submission::DecisionRecorded) => {
+                        "Instruction withdrawn; original evidence retained.".into()
+                    }
+                    Ok(_) => "Unexpected withdrawal outcome; inspect recorded state.".into(),
                     Err(error) => format!("Cannot withdraw: {error:#}"),
                 };
                 self.refresh(store)?;
@@ -1590,29 +1603,10 @@ impl App {
             }
             ReplyClarification => {
                 let event = self.event().context("Select a clarification")?.id;
-                let raw = &self.event().context("Select a clarification")?.data;
-                let reply: crate::manager::Reply = serde_json::from_str(raw)?;
-                if !matches!(reply.decision, crate::manager::Decision::Clarify { .. }) {
-                    bail!("Selected result is not a clarification");
-                }
-                let scope = self.session().context("No selected session")?.clone();
-                let automatic = store.history(&scope)?.iter().any(|e| {
-                    e.2 == "manager.routing-requested"
-                        && serde_json::from_str::<serde_json::Value>(&e.3).is_ok_and(|v| {
-                            v["message_id"].as_str() == Some(reply.decision.message_id())
-                        })
-                });
-                self.clear_diagnostic();
-                self.set_message_mode(if automatic {
-                    compose::Mode::Conversation
-                } else {
-                    compose::Mode::Manager
-                });
-                self.compose
-                    .clarification
-                    .insert(self.compose.scope.clone(), event);
-                self.focus_composer();
-                self.notice="Reply to the selected clarification. Original request is preserved; the visible recipient determines whether a validated forward can be delivered.".into();
+                self.reply_to_manager_clarification(
+                    &crate::application::LiveApplication::new(store),
+                    event,
+                )?;
             }
             Conversation => {
                 self.clear_diagnostic();
@@ -1621,7 +1615,7 @@ impl App {
             }
             CancelSummary => self.cancel_manager(),
             GenerateSummary => {
-                self.start_summary(root)?;
+                self.start_summary(&crate::application::LiveApplication::new(store))?;
             }
             LatestSummary => {
                 let session = self.session().context("Select a session")?;

@@ -227,32 +227,27 @@ impl App {
                     Target::Unavailable,
                 ),
             }
-            let answered = history
-                .iter()
-                .filter(|e| e.2 == "manager.message")
-                .filter_map(|e| serde_json::from_str::<serde_json::Value>(&e.3).ok())
-                .flat_map(|v| {
-                    v["clarification_thread"]
-                        .as_array()
-                        .cloned()
-                        .unwrap_or_default()
-                })
-                .filter_map(|v| v["question_event"].as_i64())
-                .collect::<std::collections::BTreeSet<_>>();
-            for event in history
-                .iter()
-                .filter(|e| e.2 == "manager.result" && !answered.contains(&e.0))
+            match application
+                .query(&scope, crate::application::Query::ManagerClarifications)
+                .and_then(|snapshot| snapshot.unpack(&scope))
             {
-                if let Ok(reply) = serde_json::from_str::<crate::manager::Reply>(&event.3) {
-                    if let crate::manager::Decision::Clarify { content, .. } = reply.decision {
+                Ok((_, crate::application::Value::ManagerClarifications(requests))) => {
+                    for request in requests.into_iter().filter(|request| !request.answered) {
                         add(
-                            format!("clarify:{}", event.0),
+                            format!("clarify:{}", request.event),
                             "Manager clarification".into(),
-                            content,
-                            Target::Clarification(event.0),
+                            request.content,
+                            Target::Clarification(request.event),
                         );
                     }
                 }
+                Ok(_) => bail!("Unexpected manager clarification response"),
+                Err(error) => add(
+                    "clarifications-unavailable".into(),
+                    "Manager requests unavailable".into(),
+                    format!("{error:#}"),
+                    Target::Unavailable,
+                ),
             }
             if let Ok(workspace) = Self::read_workspace(application, &s) {
                 if let Some(state) = attention::project(&s, &workspace, &history, false, &[]) {

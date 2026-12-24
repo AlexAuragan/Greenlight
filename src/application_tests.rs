@@ -1016,3 +1016,153 @@ fn application_resume_and_rerun_keep_locked_targets_and_do_not_dispatch_on_refus
         .calls
         .is_empty());
 }
+
+#[test]
+fn application_manager_projection_scopes_clarifications_and_retains_original_after_worker_failure()
+{
+    use crate::manager::{Decision, Reply};
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).unwrap();
+    // Deliberately invalid configuration prevents inference in the background worker.
+    std::fs::write(
+        root.path().join(".greenlight/config.yaml"),
+        "provider: []\n",
+    )
+    .unwrap();
+    let mut session = store.create("demo", "Goal", "work").unwrap();
+    let target = Target::from(&session);
+    let backend = LiveApplication::new(&store);
+    let original = crate::manager::save_message(&store, &session.id, "Original question").unwrap();
+    let question = store
+        .event(
+            &session,
+            None,
+            "manager.result",
+            &serde_json::to_string(&Reply {
+                decision: Decision::Clarify {
+                    schema_version: 1,
+                    message_id: original.message_id.clone(),
+                    snapshot_id: "snapshot".into(),
+                    content: "Which file?".into(),
+                    citations: vec![],
+                },
+                status: "clarification_needed".into(),
+                snapshot_changed: false,
+                captured_at: "fixture".into(),
+                sources: vec![],
+            })
+            .unwrap(),
+        )
+        .unwrap();
+    store
+        .event(
+            &session,
+            None,
+            "manager.routing-requested",
+            &serde_json::json!({"message_id":original.message_id}).to_string(),
+        )
+        .unwrap();
+    let before = store.history(&session).unwrap();
+    let (_, Value::ManagerClarifications(requests)) = backend
+        .query(&target, Query::ManagerClarifications)
+        .unwrap()
+        .unpack(&target)
+        .unwrap()
+    else {
+        panic!("clarifications");
+    };
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].event, question);
+    assert_eq!(requests[0].content, "Which file?");
+    assert!(requests[0].automatic);
+    assert!(!requests[0].answered);
+    assert_eq!(store.history(&session).unwrap(), before);
+    let foreign = store.create("demo", "Other", "work").unwrap();
+    assert!(backend
+        .query(
+            &Target::from(&foreign),
+            Query::ManagerReply { event: question }
+        )
+        .is_err());
+    let Submission::ManagerWorker(worker) = backend
+        .submit(Command::AskManager {
+            target: target.clone(),
+            text: "  widgets/clock.py — é\n".into(),
+            parent: Some(question),
+            automatic: true,
+        })
+        .unwrap()
+    else {
+        panic!("manager worker");
+    };
+    assert!(worker.automatic);
+    assert!(worker
+        .finished
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap()
+        .is_err());
+    let history = store.history(&session).unwrap();
+    let message: serde_json::Value = serde_json::from_str(
+        &history
+            .iter()
+            .rev()
+            .find(|e| e.2 == "manager.message")
+            .unwrap()
+            .3,
+    )
+    .unwrap();
+    assert_eq!(message["text"], "  widgets/clock.py — é\n");
+    assert_eq!(
+        message["clarification_thread"][0]["question_event"],
+        question
+    );
+    assert!(history.iter().any(|e| e.2 == "manager.failed"));
+    let (_, Value::ManagerClarifications(requests)) = backend
+        .query(&target, Query::ManagerClarifications)
+        .unwrap()
+        .unpack(&target)
+        .unwrap()
+    else {
+        panic!("clarifications");
+    };
+    assert!(requests[0].answered);
+    let old = session.clone();
+    store.fork(&mut session, question, "work").unwrap();
+    let before = store.history(&session).unwrap();
+    assert!(crate::manager::save_clarification_scoped(&store, &old, "stale", None).is_err());
+    assert!(store
+        .withdraw_manager_route_scoped(&old, "missing")
+        .is_err());
+    for command in [
+        Command::AskManager {
+            target: target.clone(),
+            text: "stale".into(),
+            parent: None,
+            automatic: false,
+        },
+        Command::AcceptRoute {
+            target: target.clone(),
+            event: question,
+        },
+        Command::WithdrawRoute {
+            target: target.clone(),
+            message: "missing".into(),
+        },
+        Command::ContinueGuidance {
+            target,
+            hold: crate::manager_inbox::GuidanceHold {
+                event: 0,
+                step: "work".into(),
+                attempt: "attempt".into(),
+            },
+        },
+    ] {
+        assert!(backend.submit(command).is_err());
+    }
+    assert_eq!(store.history(&session).unwrap(), before);
+    assert!(store
+        .usage_report(&session, crate::usage::Scope::Session)
+        .unwrap()
+        .calls
+        .is_empty());
+}

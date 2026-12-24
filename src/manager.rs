@@ -63,6 +63,57 @@ pub fn save_message(store: &Store, session: &str, text: &str) -> Result<SavedMes
     save_clarification(store, session, text, None)
 }
 
+/// Plain request projection shared by Inbox and clarification controls.
+#[derive(Clone, Debug)]
+pub(crate) struct Clarification {
+    pub event: i64,
+    pub content: String,
+    pub automatic: bool,
+    pub answered: bool,
+}
+pub(crate) fn clarifications(store: &Store, session: &Session) -> Result<Vec<Clarification>> {
+    let history = store.history(session)?;
+    let mut answered = BTreeSet::new();
+    let mut automatic = BTreeSet::new();
+    for event in &history {
+        if event.2 != "manager.message" && event.2 != "manager.routing-requested" {
+            continue;
+        }
+        let metadata: Value = serde_json::from_str(&event.3)?;
+        if event.2 == "manager.message" {
+            for turn in metadata["clarification_thread"]
+                .as_array()
+                .into_iter()
+                .flatten()
+            {
+                if let Some(question) = turn["question_event"].as_i64() {
+                    answered.insert(question);
+                }
+            }
+        } else if let Some(message) = metadata["message_id"].as_str() {
+            automatic.insert(message.to_owned());
+        }
+    }
+    let mut result = Vec::new();
+    for event in history.iter().filter(|e| e.2 == "manager.result") {
+        let reply: Reply = serde_json::from_str(&event.3)?;
+        if let Decision::Clarify {
+            content,
+            message_id,
+            ..
+        } = reply.decision
+        {
+            result.push(Clarification {
+                event: event.0,
+                content,
+                automatic: automatic.contains(&message_id),
+                answered: answered.contains(&event.0),
+            });
+        }
+    }
+    Ok(result)
+}
+
 /// A reply is a new immutable message linked to one visible clarification.
 pub fn save_clarification(
     store: &Store,
@@ -70,9 +121,20 @@ pub fn save_clarification(
     text: &str,
     parent: Option<i64>,
 ) -> Result<SavedMessage> {
+    save_clarification_scoped(store, &store.session(session)?, text, parent)
+}
+pub(crate) fn save_clarification_scoped(
+    store: &Store,
+    scope: &Session,
+    text: &str,
+    parent: Option<i64>,
+) -> Result<SavedMessage> {
     validate_message(text)?;
     let tx = store.db.unchecked_transaction()?;
-    let s = store.session(session)?;
+    let s = store.session(&scope.id)?;
+    if s.active_branch != scope.active_branch {
+        bail!("Manager message branch changed; draft retained");
+    }
     let mut thread = Vec::<Value>::new();
     if let Some(event) = parent {
         let history = store.history(&s)?;

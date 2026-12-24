@@ -1,3 +1,7 @@
+## GL-038 R2 manager commands
+
+Manager/summary startup and result reads, clarification discovery and reply persistence, route acceptance/withdrawal and exact guidance-hold continuation now cross the application adapter. Literal originals stay durable before inference; partial routing-intent failure and accepted-but-not-started delivery are distinct results. Scoped native entrypoints retain transaction/owner/definition guards, with exact hold identity rechecked under project control. CLI keeps its existing APIs and engine. Polling/bootstrap still instantiate live adapters pending R7; no whole-frontend decoupling claim is made.
+
 ## GL-038 R1 saved-request retry
 
 Saved-request identity is queried separately from executable continuation data. The adapter rejects replacement slots before worker startup; native workflow-owner and manager locks repeat capture checks before execution. Exact original messages, frames and completed tool results stay backend-owned. Workflow cleanup reuses the existing claimed-execution lifecycle; manager retry stays independent and does not auto-accept forwarding. Toolkit-independent manager transport now lives with the other worker transports. Whole-frontend injection and remaining manager commands are explicitly deferred to R7 and R2 respectively.

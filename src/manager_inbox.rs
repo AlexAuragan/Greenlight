@@ -24,6 +24,12 @@ impl std::fmt::Display for GuidanceWithdrawn {
     }
 }
 impl std::error::Error for GuidanceWithdrawn {}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct GuidanceHold {
+    pub event: i64,
+    pub step: String,
+    pub attempt: String,
+}
 impl Store {
     pub(crate) fn steering(&self, s: &Session) -> Result<Option<Steering>> {
         self.db.query_row("SELECT g.token,g.step,g.attempt,g.workflow_digest,g.accepting FROM execution_steering g JOIN project_owner p ON p.token=g.token JOIN execution_owners e ON e.token=g.token AND e.session=g.session WHERE g.session=?1 AND p.branch=?2 AND g.protocol=1",params![s.id,s.active_branch],|r|Ok(Steering {token:r.get(0)?,step:r.get(1)?,attempt:r.get(2)?,workflow_digest:r.get(3)?,accepting:r.get(4)?})).optional().map_err(Into::into)
@@ -104,12 +110,46 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+    pub(crate) fn guidance_hold(&self, session: &Session) -> Result<GuidanceHold> {
+        let history = self.history(session)?;
+        let event = history
+            .iter()
+            .rev()
+            .find(|e| e.2 == "manager.progress-held" && e.1 == session.current_step)
+            .context("Recorded guidance hold is unavailable")?;
+        let hold: Value = serde_json::from_str(&event.3)?;
+        Ok(GuidanceHold {
+            event: event.0,
+            step: event.1.clone(),
+            attempt: hold["attempt"]
+                .as_str()
+                .context("Guidance hold attempt unavailable")?
+                .into(),
+        })
+    }
     pub fn continue_after_guidance(&self, root: &std::path::Path, session: &str) -> Result<()> {
-        let s = self.session(session)?;
+        self.continue_after_guidance_inner(root, &self.session(session)?, None)
+    }
+    pub(crate) fn continue_after_guidance_scoped(
+        &self,
+        root: &std::path::Path,
+        scope: &Session,
+        expected: &GuidanceHold,
+    ) -> Result<()> {
+        self.continue_after_guidance_inner(root, scope, Some(expected))
+    }
+    fn continue_after_guidance_inner(
+        &self,
+        root: &std::path::Path,
+        scope: &Session,
+        expected: Option<&GuidanceHold>,
+    ) -> Result<()> {
+        let s = scope.clone();
         self.with_project_control(&s,"guidance-review",|lease| {
             self.check_project(lease,&s)?;self.ensure_no_pending_writes()?;
-            let current=self.session(session)?;
+            let current=self.session(&s.id)?;
             if current.active_branch!=s.active_branch || current.current_step!=s.current_step || current.status!=s.status || current.workflow!=s.workflow {bail!("Session changed before guidance review; refresh first");}
+            if let Some(expected) = expected { if &self.guidance_hold(&s)? != expected { bail!("Guidance hold changed; refresh without continuing a replacement attempt"); } }
             if s.status!="instruction_review" {bail!("No completed-step guidance hold to continue");}
             if self.manager_routes(&s)?.iter().any(|r|r.state=="needs_review") {bail!("Review/restart or withdraw undelivered instructions before continuing");}
             let history=self.history(&s)?;

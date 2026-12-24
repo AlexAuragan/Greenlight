@@ -92,6 +92,22 @@ impl Application for FakeApplication {
     fn submit(&self, command: Command) -> Result<Submission> {
         let session_id = command.target().session.clone();
         let branch = command.target().branch.clone();
+        let automatic = matches!(
+            &command,
+            Command::AskManager {
+                automatic: true,
+                ..
+            }
+        );
+        let summary = matches!(&command, Command::Summarize { .. });
+        let manager_start = matches!(
+            &command,
+            Command::AskManager { .. } | Command::Summarize { .. }
+        );
+        let decision = matches!(
+            &command,
+            Command::WithdrawRoute { .. } | Command::ContinueGuidance { .. }
+        );
         let manager_retry =
             matches!(&command, Command::RetrySaved { request, .. } if request.manager);
         let tool_rerun = matches!(&command, Command::RerunTool { .. });
@@ -109,7 +125,10 @@ impl Application for FakeApplication {
         if let Some(error) = self.submit_error.borrow().as_ref() {
             bail!("{error}");
         }
-        if manager_retry {
+        if decision {
+            return Ok(Submission::DecisionRecorded);
+        }
+        if manager_retry || manager_start {
             let (sent, finished) = mpsc::channel();
             self.manager_workers.borrow_mut().push(sent);
             return Ok(Submission::ManagerWorker(tui_actions::ManagerJob {
@@ -117,8 +136,8 @@ impl Application for FakeApplication {
                 branch,
                 finished,
                 root: "/fixture".into(),
-                automatic: false,
-                summary: false,
+                automatic,
+                summary,
                 cancel: Default::default(),
             }));
         }

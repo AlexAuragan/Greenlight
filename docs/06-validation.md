@@ -1,5 +1,13 @@
 # Validation
 
+## GL-038 R2 — manager conversation and delivery commands
+
+**993 ordinary tests pass**: 988 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. New real/fake regressions cover backend clarification discovery without mutation, literal linked replies, foreign/stale session targets, worker failure after durable saving with no inference, saved-versus-started UI outcomes, and captured guidance hold event/step/attempt. The guidance lifecycle regression now goes through the adapter for withdrawal/continuation, rejects stale holds without history mutation and advances the recorded success edge without repeating a step. Existing scripted manager routing, cancellation, live-owner and navigation regressions pass.
+
+Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+The manager/summary transports and native scoped commands are backend-owned. Remaining [R3–R8](69-chat-first-ui-boundary.md#remaining-gl-038-delivery) include human-checkpoint checks, edit decisions, inspections/exports and whole-frontend injection. No paid inference or local-model run is required.
+
 ## GL-038 R1 — captured saved-request retry
 
 **991 ordinary tests pass**: 986 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. Workflow and manager retries cross the application port with exact checkpoint/attempt/purpose and durable-reference captures. Scripted backend regressions reject stale captures before model dispatch, recheck workflow identity under the native owner claim and reuse original prepared messages. A fake-backed UI test covers both transports, draft retention, unavailable snapshots and explicit manager forwarding. No paid inference or local model is required.

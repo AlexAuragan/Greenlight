@@ -1,17 +1,13 @@
 //! Independent manager inference; ordinary conversation routes through validated host controls.
 use super::*;
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    mpsc, Arc,
-};
+use crate::application::{Application, Command, Query, Submission, Target, Value};
+use std::sync::atomic::Ordering;
 
-use crate::tui_actions::manager_result_event as result_event;
 pub(super) use crate::tui_actions::ManagerJob;
 impl App {
     pub(super) fn start_manager(
         &mut self,
-        root: &Path,
-        store: &Store,
+        application: &dyn Application,
         text: String,
         automatic: bool,
     ) {
@@ -19,130 +15,58 @@ impl App {
             self.notice = "A background request is already running; your draft is retained.".into();
             return;
         }
-        let Some(session) = self.session().map(|s| s.id.clone()) else {
+        let Some(session) = self.session() else {
             self.notice = "Choose a session before asking the manager.".into();
             return;
         };
-        if text.trim().is_empty() || text.len() > crate::manager::MESSAGE_BYTES {
-            self.notice =
-                "Manager messages must be nonempty and at most 12 KiB; draft retained.".into();
-            return;
-        }
         let parent = if automatic || self.compose.mode == compose::Mode::Manager {
             self.compose.clarification.get(&self.compose.scope).copied()
         } else {
             None
         };
-        let saved = match crate::manager::save_clarification(store, &session, &text, parent) {
-            Ok(saved) => saved,
+        let result = application.submit(Command::AskManager {
+            target: Target::from(session),
+            text,
+            parent,
+            automatic,
+        });
+        match result {
+            Ok(Submission::ManagerWorker(worker)) => {
+                self.manager_job = Some(worker);
+                self.compose.clarification.remove(&self.compose.scope);
+                self.composer.clear();
+                self.focus = self.main_focus();
+                self.follow_activity = true;
+                self.notice = if automatic { "Message saved. Manager is deciding whether to answer, clarify or route to a step." } else { "Question saved. Manager is answering (read-only)." }.into();
+            }
+            Ok(Submission::ManagerSaved { message, error }) => {
+                self.notice = format!("Original saved ({message}); {error}. Draft retained.")
+            }
+            Ok(_) => {
+                self.notice =
+                    "Unexpected manager outcome; inspect recorded state. Draft retained.".into()
+            }
             Err(error) => {
                 self.notice =
-                    format!("Manager message could not be saved: {error:#}. Draft retained.");
-                return;
-            }
-        };
-        if automatic {
-            if let Err(error)=store.event(&saved.session,None,"manager.routing-requested",&serde_json::json!({"message_id":saved.message_id,"note":"User submitted a Conversation message; host may accept a validated forward. Restore confirmation and permissions remain separate."}).to_string()) {
-                self.notice=format!("Original saved but routing intent could not be recorded: {error:#}. No inference started; draft retained.");return;
+                    format!("Manager message could not be saved: {error:#}. Draft retained.")
             }
         }
-        let artifacts = Vec::new();
-        let branch = saved.session.active_branch.clone();
-        let (sent, finished) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancel.clone();
-        let job_root = root.to_path_buf();
-        let root = root.to_path_buf();
-        std::thread::spawn(move || {
-            let mut opened = false;
-            let result = (|| -> Result<i64> {
-                let mut engine = crate::engine::Engine::open(&root)?;
-                opened = true;
-                engine.provider.retry_cancel = worker_cancel;
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()?;
-                runtime.block_on(engine.ask_saved_manager(&saved, &artifacts))?;
-                result_event(&engine.store, &saved.session, &saved.message_id)
-            })();
-            if !opened {
-                if let Ok(store) = Store::open(&root) {
-                    let _=store.event(&saved.session,None,"manager.failed",&serde_json::json!({"message_id":saved.message_id,"status":"unresolved","message":"Manager configuration/worker unavailable; original message retained."}).to_string());
-                }
-            }
-            let _ = sent.send(result.map_err(|e| format!("{e:#}")));
-        });
-        self.manager_job = Some(ManagerJob {
-            session,
-            branch,
-            root: job_root,
-            automatic,
-            summary: false,
-            finished,
-            cancel,
-        });
-        self.compose.clarification.remove(&self.compose.scope);
-        self.composer.clear();
-        self.focus = self.main_focus();
-        self.follow_activity = true;
-        self.notice = if automatic {
-            "Message saved. Manager is deciding whether to answer, clarify or route to a step."
-        } else {
-            "Question saved. Manager is answering (read-only)."
-        }
-        .into();
     }
     pub(super) fn summary_running(&self) -> bool {
-        self.manager_job.as_ref().is_some_and(|j| j.summary)
+        self.manager_job.as_ref().is_some_and(|job| job.summary)
     }
-    pub(super) fn start_summary(&mut self, root: &Path) -> Result<()> {
+    pub(super) fn start_summary(&mut self, application: &dyn Application) -> Result<()> {
         if self.manager_job.is_some() {
             bail!("A background request is already running; wait or stop it first");
         }
-        let session = self.session().context("Select a session")?.clone();
-        let scope = session.clone();
-        let job_root = root.to_path_buf();
-        let root = root.to_path_buf();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let worker_cancel = cancel.clone();
-        let (sent, finished) = mpsc::channel();
-        // The coding runner remains independent and retains all its own gates.
-        std::thread::spawn(move || {
-            let result = (|| -> Result<i64> {
-                let mut engine = crate::engine::Engine::open(&root)?;
-                engine.provider.retry_cancel = worker_cancel;
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()?;
-                let summary =
-                    runtime.block_on(engine.summarize(&scope.id, Some(&scope.active_branch)))?;
-                engine
-                    .store
-                    .history(&scope)?
-                    .iter()
-                    .rev()
-                    .find(|e| {
-                        e.2 == "summary.result"
-                            && serde_json::from_str::<crate::summarizer::SavedSummary>(&e.3)
-                                .is_ok_and(|v| {
-                                    v.snapshot.snapshot_id == summary.snapshot.snapshot_id
-                                })
-                    })
-                    .map(|e| e.0)
-                    .context("Summary result was not persisted")
-            })();
-            let _ = sent.send(result.map_err(|e| format!("{e:#}")));
-        });
-        self.manager_job = Some(ManagerJob {
-            session: session.id,
-            branch: session.active_branch,
-            root: job_root,
-            automatic: false,
-            summary: true,
-            finished,
-            cancel,
-        });
-        self.notice="Generating an optional summary in the background (provider usage is recorded). Workflow continues independently.".into();
+        let target = Target::from(self.session().context("Select a session")?);
+        let Submission::ManagerWorker(worker) =
+            application.submit(Command::Summarize { target })?
+        else {
+            bail!("Unexpected summary outcome; inspect recorded state");
+        };
+        self.manager_job = Some(worker);
+        self.notice = "Generating an optional summary in the background (provider usage is recorded). Workflow continues independently.".into();
         Ok(())
     }
     pub(super) fn poll_manager(&mut self) {
@@ -167,28 +91,23 @@ impl App {
         let handled = (|| -> Result<()> {
             let event = result.map_err(anyhow::Error::msg)?;
             let store = Store::open(&root)?;
-            let state = store.session(&scope.0)?;
-            if !selected || state.active_branch != scope.1 {
-                self.notice="Background result saved for its original session/branch; inspect its recorded history. No workflow execution started.".into();
+            if !selected {
+                self.notice = "Background result saved for its original session/branch; inspect its recorded history. No workflow execution started.".into();
                 return Ok(());
             }
             let may_present = !self.reading_overlay() && self.focus != Focus::Compose;
-            let history = store.history(&state)?;
-            let raw = &history
-                .iter()
-                .find(|e| {
-                    e.0 == event
-                        && e.2
-                            == if summary {
-                                "summary.result"
-                            } else {
-                                "manager.result"
-                            }
-                })
-                .context("Manager result unavailable")?
-                .3;
-            if summary {
-                let saved: crate::summarizer::SavedSummary = serde_json::from_str(raw)?;
+            let target = Target {
+                session: scope.0,
+                branch: scope.1,
+            };
+            let application = crate::application::LiveApplication::new(&store);
+            let query = if summary {
+                Query::SummaryResult { event }
+            } else {
+                Query::ManagerReply { event }
+            };
+            let (_, result) = application.query(&target, query)?.unpack(&target)?;
+            if let Value::SummaryResult(saved) = result {
                 if may_present {
                     self.context_detail = Some(saved.display());
                     self.detail_scroll = 0;
@@ -196,10 +115,12 @@ impl App {
                 self.notice="Summary saved for its captured evidence. More → Latest summary reopens it; workflow state is unchanged.".into();
                 return Ok(());
             }
-            let reply: crate::manager::Reply = serde_json::from_str(raw)?;
+            let Value::ManagerReply(reply) = result else {
+                bail!("Unexpected manager result response");
+            };
             self.refresh(&store)?;
             if automatic && matches!(reply.decision, crate::manager::Decision::Forward { .. }) {
-                self.deliver_manager_result(&root, &store, event)?;
+                self.deliver_manager_result(&store, event)?;
             } else {
                 self.notice=if matches!(reply.decision,crate::manager::Decision::Clarify{..}) {"Manager needs clarification. Open Manager replies and choose Reply to clarification."} else {"Manager reply saved. Any proposed route still requires explicit acceptance."}.into();
                 if may_present {
@@ -219,14 +140,41 @@ impl App {
             self.notice=format!("Background request/result unavailable: {error:#}. Inspect recorded history and provider diagnostics; no fallback execution was attempted.");
         }
     }
-    pub(super) fn deliver_manager_result(
+    pub(super) fn deliver_manager_result(&mut self, store: &Store, event: i64) -> Result<()> {
+        let application = crate::application::LiveApplication::new(store);
+        let route = self.accept_manager_result(&application, event)?;
+        if let Err(error) = self.refresh(store) {
+            self.notice = format!(
+                "{} View refresh failed: {error:#}. Saved delivery state is retained.",
+                self.notice
+            );
+            return Ok(());
+        }
+        if route.state == "restart_proposed"
+            && !self.reading_overlay()
+            && self.focus != Focus::Compose
+        {
+            if let Err(error) = self.prepare_manager_restart(store, &route.message_id) {
+                self.notice = format!(
+                    "Restart proposed; stop the worker before reviewing restoration: {error:#}"
+                );
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn accept_manager_result(
         &mut self,
-        root: &Path,
-        store: &Store,
+        application: &dyn Application,
         event: i64,
-    ) -> Result<()> {
+    ) -> Result<crate::manager_delivery::Route> {
         let session = self.session().context("No selected session")?.clone();
-        let accepted = store.accept_manager_route(root, &session.id, event)?;
+        let Submission::RouteAccepted(accepted) = application.submit(Command::AcceptRoute {
+            target: Target::from(&session),
+            event,
+        })?
+        else {
+            bail!("Unexpected delivery outcome; inspect recorded state");
+        };
         let route = accepted.route;
         self.notice = match route.state.as_str() {
             "queued" if route.attempt.is_some() => format!(
@@ -250,31 +198,20 @@ impl App {
                 route.state
             ),
         };
-        self.refresh(store)?;
-        if route.state == "restart_proposed"
-            && !self.reading_overlay()
-            && self.focus != Focus::Compose
-        {
-            if let Err(error) = self.prepare_manager_restart(store, &route.message_id) {
-                self.notice = format!(
-                    "Restart proposed; stop the worker before reviewing restoration: {error:#}"
-                );
-            }
-        } else if accepted.newly_accepted && accepted.start_current && self.runner.is_none() {
+        if accepted.newly_accepted && accepted.start_current && self.runner.is_none() {
             self.compose.last_instruction = Some((
                 (
                     Some(session.id.clone()),
                     Some(session.active_branch.clone()),
                     compose::Mode::Step,
                 ),
-                route.original,
+                route.original.clone(),
             ));
-            use crate::application::{Application, Command, Target};
             let command = Command::ContinueRoute {
                 target: Target::from(&session),
-                message: route.message_id,
+                message: route.message_id.clone(),
             };
-            match crate::application::LiveApplication::new(store)
+            match application
                 .submit(command)
                 .and_then(crate::application::Submission::into_worker)
             {
@@ -287,6 +224,51 @@ impl App {
                 }
             }
         }
+        Ok(route)
+    }
+    pub(super) fn reply_to_manager_clarification(
+        &mut self,
+        application: &dyn Application,
+        event: i64,
+    ) -> Result<()> {
+        let target = Target::from(self.session().context("No selected session")?);
+        let (_, Value::ManagerClarifications(requests)) = application
+            .query(&target, Query::ManagerClarifications)?
+            .unpack(&target)?
+        else {
+            bail!("Unexpected clarification response");
+        };
+        let automatic = requests
+            .iter()
+            .find(|request| request.event == event)
+            .context("Selected clarification is unavailable on this branch")?
+            .automatic;
+        self.clear_diagnostic();
+        self.set_message_mode(if automatic {
+            compose::Mode::Conversation
+        } else {
+            compose::Mode::Manager
+        });
+        self.compose
+            .clarification
+            .insert(self.compose.scope.clone(), event);
+        self.focus_composer();
+        self.notice = "Reply to the selected clarification. Original request is preserved; the visible recipient determines whether a validated forward can be delivered.".into();
+        Ok(())
+    }
+    pub(super) fn continue_guidance(&self, application: &dyn Application) -> Result<()> {
+        let target = Target::from(self.session().context("No selected session")?);
+        let (_, Value::GuidanceHold(hold)) = application
+            .query(&target, Query::GuidanceHold)?
+            .unpack(&target)?
+        else {
+            bail!("Unexpected guidance hold response");
+        };
+        let Submission::DecisionRecorded =
+            application.submit(Command::ContinueGuidance { target, hold })?
+        else {
+            bail!("Unexpected guidance outcome; inspect recorded state");
+        };
         Ok(())
     }
     pub(super) fn cancel_manager(&mut self) {
@@ -305,6 +287,7 @@ mod tests {
     use super::*;
     use crate::manager::{Decision, Reply};
     use serde_json::json;
+    use std::sync::{atomic::AtomicBool, mpsc, Arc};
     fn fixture(visited: bool) -> (tempfile::TempDir, Store, Session, App, i64) {
         let root = tempfile::tempdir().unwrap();
         crate::project::init(root.path()).unwrap();
@@ -471,5 +454,121 @@ mod tests {
             e.2.as_str(),
             "manager.restart-authorized" | "workspace.restore-completed" | "branch.forked"
         )));
+    }
+    #[test]
+    fn fake_manager_commands_keep_literal_drafts_and_saved_delivery_when_startup_fails() {
+        use crate::application::fixture::FakeApplication;
+        let session = Session {
+            id: "session".into(),
+            active_branch: "branch".into(),
+            workflow: "demo".into(),
+            current_step: "work".into(),
+            goal: "Goal".into(),
+            status: "blocked".into(),
+        };
+        let fake = FakeApplication::default();
+        let mut app = App::new(Some(&session.id));
+        app.sessions = vec![session.clone()];
+        app.compose.mode = compose::Mode::Manager;
+        app.compose
+            .clarification
+            .insert(app.compose.scope.clone(), 42);
+        app.composer = "  Literal reply — é\n".into();
+        *fake.submit_error.borrow_mut() = Some("stale target".into());
+        app.start_manager(&fake, app.composer.clone(), false);
+        assert_eq!(app.composer, "  Literal reply — é\n");
+        assert!(app.manager_job.is_none());
+        assert_eq!(app.compose.clarification[&app.compose.scope], 42);
+        *fake.submit_error.borrow_mut() = None;
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Ok(Submission::ManagerSaved {
+                message: "saved".into(),
+                error: "routing metadata failed".into(),
+            }));
+        app.start_manager(&fake, app.composer.clone(), true);
+        assert!(app.notice.contains("Original saved"));
+        assert!(!app.composer.is_empty());
+        app.start_manager(&fake, app.composer.clone(), true);
+        assert!(app.manager_job.as_ref().unwrap().automatic);
+        assert!(app.composer.is_empty());
+        assert!(!app.compose.clarification.contains_key(&app.compose.scope));
+        assert!(
+            matches!(fake.commands.borrow().last().unwrap(), Command::AskManager { text, parent: Some(42), automatic: true, target } if text == "  Literal reply — é\n" && target == &Target::from(&session))
+        );
+        let count = fake.commands.borrow().len();
+        app.start_manager(&fake, "duplicate".into(), true);
+        assert_eq!(fake.commands.borrow().len(), count);
+        app.manager_job = None;
+        let route = crate::manager_delivery::Route {
+            message_id: "message".into(),
+            session: session.id.clone(),
+            branch: session.active_branch.clone(),
+            step: "work".into(),
+            original: "literal instruction".into(),
+            clarification_thread: vec![],
+            workflow_digest: "digest".into(),
+            decision_event: 99,
+            state: "queued".into(),
+            attempt: None,
+            call: None,
+            owner_token: None,
+        };
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Ok(Submission::RouteAccepted(
+                crate::manager_delivery::AcceptedRoute {
+                    route: route.clone(),
+                    newly_accepted: true,
+                    start_current: true,
+                },
+            )));
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Err("project busy".into()));
+        let accepted = app.accept_manager_result(&fake, 99).unwrap();
+        assert_eq!(accepted, route);
+        assert!(app
+            .notice
+            .contains("Instruction saved; route execution did not start"));
+        assert!(app.runner.is_none());
+        assert!(
+            matches!(fake.commands.borrow().last().unwrap(), Command::ContinueRoute { message, .. } if message == "message")
+        );
+        fake.responses
+            .borrow_mut()
+            .push_back(Ok(crate::application::Snapshot {
+                target: Target::from(&session),
+                revision: (0, 0),
+                value: Value::ManagerClarifications(vec![crate::manager::Clarification {
+                    event: 42,
+                    content: "Which file?".into(),
+                    automatic: true,
+                    answered: false,
+                }]),
+            }));
+        app.reply_to_manager_clarification(&fake, 42).unwrap();
+        assert_eq!(app.compose.mode, compose::Mode::Conversation);
+        assert_eq!(app.compose.clarification[&app.compose.scope], 42);
+        assert_eq!(app.focus, Focus::Compose);
+        let hold = crate::manager_inbox::GuidanceHold {
+            event: 100,
+            step: "work".into(),
+            attempt: "attempt".into(),
+        };
+        fake.responses
+            .borrow_mut()
+            .push_back(Ok(crate::application::Snapshot {
+                target: Target::from(&session),
+                revision: (0, 0),
+                value: Value::GuidanceHold(hold.clone()),
+            }));
+        app.continue_guidance(&fake).unwrap();
+        assert!(
+            matches!(fake.commands.borrow().last().unwrap(), Command::ContinueGuidance { target, hold: capture } if target == &Target::from(&session) && capture == &hold)
+        );
+        app.start_summary(&fake).unwrap();
+        assert!(app.manager_job.as_ref().unwrap().summary);
+        assert!(!app.manager_job.as_ref().unwrap().automatic);
     }
 }

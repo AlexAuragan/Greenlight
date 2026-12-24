@@ -126,6 +126,15 @@ pub enum ArtifactChange {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
+    GuidanceHold,
+    ManagerClarifications,
+    ManagerReply {
+        event: i64,
+    },
+    SummaryResult {
+        event: i64,
+    },
+    ManagerRoutes,
     SavedRequest {
         manager: bool,
     },
@@ -179,6 +188,11 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    GuidanceHold(crate::manager_inbox::GuidanceHold),
+    ManagerClarifications(Vec<crate::manager::Clarification>),
+    ManagerReply(Box<crate::manager::Reply>),
+    SummaryResult(Box<crate::summarizer::SavedSummary>),
+    ManagerRoutes(Vec<crate::manager_delivery::Route>),
     SavedRequest(Option<crate::continuation::SavedRequest>),
     RestartCandidates(Vec<crate::tui_actions::RestartCandidate>),
     RestartReview(Box<RestartReview>),
@@ -218,6 +232,27 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    AskManager {
+        target: Target,
+        text: String,
+        parent: Option<i64>,
+        automatic: bool,
+    },
+    Summarize {
+        target: Target,
+    },
+    AcceptRoute {
+        target: Target,
+        event: i64,
+    },
+    WithdrawRoute {
+        target: Target,
+        message: String,
+    },
+    ContinueGuidance {
+        target: Target,
+        hold: crate::manager_inbox::GuidanceHold,
+    },
     RetrySaved {
         target: Target,
         request: crate::continuation::SavedRequest,
@@ -275,7 +310,12 @@ impl Command {
     pub fn target(&self) -> &Target {
         match self {
             Self::ConfirmRestart { review } => &review.target,
-            Self::RetrySaved { target, .. }
+            Self::AskManager { target, .. }
+            | Self::Summarize { target }
+            | Self::AcceptRoute { target, .. }
+            | Self::WithdrawRoute { target, .. }
+            | Self::ContinueGuidance { target, .. }
+            | Self::RetrySaved { target, .. }
             | Self::ResumeStep { target, .. }
             | Self::RerunTool { target, .. } => target,
             Self::ContinueRoute { target, .. }
@@ -295,6 +335,12 @@ pub struct ReviewerContinuation {
     pub job: String,
 }
 pub enum Submission {
+    ManagerSaved {
+        message: String,
+        error: String,
+    },
+    RouteAccepted(crate::manager_delivery::AcceptedRoute),
+    DecisionRecorded,
     ManagerWorker(tui_actions::ManagerJob),
     Restarted {
         session: Session,
@@ -315,7 +361,10 @@ impl Submission {
     pub fn into_worker(self) -> Result<Runner> {
         match self {
             Self::Worker(worker) => Ok(worker),
-            Self::ManagerWorker(_)
+            Self::ManagerSaved { .. }
+            | Self::RouteAccepted(_)
+            | Self::DecisionRecorded
+            | Self::ManagerWorker(_)
             | Self::Restarted { .. }
             | Self::OwnerRecovered { .. }
             | Self::ArtifactReviewed { .. }
@@ -424,6 +473,29 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::GuidanceHold => Value::GuidanceHold(self.store.guidance_hold(&session)?),
+            Query::ManagerClarifications => {
+                Value::ManagerClarifications(crate::manager::clarifications(self.store, &session)?)
+            }
+            Query::ManagerRoutes => Value::ManagerRoutes(self.store.manager_routes(&session)?),
+            Query::ManagerReply { event } => {
+                let history = self.store.history(&session)?;
+                let raw = &history
+                    .iter()
+                    .find(|e| e.0 == event && e.2 == "manager.result")
+                    .context("Manager result unavailable on captured branch")?
+                    .3;
+                Value::ManagerReply(Box::new(serde_json::from_str(raw)?))
+            }
+            Query::SummaryResult { event } => {
+                let history = self.store.history(&session)?;
+                let raw = &history
+                    .iter()
+                    .find(|e| e.0 == event && e.2 == "summary.result")
+                    .context("Summary result unavailable on captured branch")?
+                    .3;
+                Value::SummaryResult(Box::new(serde_json::from_str(raw)?))
+            }
             Query::SavedRequest { manager } => {
                 Value::SavedRequest(self.store.saved_request(&session, manager)?)
             }
@@ -551,6 +623,55 @@ impl Application for LiveApplication<'_> {
             .context("Application project root unavailable")?
             .to_path_buf();
         match command {
+            Command::AskManager {
+                text,
+                parent,
+                automatic,
+                ..
+            } => {
+                let saved =
+                    crate::manager::save_clarification_scoped(self.store, &session, &text, parent)?;
+                if automatic {
+                    let metadata = serde_json::json!({
+                        "message_id": saved.message_id,
+                        "note": "User submitted a Conversation message; host may accept a validated forward. Restore confirmation and permissions remain separate."
+                    });
+                    if let Err(error) = self.store.event(
+                        &saved.session,
+                        None,
+                        "manager.routing-requested",
+                        &metadata.to_string(),
+                    ) {
+                        return Ok(Submission::ManagerSaved {
+                            message: saved.message_id,
+                            error: format!("Routing intent could not be recorded: {error:#}. No inference started"),
+                        });
+                    }
+                }
+                Ok(Submission::ManagerWorker(tui_actions::ask_manager(
+                    root, saved, automatic,
+                )))
+            }
+            Command::Summarize { .. } => Ok(Submission::ManagerWorker(tui_actions::summarize(
+                root, session,
+            ))),
+            Command::AcceptRoute { event, .. } => Ok(Submission::RouteAccepted(
+                self.store
+                    .accept_manager_route_scoped(&root, &session, event)?,
+            )),
+            Command::WithdrawRoute { message, .. } => {
+                self.store
+                    .withdraw_manager_route_scoped(&session, &message)?;
+                Ok(Submission::DecisionRecorded)
+            }
+            Command::ContinueGuidance { hold, .. } => {
+                if session.current_step != hold.step {
+                    bail!("Guidance step changed; refresh before continuing")
+                }
+                self.store
+                    .continue_after_guidance_scoped(&root, &session, &hold)?;
+                Ok(Submission::DecisionRecorded)
+            }
             Command::RetrySaved { request, .. } => {
                 self.store.captured_continuation(&session, &request)?;
                 if request.manager {

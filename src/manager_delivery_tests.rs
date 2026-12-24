@@ -668,11 +668,50 @@ async fn ending_before_next_request_holds_recorded_success_until_explicit_review
     drop(owner);
     assert_eq!(store.session(&s.id).unwrap().status, "instruction_review");
     assert_eq!(f.routes()[0].state, "needs_review");
-    assert!(store.continue_after_guidance(f.root.path(), &s.id).is_err());
-    store
-        .withdraw_manager_route(&s.id, &route.message_id)
-        .unwrap();
-    store.continue_after_guidance(f.root.path(), &s.id).unwrap();
+    use crate::application::{
+        Application, Command, LiveApplication, Query, Submission, Target, Value as ApplicationValue,
+    };
+    let backend = LiveApplication::new(store);
+    let target = Target::from(&store.session(&s.id).unwrap());
+    let (_, ApplicationValue::GuidanceHold(hold)) = backend
+        .query(&target, Query::GuidanceHold)
+        .unwrap()
+        .unpack(&target)
+        .unwrap()
+    else {
+        panic!("hold");
+    };
+    assert!(backend
+        .submit(Command::ContinueGuidance {
+            target: target.clone(),
+            hold: hold.clone()
+        })
+        .is_err());
+    assert!(matches!(
+        backend
+            .submit(Command::WithdrawRoute {
+                target: target.clone(),
+                message: route.message_id
+            })
+            .unwrap(),
+        Submission::DecisionRecorded
+    ));
+    let before = store.history(&s).unwrap();
+    let mut stale = hold.clone();
+    stale.attempt.push_str("-stale");
+    assert!(backend
+        .submit(Command::ContinueGuidance {
+            target: target.clone(),
+            hold: stale
+        })
+        .is_err());
+    assert_eq!(store.history(&s).unwrap(), before);
+    assert!(matches!(
+        backend
+            .submit(Command::ContinueGuidance { target, hold })
+            .unwrap(),
+        Submission::DecisionRecorded
+    ));
     let after = store.session(&s.id).unwrap();
     assert_eq!(after.current_step, "b");
     assert_eq!(after.status, "ready");

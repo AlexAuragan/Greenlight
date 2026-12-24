@@ -960,6 +960,7 @@ mod read_model_tests {
             Value::ExecutionState(crate::session_execution::ExecutionState::Idle),
             Value::History(HistoryView::Complete(Vec::new().into())),
             Value::Reviewers(Some(reviewers)),
+            Value::ManagerClarifications(Vec::new()),
         ] {
             fake.responses.borrow_mut().push_back(Ok(Snapshot {
                 target: target.clone(),

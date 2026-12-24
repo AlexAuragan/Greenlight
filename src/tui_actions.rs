@@ -6,7 +6,7 @@ use crate::{
     engine::Engine,
     store::{Session, Store},
 };
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use std::{
     path::PathBuf,
     sync::mpsc::{self, Receiver, Sender},
@@ -444,6 +444,92 @@ pub(crate) fn retry_saved_manager(
     }
 }
 
+pub(crate) fn ask_manager(
+    root: PathBuf,
+    saved: crate::manager::SavedMessage,
+    automatic: bool,
+) -> ManagerJob {
+    use std::sync::{atomic::AtomicBool, Arc};
+    let artifacts = Vec::new();
+    let session = saved.session.id.clone();
+    let branch = saved.session.active_branch.clone();
+    let (sent, finished) = mpsc::channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = cancel.clone();
+    let job_root = root.to_path_buf();
+    let root = root.clone();
+    std::thread::spawn(move || {
+        let mut opened = false;
+        let result = (|| -> Result<i64> {
+            let mut engine = crate::engine::Engine::open(&root)?;
+            opened = true;
+            engine.provider.retry_cancel = worker_cancel;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            runtime.block_on(engine.ask_saved_manager(&saved, &artifacts))?;
+            manager_result_event(&engine.store, &saved.session, &saved.message_id)
+        })();
+        if !opened {
+            if let Ok(store) = Store::open(&root) {
+                let _=store.event(&saved.session,None,"manager.failed",&serde_json::json!({"message_id":saved.message_id,"status":"unresolved","message":"Manager configuration/worker unavailable; original message retained."}).to_string());
+            }
+        }
+        let _ = sent.send(result.map_err(|e| format!("{e:#}")));
+    });
+    ManagerJob {
+        session,
+        branch,
+        root: job_root,
+        automatic,
+        summary: false,
+        finished,
+        cancel,
+    }
+}
+pub(crate) fn summarize(root: PathBuf, session: Session) -> ManagerJob {
+    use std::sync::{atomic::AtomicBool, Arc};
+    let scope = session.clone();
+    let job_root = root.to_path_buf();
+    let root = root.clone();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let worker_cancel = cancel.clone();
+    let (sent, finished) = mpsc::channel();
+    // The coding runner remains independent and retains all its own gates.
+    std::thread::spawn(move || {
+        let result = (|| -> Result<i64> {
+            let mut engine = crate::engine::Engine::open(&root)?;
+            engine.provider.retry_cancel = worker_cancel;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let summary =
+                runtime.block_on(engine.summarize(&scope.id, Some(&scope.active_branch)))?;
+            engine
+                .store
+                .history(&scope)?
+                .iter()
+                .rev()
+                .find(|e| {
+                    e.2 == "summary.result"
+                        && serde_json::from_str::<crate::summarizer::SavedSummary>(&e.3)
+                            .is_ok_and(|v| v.snapshot.snapshot_id == summary.snapshot.snapshot_id)
+                })
+                .map(|e| e.0)
+                .context("Summary result was not persisted")
+        })();
+        let _ = sent.send(result.map_err(|e| format!("{e:#}")));
+    });
+    ManagerJob {
+        session: session.id,
+        branch: session.active_branch,
+        root: job_root,
+        automatic: false,
+        summary: true,
+        finished,
+        cancel,
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

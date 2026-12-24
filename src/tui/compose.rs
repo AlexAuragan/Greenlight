@@ -296,13 +296,10 @@ impl App {
         }
         if let Some(selected) = self
             .session()
-            .filter(|_| !matches!(self.compose.mode, Mode::Reviewer | Mode::Step))
+            .filter(|_| matches!(self.compose.mode, Mode::Command))
         {
             match store.session(&selected.id) {
-                Ok(current)
-                    if current.active_branch == selected.active_branch
-                        && (self.compose.mode != Mode::Step
-                            || current.current_step == selected.current_step) => {}
+                Ok(current) if current.active_branch == selected.active_branch => {}
                 Ok(_) => {
                     self.notice = "Target changed. Review the session/branch/step before sending; draft retained.".into();
                     return;
@@ -315,8 +312,7 @@ impl App {
         }
         match self.compose.mode {
             Mode::Manager | Mode::Conversation => self.start_manager(
-                root,
-                store,
+                &crate::application::LiveApplication::new(store),
                 self.composer.clone(),
                 self.compose.mode == Mode::Conversation,
             ),
@@ -1390,7 +1386,8 @@ mod tests {
             content: "Existing human gate".into(),
             mode: ApprovalMode::Human,
         });
-        app.start_summary(root.path()).unwrap();
+        app.start_summary(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.summary_running());
         assert!(app.runner.is_none());
         assert!(app.more_actions().contains(&shell::Action::CancelSummary));

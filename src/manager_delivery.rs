@@ -27,6 +27,7 @@ pub struct Route {
     #[serde(default)]
     pub owner_token: Option<String>,
 }
+#[derive(Clone, Debug)]
 pub struct AcceptedRoute {
     pub route: Route,
     pub newly_accepted: bool,
@@ -146,7 +147,15 @@ impl Store {
         session: &str,
         decision_event: i64,
     ) -> Result<AcceptedRoute> {
-        let s = self.session(session)?;
+        self.accept_manager_route_scoped(root, &self.session(session)?, decision_event)
+    }
+    pub(crate) fn accept_manager_route_scoped(
+        &self,
+        root: &Path,
+        scope: &Session,
+        decision_event: i64,
+    ) -> Result<AcceptedRoute> {
+        let s = scope.clone();
         if let Some(project) = self.project_status()? {
             if project.interrupted
                 || project
@@ -389,12 +398,19 @@ impl Store {
         })
     }
     pub fn withdraw_manager_route(&self, session: &str, message: &str) -> Result<()> {
-        let s = self.session(session)?;
+        self.withdraw_manager_route_scoped(&self.session(session)?, message)
+    }
+    pub(crate) fn withdraw_manager_route_scoped(
+        &self,
+        scope: &Session,
+        message: &str,
+    ) -> Result<()> {
+        let s = scope.clone();
         let tx = rusqlite::Transaction::new_unchecked(
             &self.db,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        if self.session(session)?.active_branch != s.active_branch {
+        if self.session(&s.id)?.active_branch != s.active_branch {
             bail!("Branch changed before withdrawal");
         }
         {
