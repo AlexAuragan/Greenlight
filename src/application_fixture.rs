@@ -90,6 +90,11 @@ impl Application for FakeApplication {
             .map_err(anyhow::Error::msg)
     }
     fn submit(&self, command: Command) -> Result<Submission> {
+        let keep_count = match &command {
+            Command::KeepEdits { selection, .. } => Some(selection.files.len()),
+            _ => None,
+        };
+        let revert = matches!(&command, Command::ConfirmRevert { .. });
         let session_id = command.target().session.clone();
         let branch = command.target().branch.clone();
         let automatic = matches!(
@@ -124,6 +129,12 @@ impl Application for FakeApplication {
         }
         if let Some(error) = self.submit_error.borrow().as_ref() {
             bail!("{error}");
+        }
+        if let Some(count) = keep_count {
+            return Ok(Submission::EditsKept { count });
+        }
+        if revert {
+            return Ok(Submission::EditsReverted);
         }
         if decision {
             return Ok(Submission::DecisionRecorded);

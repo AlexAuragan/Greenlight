@@ -3,7 +3,6 @@
 use crate::{
     approval_prompt::{ApprovalMode, ApprovalPrompt},
     changes,
-    restore::RestorePlan,
     store::{Artifact, Session, Store},
     tui_actions::{self, RestartCandidate, Runner},
 };
@@ -942,7 +941,7 @@ impl App {
             self.blocker_card = false;
             self.context_detail = None;
         }
-        self.refresh_revert(store);
+        self.refresh_revert(&crate::application::LiveApplication::new(store));
         self.refresh_checkpoint(&crate::application::LiveApplication::new(store));
         self.refresh_run_details(store);
         if (self.view == View::Edits
@@ -951,7 +950,7 @@ impl App {
                 .is_some_and(|s| matches!(s.status.as_str(), "blocked" | "interrupted")))
             && self.edits.pending.is_none()
         {
-            self.refresh_edits(store);
+            self.refresh_edits(&crate::application::LiveApplication::new(store));
         }
         if self.session().is_none() {
             self.result_open = false;

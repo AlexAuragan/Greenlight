@@ -1,3 +1,7 @@
+## GL-038 R4 edit decisions
+
+Keep and revert controls now consume the application port. Native Keep owns revision/cutoff, idle-session/write-lock, selection and live-byte checks; captured review intent still invalidates on later recorded revisions/restores. The UI stores plain review facts rather than RestorePlan. Revert confirmation rebuilds and compares the backend plan before using the existing native ownership/drift/write-journal path, preserving partial-failure reporting and no-replay/no-fork semantics. Production call sites still construct live adapters pending R7.
+
 ## GL-038 R3 human-checkpoint observations
 
 The TUI no longer reads Store to validate human checkpoints. A typed application query delegates session/owner/attempt, manifest and exact-version checks to backend code; child reviews use the native validator. Review snapshots and artifact records support value equality for exact query fixtures, without changing persistence. Validation is read-only and never grants approval. The existing request-bound transport and engine rechecks remain intact; presentation keeps reader/key/focus state and immutable evidence. Whole-frontend adapter injection remains R7.

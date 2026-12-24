@@ -1778,7 +1778,7 @@ impl App {
             }
             ReviewEdits => {
                 self.switch_view(View::Edits);
-                self.refresh_edits(store);
+                self.refresh_edits(&crate::application::LiveApplication::new(store));
             }
             GroupedReview => self.open_grouped_review(store),
             PreviousGroup | NextGroup => {
@@ -1894,7 +1894,7 @@ impl App {
                     _ => View::Edits,
                 });
                 if action == Edits {
-                    self.refresh_edits(store);
+                    self.refresh_edits(&crate::application::LiveApplication::new(store));
                 }
             }
             New => {
@@ -1932,7 +1932,7 @@ impl App {
             }
             ConfirmRevert => {
                 if !self.too_small() {
-                    self.confirm_revert(root, store);
+                    self.confirm_revert(&crate::application::LiveApplication::new(store));
                 }
             }
             CancelRevert => {
@@ -1948,16 +1948,16 @@ impl App {
                 self.detail_scroll = 0;
             }
             KeepFile => {
-                self.keep_edits(root, store, false);
+                self.keep_edits(&crate::application::LiveApplication::new(store), false);
             }
             KeepAll => {
-                self.keep_edits(root, store, true);
+                self.keep_edits(&crate::application::LiveApplication::new(store), true);
             }
             RevertFile => {
-                self.prepare_revert(root, store, false);
+                self.prepare_revert(&crate::application::LiveApplication::new(store), false);
             }
             RevertAll => {
-                self.prepare_revert(root, store, true);
+                self.prepare_revert(&crate::application::LiveApplication::new(store), true);
             }
             EditAll => {
                 self.edits.hunk = None;

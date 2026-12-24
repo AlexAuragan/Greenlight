@@ -184,13 +184,13 @@ The remaining scope is the following fixed checklist. These are work packages, n
 - [x] **R1 — Saved-request retry** — Move workflow and manager saved-request retry through captured checkpoint/attempt/purpose identities. Retain the same prepared messages and completed tool results; reject changed checkpoints without starting a replacement attempt.
 - [x] **R2 — Manager conversation and delivery decisions** — Move manager worker startup, clarification discovery/replies, route acceptance/withdrawal and continuation after guidance behind the adapter. Keep originals durable and distinguish saved messages from failed startup.
 - [x] **R3 — Human-checkpoint validation** — Move remaining session/branch/owner/attempt, pinned-input manifest and exact-document checks out of the TUI. Keep decision keys, focus and presentation in the UI and preserve existing expiry/recheck transport.
-- [ ] **R4 — Edit keep/revert decisions** — Move Keep/unkeep recording and selected/all-file revert preview/confirmation behind the adapter. Remove native restore plans from edit UI state; preserve revision/cutoff, write-lock, drift and partial-failure checks.
+- [x] **R4 — Edit keep/revert decisions** — Move Keep recording and revision/revert invalidation (current unkeep behavior) and selected/all-file revert preview/confirmation behind the adapter. Remove native restore plans from edit UI state; preserve revision/cutoff, write-lock, drift and partial-failure checks.
 - [ ] **R5 — Remaining inspections and navigation rechecks** — Migrate exact event bodies, technical/provider historical evidence, branch comparisons/latest summaries, remaining workspace-history reads and session/Inbox opening revalidation. Reads must retain exact selection and report unavailable evidence without dispatch.
 - [ ] **R6 — Export and Git-checkpoint commands** — Move native patch/verification export, stored-text saving and Git-checkpoint operations behind backend commands. Clipboard/editor interaction stays in presentation; native path, size, ownership and publication guards remain authoritative.
 - [ ] **R7 — Whole-frontend injection** — Inject one bound application adapter at the TUI entry point instead of constructing LiveApplication throughout handlers. Production presentation must no longer instantiate Engine, read Store or enforce execution/storage policy.
 - [ ] **R8 — Boundary cleanup and acceptance tests** — Finish shared presentation-label separation; enforce backend/presentation import direction and prohibit direct backend access in UI handlers. Run complete fake-backed interaction/render flows without SQLite, credentials, inference or real tools, alongside real-adapter/CLI policy regressions. Cover running work, multiple notifications, expiry, provider failures, stale replies/confirmations, drafts and narrow/wide layouts.
 
-**Next implementation: R4 — edit keep/revert decisions.** GL-038 closes after R1–R8 pass their stated conditions and the fake-backed whole-frontend test can exercise complete UI flows without changing or duplicating backend policy. GL-039's chat redesign remains separate.
+**Next implementation: R5 — remaining inspections and navigation rechecks.** GL-038 closes after R1–R8 pass their stated conditions and the fake-backed whole-frontend test can exercise complete UI flows without changing or duplicating backend policy. GL-039's chat redesign remains separate.
 
 ## Boundary to establish
 
@@ -247,3 +247,15 @@ A successful query is only a fresh observation, not an approval grant. The local
 Real-adapter tests exercise scope/worker/attempt/manifest/body/selection errors without writes, distinguish step-result and child contracts, and reject newer documents/expired owners. A Store-free fixture drives reader/back/decision controls through backend responses, preserves exact evidence and request IDs, blocks approval on error and still sends an explicit decline. Existing real checkpoint UI and engine tests retain the expiry/recheck behavior.
 
 R4–R8 remain: edit decisions; remaining inspections/navigation rechecks; exports/Git checkpoints; whole-frontend injection; boundary cleanup/import enforcement. Live adapters are still constructed at production call sites pending R7. The existing backend is preserved, and GL-039's replacement frontend remains separate.
+
+## R4 delivery — edit keep/revert decisions
+
+Keep recording and selected/all-file revert preview, freshness checks and confirmation now cross typed application queries/commands. Capture includes session/branch, history cutoff and exact recorded file revisions/bodies. Keep remains review intent: it grants no tool permission, verification or Git operation. Its existing invalidation when a recorded revision changes, a file is reverted or the branch changes is preserved; there was no separate Unkeep action to migrate.
+
+Native keep validation owns idle-session/write locks, pending-write refusal, exact snapshot selection, history-gap and bounded on-disk snapshot checks. Keep-all validates the complete selection before saving one review event; a selected file remains independent of unrelated file drift.
+
+Edit UI state now holds only plain selection, checkpoint, review fingerprint and preview text. The backend reconstructs the native restore plan on confirmation and compares reviewed contents before calling the existing guarded restore path. History/branch, native write locks, pending-write state, disk drift and partial-restore journaling/diagnostics remain enforced by the backend. Confirmation is workspace-only: no fork or automatic resume. Readers and keyboard/cancellation state stay in presentation.
+
+Real-adapter and existing TUI regressions cover frozen revisions/cutoffs, selected/all scopes, stale confirmations, retained manual work, ownership/write contention, keep invalidation, missing journal snapshots and partial failures. Fake controls exercise immutable preview/command capture, preview expiry, saved Keep outcomes and partial-failure reporting without Store or filesystem writes.
+
+R5–R8 remain: remaining inspections/navigation rechecks; exports/Git checkpoints; whole-frontend injection; presentation-label/import-boundary cleanup and full fake-backed acceptance. The existing backend remains in place for the later GL-039 frontend replacement.

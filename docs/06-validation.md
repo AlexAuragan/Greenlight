@@ -1,5 +1,13 @@
 # Validation
 
+## GL-038 R4 — captured edit decisions
+
+**997 ordinary tests pass**: 992 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. New real/fake regressions cover exact recorded revision/body/cutoff capture, order-independent complete selection, backend-owned preview fingerprints, stale history/selection/stamp refusal, selected-file restoration with unrelated manual drift and refusal to replay confirmation. Read-only previews do not write history. Fake controls retain captured confirmation data, expire previews without mutation, preserve partial-restore diagnostics when refresh also fails and distinguish saved Keep intent from file operations.
+
+Existing real edit/restore regressions cover keep-all atomicity, idle-owner/native-write locks, history gaps and missing blobs, marker invalidation on later revisions/branches/reverts, original manual contents, late disk drift, partial restore/fork failures and native journal recovery. Confirmation rebuilds the plan in the backend; the native guarded apply path remains authoritative. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+[R5–R8 remain](69-chat-first-ui-boundary.md#remaining-gl-038-delivery), starting with remaining inspections and navigation rechecks. No inference or manual test is required for this slice.
+
 ## GL-038 R3 — human-checkpoint validation query
 
 **995 ordinary tests pass**: 990 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. New real/fake regressions cover captured session/branch/step/attempt and local-worker observations, complete input selection, exact document bodies, child-versus-result contracts, newer versions and owner expiry. Validation reads do not record human decisions. Fixture-only reader/back/approval controls retain exact evidence, reject unavailable validation and preserve explicit decline/request identity. Existing real UI tests retain help/reader isolation, mouse-layer changes, tiny-terminal behavior and native expiry/rechecks.

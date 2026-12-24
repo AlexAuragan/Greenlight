@@ -1267,3 +1267,146 @@ fn application_human_review_validation_is_read_only_scoped_and_preserves_exact_i
         .iter()
         .any(|e| e.2 == "human.approved" || e.2 == "verification.human"));
 }
+
+#[test]
+fn application_edit_decisions_freeze_revisions_and_rebuild_only_the_reviewed_revert() {
+    use crate::edit_review::{Selection, Snapshot as EditSnapshot};
+    let root = tempfile::tempdir().unwrap();
+    crate::project::init(root.path()).unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let session = store.create("demo", "Goal", "work").unwrap();
+    for path in ["a.txt", "b.txt"] {
+        std::fs::write(root.path().join(path), "candidate").unwrap();
+        store
+            .add_change(&session, "work", path, Some("original"), "candidate")
+            .unwrap();
+    }
+    let target = Target::from(&session);
+    let backend = LiveApplication::new(&store);
+    let capture = |all| {
+        let snapshot = EditSnapshot::load(&store, &session).unwrap();
+        Selection {
+            cutoff: snapshot.cutoff,
+            files: snapshot
+                .files
+                .into_iter()
+                .filter(|file| {
+                    if all {
+                        file.changed() || file.gap
+                    } else {
+                        file.path == "a.txt"
+                    }
+                })
+                .collect(),
+            all,
+        }
+    };
+    let mut reversed = capture(true);
+    reversed.files.reverse();
+    assert!(matches!(
+        backend
+            .submit(Command::KeepEdits {
+                target: target.clone(),
+                selection: Box::new(reversed)
+            })
+            .unwrap(),
+        Submission::EditsKept { count: 2 }
+    ));
+    let snapshot = EditSnapshot::load(&store, &session).unwrap();
+    assert!(snapshot.files.iter().all(|file| file.kept));
+    let preview = |selection| {
+        let (_, Value::RevertReview(review)) = backend
+            .query(
+                &target,
+                Query::RevertPreview {
+                    selection: Box::new(selection),
+                },
+            )
+            .unwrap()
+            .unpack(&target)
+            .unwrap()
+        else {
+            panic!("revert review");
+        };
+        review
+    };
+    let before = store.history(&session).unwrap();
+    let review = preview(capture(true));
+    assert!(review.reverse.contains("a.txt") && review.reverse.contains("b.txt"));
+    assert_eq!(store.history(&session).unwrap(), before);
+    let mut tampered = review.clone();
+    tampered.stamp.push_str("-stale");
+    assert!(backend
+        .submit(Command::ConfirmRevert { review: tampered })
+        .is_err());
+    assert_eq!(store.history(&session).unwrap(), before);
+    store
+        .event(&session, None, "user.note", "new history")
+        .unwrap();
+    assert!(backend
+        .query(
+            &target,
+            Query::RevertCurrent {
+                cutoff: review.selection.cutoff
+            }
+        )
+        .is_err());
+    assert!(backend.submit(Command::ConfirmRevert { review }).is_err());
+    std::fs::write(root.path().join("b.txt"), "manual work").unwrap();
+    assert!(backend
+        .query(
+            &target,
+            Query::RevertPreview {
+                selection: Box::new(capture(true))
+            }
+        )
+        .is_err());
+    let selected = preview(capture(false));
+    let mut changed_selection = selected.clone();
+    changed_selection.selection.files[0].before = Some("wrong original".into());
+    assert!(backend
+        .submit(Command::ConfirmRevert {
+            review: changed_selection
+        })
+        .is_err());
+    std::fs::write(root.path().join("a.txt"), "manual a").unwrap();
+    assert!(backend
+        .submit(Command::ConfirmRevert {
+            review: selected.clone()
+        })
+        .is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("a.txt")).unwrap(),
+        "manual a"
+    );
+    std::fs::write(root.path().join("a.txt"), "candidate").unwrap();
+    assert!(matches!(
+        backend
+            .submit(Command::ConfirmRevert {
+                review: selected.clone()
+            })
+            .unwrap(),
+        Submission::EditsReverted
+    ));
+    assert!(backend
+        .submit(Command::ConfirmRevert { review: selected })
+        .is_err());
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("a.txt")).unwrap(),
+        "original"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("b.txt")).unwrap(),
+        "manual work"
+    );
+    let snapshot = EditSnapshot::load(&store, &session).unwrap();
+    assert!(!snapshot.files[0].kept && !snapshot.files[0].changed());
+    let before = store.history(&session).unwrap();
+    assert!(backend
+        .submit(Command::KeepEdits {
+            target,
+            selection: Box::new(capture(true))
+        })
+        .is_err());
+    assert_eq!(store.history(&session).unwrap(), before);
+}

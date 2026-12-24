@@ -800,7 +800,7 @@ impl App {
                             .modifiers
                             .intersects(KeyModifiers::ALT | KeyModifiers::CONTROL) =>
                 {
-                    self.confirm_revert(root, store)
+                    self.confirm_revert(&crate::application::LiveApplication::new(store))
                 }
                 KeyCode::Char('n') | KeyCode::Esc if key.kind == KeyEventKind::Press => {
                     self.edits.pending = None;
@@ -1354,10 +1354,10 @@ impl App {
             }
             KeyCode::Esc | KeyCode::Left => self.focus_left(),
             KeyCode::Char('u') if self.view == View::Edits => {
-                self.prepare_revert(root, store, false)
+                self.prepare_revert(&crate::application::LiveApplication::new(store), false)
             }
             KeyCode::Char('U') if self.view == View::Edits => {
-                self.prepare_revert(root, store, true)
+                self.prepare_revert(&crate::application::LiveApplication::new(store), true)
             }
             KeyCode::Char('m') if self.view == View::Artifacts => {
                 self.render_markdown = !self.render_markdown;

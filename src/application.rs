@@ -126,6 +126,12 @@ pub enum ArtifactChange {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Query {
+    RevertPreview {
+        selection: Box<crate::edit_review::Selection>,
+    },
+    RevertCurrent {
+        cutoff: Option<i64>,
+    },
     ValidateHumanReview {
         review: Box<crate::approval_prompt::HumanReview>,
         worker_session: Option<String>,
@@ -192,6 +198,8 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    RevertReview(Box<RevertReview>),
+    RevertCurrent,
     HumanReviewValid,
     GuidanceHold(crate::manager_inbox::GuidanceHold),
     ManagerClarifications(Vec<crate::manager::Clarification>),
@@ -237,6 +245,13 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    KeepEdits {
+        target: Target,
+        selection: Box<crate::edit_review::Selection>,
+    },
+    ConfirmRevert {
+        review: Box<RevertReview>,
+    },
     AskManager {
         target: Target,
         text: String,
@@ -315,6 +330,8 @@ impl Command {
     pub fn target(&self) -> &Target {
         match self {
             Self::ConfirmRestart { review } => &review.target,
+            Self::ConfirmRevert { review } => &review.target,
+            Self::KeepEdits { target, .. } => target,
             Self::AskManager { target, .. }
             | Self::Summarize { target }
             | Self::AcceptRoute { target, .. }
@@ -340,6 +357,10 @@ pub struct ReviewerContinuation {
     pub job: String,
 }
 pub enum Submission {
+    EditsKept {
+        count: usize,
+    },
+    EditsReverted,
     ManagerSaved {
         message: String,
         error: String,
@@ -366,7 +387,9 @@ impl Submission {
     pub fn into_worker(self) -> Result<Runner> {
         match self {
             Self::Worker(worker) => Ok(worker),
-            Self::ManagerSaved { .. }
+            Self::EditsKept { .. }
+            | Self::EditsReverted
+            | Self::ManagerSaved { .. }
             | Self::RouteAccepted(_)
             | Self::DecisionRecorded
             | Self::ManagerWorker(_)
@@ -478,6 +501,13 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::RevertPreview { selection } => {
+                Value::RevertReview(Box::new(self.prepare_edit_revert(&session, *selection)?))
+            }
+            Query::RevertCurrent { cutoff } => {
+                self.revert_current(&session, cutoff)?;
+                Value::RevertCurrent
+            }
             Query::ValidateHumanReview {
                 review,
                 worker_session,
@@ -639,6 +669,13 @@ impl Application for LiveApplication<'_> {
             .context("Application project root unavailable")?
             .to_path_buf();
         match command {
+            Command::KeepEdits { selection, .. } => Ok(Submission::EditsKept {
+                count: crate::edit_review::keep(&root, self.store, &session, &selection)?,
+            }),
+            Command::ConfirmRevert { review } => {
+                self.confirm_edit_revert(&root, &session, *review)?;
+                Ok(Submission::EditsReverted)
+            }
             Command::AskManager {
                 text,
                 parent,
@@ -891,3 +928,7 @@ pub use inspectors::*;
 #[path = "application_restart.rs"]
 mod restart;
 pub use restart::{RestartDelivery, RestartReview};
+
+#[path = "application_edits.rs"]
+mod edits;
+pub use edits::RevertReview;

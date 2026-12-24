@@ -1,4 +1,5 @@
 use super::*;
+use crate::restore::RestorePlan;
 use std::fs;
 fn key(app: &mut App, root: &Path, store: &Store, code: KeyCode) {
     assert!(!app
@@ -399,7 +400,7 @@ fn keep_is_persistent_revision_review_without_source_git_or_permission_changes()
     key(&mut app, root.path(), &store, KeyCode::Char('3'));
     assert!(!app.edits.overview);
     let before = store.history(&session).unwrap();
-    app.keep_edits(root.path(), &store, false);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), false);
     assert!(app.diagnostic.is_none(), "{:?}", app.diagnostic);
     assert!(app.edits.files[0].kept);
     assert_eq!(
@@ -430,7 +431,7 @@ fn keep_is_persistent_revision_review_without_source_git_or_permission_changes()
     );
     reopened.refresh(&store).unwrap();
     assert!(!reopened.edits.files[0].kept);
-    reopened.keep_edits(root.path(), &store, false);
+    reopened.keep_edits(&crate::application::LiveApplication::new(&store), false);
     assert!(reopened.edits.files[0].kept);
     key(&mut reopened, root.path(), &store, KeyCode::Char('u'));
     key(&mut reopened, root.path(), &store, KeyCode::Char('y'));
@@ -456,7 +457,7 @@ fn keep_all_is_not_partial_and_keep_file_does_not_check_unrelated_drift() {
     key(&mut app, root.path(), &store, KeyCode::Char('3'));
     assert!(app.edits.overview);
     fs::write(root.path().join("b.txt"), "manual work").unwrap();
-    app.keep_edits(root.path(), &store, true);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), true);
     assert!(app.diagnostic.as_ref().unwrap().contains("differs"));
     assert!(!store
         .history(&session)
@@ -464,7 +465,7 @@ fn keep_all_is_not_partial_and_keep_file_does_not_check_unrelated_drift() {
         .iter()
         .any(|e| e.2 == "edits.kept"));
     app.clear_diagnostic();
-    app.keep_edits(root.path(), &store, false);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), false);
     assert!(app.edits.files[0].kept);
     assert!(!app.edits.files[1].kept);
     assert_eq!(
@@ -473,7 +474,7 @@ fn keep_all_is_not_partial_and_keep_file_does_not_check_unrelated_drift() {
     );
     // A manual return to the pre-edit baseline is drift, not acceptance of the candidate.
     fs::write(root.path().join("a.txt"), "original a").unwrap();
-    app.keep_edits(root.path(), &store, false);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), false);
     assert!(app.diagnostic.as_ref().unwrap().contains("differs"));
     assert_eq!(
         store
@@ -498,12 +499,12 @@ fn keep_scope_and_revision_checks_reject_gaps_live_owners_and_stale_views() {
     );
     key(&mut app, root.path(), &store, KeyCode::Char('3'));
     let lock = store.native_write_lock().unwrap();
-    app.keep_edits(root.path(), &store, true);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), true);
     assert!(app.diagnostic.is_some());
     drop(lock);
     app.clear_diagnostic();
     let owner = store.claim_execution(&session.id, None).unwrap();
-    app.keep_edits(root.path(), &store, true);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), true);
     assert!(app.diagnostic.is_some());
     store.finish_execution(&session.id, &owner, None).unwrap();
     drop(owner);
@@ -513,11 +514,11 @@ fn keep_scope_and_revision_checks_reject_gaps_live_owners_and_stale_views() {
     store
         .event(&session, None, "user.note", "new history")
         .unwrap();
-    app.keep_edits(root.path(), &store, true);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), true);
     assert!(app.diagnostic.as_ref().unwrap().contains("changed"));
     app.clear_diagnostic();
     app.refresh(&store).unwrap();
-    app.keep_edits(root.path(), &store, true);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), true);
     assert!(app.edits.files[0].kept);
     let cutoff = store.history(&session).unwrap().last().unwrap().0;
     session = store.session(&session.id).unwrap();
@@ -534,7 +535,7 @@ fn keep_scope_and_revision_checks_reject_gaps_live_owners_and_stale_views() {
     );
     app.refresh(&store).unwrap();
     assert!(app.edits.files[0].gap);
-    app.keep_edits(root.path(), &store, true);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), true);
     assert!(app.diagnostic.as_ref().unwrap().contains("History gap"));
     assert_eq!(
         store
@@ -616,7 +617,7 @@ fn keep_rechecks_snapshot_bodies_even_when_the_event_revision_did_not_change() {
             [&session.id],
         )
         .unwrap();
-    app.keep_edits(root.path(), &store, false);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), false);
     assert!(app.diagnostic.is_some());
     assert!(app.edits.error.is_some());
     assert!(!store

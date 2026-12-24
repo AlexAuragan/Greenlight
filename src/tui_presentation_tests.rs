@@ -785,7 +785,7 @@ fn edits_review_renders_all_file_keep_and_guarded_revert_states() {
     app.shell.project = "bar-project".into();
     app.refresh(&store).unwrap();
     app.switch_view(View::Edits);
-    app.refresh_edits(&store);
+    app.refresh_edits(&crate::application::LiveApplication::new(&store));
     for (w, h) in [(80, 24), (120, 36), (40, 14)] {
         let output = text(&screen(&mut app, w, h, "edits-all"));
         assert!(output.contains("All files"));
@@ -810,10 +810,10 @@ fn edits_review_renders_all_file_keep_and_guarded_revert_states() {
         }
     }
     app.viewport = (80, 24);
-    app.keep_edits(root.path(), &store, false);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), false);
     assert!(app.edits.files[0].kept);
     screen(&mut app, 80, 24, "edits-kept");
-    app.prepare_revert(root.path(), &store, false);
+    app.prepare_revert(&crate::application::LiveApplication::new(&store), false);
     assert!(app.edits.pending.is_some());
     for (w, h) in [(80, 24), (40, 20)] {
         let output = text(&screen(&mut app, w, h, "edits-revert"));
@@ -829,13 +829,13 @@ fn edits_review_renders_all_file_keep_and_guarded_revert_states() {
     app.edits.pending = None;
     app.viewport = (80, 24);
     std::fs::write(root.path().join("bar.py"), "manual adjustment\n").unwrap();
-    app.keep_edits(root.path(), &store, false);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), false);
     let output = text(&screen(&mut app, 80, 24, "edits-drift"));
     assert!(output.contains("Needs attention"));
     assert!(app.diagnostic.as_ref().unwrap().contains("differs"));
     app.clear_diagnostic();
     app.edits.overview = true;
-    app.keep_edits(root.path(), &store, true);
+    app.keep_edits(&crate::application::LiveApplication::new(&store), true);
     assert_eq!(
         store
             .history(&session)

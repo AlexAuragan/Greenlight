@@ -1,6 +1,7 @@
 //! Branch-visible native edit review and guarded, explicit workspace-only undo.
 use super::*;
-use crate::edit_review::{File, Review, Revision};
+use crate::application::{Application, Command, Query, RevertReview, Submission, Target, Value};
+use crate::edit_review::{File, Selection};
 
 impl File {
     pub fn label(&self) -> &str {
@@ -18,11 +19,8 @@ impl File {
     }
 }
 pub(super) struct Pending {
-    plan: RestorePlan,
+    review: RevertReview,
     pub preview: String,
-    session: String,
-    branch: String,
-    cutoff: Option<i64>,
 }
 #[derive(Default)]
 pub(super) struct Edits {
@@ -100,6 +98,33 @@ impl Edits {
         self.error = None;
         self.select(0);
         Ok(())
+    }
+    fn capture(&self, session: &Session, all: bool) -> Result<Selection> {
+        let generation = self
+            .generation
+            .as_ref()
+            .context("Recorded edits unavailable; refresh first")?;
+        if generation.0 != session.id || generation.1 != session.active_branch {
+            bail!("Selected session changed; refresh recorded edits");
+        }
+        let files = if all {
+            self.files
+                .iter()
+                .filter(|file| file.changed() || file.gap)
+                .cloned()
+                .collect()
+        } else {
+            vec![self
+                .files
+                .get(self.index)
+                .context("No file selected")?
+                .clone()]
+        };
+        Ok(Selection {
+            cutoff: generation.2,
+            files,
+            all,
+        })
     }
     pub fn cycle(&mut self, reverse: bool) {
         let mut views = Vec::new();
@@ -205,114 +230,48 @@ impl App {
             count
         );
     }
-    pub(super) fn keep_edits(&mut self, root: &Path, store: &Store, all: bool) {
+    pub(super) fn keep_edits(&mut self, application: &dyn Application, all: bool) {
         let result = (|| -> Result<usize> {
             if self.runner.is_some() || self.edits.pending.is_some() {
-                bail!("Stop the worker and close any revert preview before recording Keep.");
+                bail!("Stop the worker and close any revert preview before recording Keep");
             }
-            let selected = self.session().context("No session selected")?;
-            let session = store.session(&selected.id)?;
-            let _owner = store.lock_idle_session(&session.id)?;
-            let _writes = store.native_write_lock()?;
-            store.ensure_no_pending_writes()?;
-            let history = store.history(&session)?;
-            if self.edits.generation.as_ref()
-                != Some(&(
-                    session.id.clone(),
-                    session.active_branch.clone(),
-                    history.last().map(|e| e.0),
-                ))
-            {
-                bail!("Session, branch or recorded revision changed; review the refreshed edits first.");
-            }
-            let mut recorded = Edits::default();
-            recorded.load(&crate::application::LiveApplication::new(store), &session)?;
-            if recorded.generation != self.edits.generation {
-                bail!("Recorded revisions changed during Keep; refresh and review again.");
-            }
-            let files = if all {
-                self.edits
-                    .files
-                    .iter()
-                    .filter(|f| f.changed() || f.gap)
-                    .collect::<Vec<_>>()
-            } else {
-                vec![self
-                    .edits
-                    .files
-                    .get(self.edits.index)
-                    .context("No file selected")?]
+            let session = self.session().context("No session selected")?;
+            let selection = self.edits.capture(session, all)?;
+            let Submission::EditsKept { count } = application.submit(Command::KeepEdits {
+                target: Target::from(session),
+                selection: Box::new(selection),
+            })?
+            else {
+                bail!("Unexpected Keep outcome; inspect recorded state");
             };
-            if files.is_empty() {
-                bail!("No changed recorded files to Keep.");
-            }
-            for file in &files {
-                if !recorded.files.iter().any(|f| {
-                    f.path == file.path
-                        && f.revision == file.revision
-                        && f.before == file.before
-                        && f.after == file.after
-                        && f.gap == file.gap
-                }) {
-                    bail!(
-                        "Recorded snapshots changed while reviewing {}; refresh and review again.",
-                        file.path
-                    );
-                }
-                if file.gap {
-                    bail!("History gap for {}; Keep is unavailable.", file.path);
-                }
-                if !file.changed() {
-                    bail!("{} has no net recorded change to Keep.", file.path);
-                }
-                let path = crate::restore::checked_path(root, &file.path)?;
-                let actual = match std::fs::read_to_string(path) {
-                    Ok(s) => Some(s),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                    Err(e) => return Err(e.into()),
-                };
-                if actual != file.after {
-                    bail!("{} differs from its latest recorded snapshot; preserve manual/shell changes before reviewing again.",file.path);
-                }
-            }
-            let review = Review {
-                session: session.id.clone(),
-                branch: session.active_branch.clone(),
-                files: files
-                    .iter()
-                    .map(|f| Revision {
-                        path: f.path.clone(),
-                        event: f.revision,
-                    })
-                    .collect(),
-            };
-            store.event(
-                &session,
-                None,
-                "edits.kept",
-                &serde_json::to_string(&review)?,
-            )?;
-            Ok(files.len())
+            Ok(count)
         })();
         match result {
-            Ok(count)=>self.notice=format!("Kept {count} recorded file revision(s). Review saved; no files, permissions or Git state changed."),
-            Err(error)=>self.raise_diagnostic(format!("Keep unavailable; no review saved: {error:#}")),
+            Ok(count) => self.notice = format!("Kept {count} recorded file revision(s). Review saved; no files, permissions or Git state changed."),
+            Err(error) => self.raise_diagnostic(format!("Keep unavailable; no review saved: {error:#}")),
         }
         self.edits.reload = true;
-        self.refresh_edits(store);
+        self.refresh_edits(application);
     }
-    pub(super) fn refresh_revert(&mut self, store: &Store) {
-        let Some(p) = self.edits.pending.as_ref() else {
+    pub(super) fn refresh_revert(&mut self, application: &dyn Application) {
+        let Some(pending) = self.edits.pending.as_ref() else {
             return;
         };
         let result = (|| -> Result<()> {
-            let s = store.session(&p.session)?;
-            if self.session().map(|s| s.id.as_str()) != Some(p.session.as_str())
-                || s.active_branch != p.branch
-                || store.history(&s)?.last().map(|e| e.0) != p.cutoff
-            {
-                bail!("Session, branch or history changed since preview. Prepare a fresh preview.");
+            if self.session().map(Target::from).as_ref() != Some(&pending.review.target) {
+                bail!("Selected session changed; prepare a fresh preview");
             }
+            let (_, Value::RevertCurrent) = application
+                .query(
+                    &pending.review.target,
+                    Query::RevertCurrent {
+                        cutoff: pending.review.selection.cutoff,
+                    },
+                )?
+                .unpack(&pending.review.target)?
+            else {
+                bail!("Unexpected revert freshness response");
+            };
             Ok(())
         })();
         if let Err(error) = result {
@@ -322,79 +281,60 @@ impl App {
             ));
         }
     }
-    pub(super) fn refresh_edits(&mut self, store: &Store) {
+    pub(super) fn refresh_edits(&mut self, application: &dyn Application) {
         let Some(session) = self.session().cloned() else {
             self.edits = Edits::default();
             return;
         };
-        if let Err(error) = self
-            .edits
-            .load(&crate::application::LiveApplication::new(store), &session)
-        {
+        if let Err(error) = self.edits.load(application, &session) {
             self.edits.files.clear();
             self.edits.text.clear();
             self.edits.error = Some(format!("Recorded edits unavailable: {error:#}"));
         }
     }
-    pub(super) fn prepare_revert(&mut self, root: &Path, store: &Store, all: bool) {
+    pub(super) fn prepare_revert(&mut self, application: &dyn Application, all: bool) {
         if self.runner.is_some() {
             self.raise_diagnostic("Stop the active worker before reverting files.".into());
             return;
         }
         let result = (|| -> Result<Pending> {
-            let selected = self.session().context("No session selected")?;
-            let session = store.session(&selected.id)?;
-            let _lock = store.lock_idle_session(&session.id)?;
-            let history = store.history(&session)?;
-            if self.edits.generation.as_ref()
-                != Some(&(
-                    session.id.clone(),
-                    session.active_branch.clone(),
-                    history.last().map(|e| e.0),
-                ))
-            {
-                bail!(
-                    "Session, branch or history changed; refresh Edits before preparing a revert."
-                );
-            }
-            let event = history
-                .iter()
-                .find(|e| e.2 == "session.started")
-                .context("Initial session checkpoint unavailable; cannot safely revert")?
-                .0;
-            let selection = if all {
-                None
-            } else {
-                Some(vec![self
-                    .edits
-                    .files
-                    .get(self.edits.index)
-                    .context("No file selected")?
-                    .path
-                    .clone()])
+            let session = self.session().context("No session selected")?;
+            let target = Target::from(session);
+            let selection = self.edits.capture(session, all)?;
+            let (_, Value::RevertReview(review)) = application
+                .query(
+                    &target,
+                    Query::RevertPreview {
+                        selection: Box::new(selection),
+                    },
+                )?
+                .unpack(&target)?
+            else {
+                bail!("Unexpected revert preview response");
             };
-            let plan =
-                RestorePlan::prepare_paths(root, store, &session, event, selection.as_deref())?;
-            if plan.is_empty() {
-                bail!("Selected recorded edits are already reverted; no files need changing.");
+            if review.target != target {
+                bail!("Revert review scope changed; refresh without retargeting");
             }
-            let label = if all {
+            let label = if review.selection.all {
                 "ALL recorded session edits".to_owned()
             } else {
-                selection.as_ref().unwrap()[0].clone()
+                review
+                    .selection
+                    .files
+                    .first()
+                    .context("No selected file in revert review")?
+                    .path
+                    .clone()
             };
-            let reverse = plan.preview_text();
-            let reverse = reverse
+            let reverse = review
+                .reverse
                 .split_once('\n')
                 .map(|(_, body)| body)
-                .unwrap_or(&reverse);
-            let preview=format!("Revert {label}\nProposed reverse diff · not applied yet\nRestore first recorded pre-edit contents.\nWorkspace only; history/artifacts retained. No fork or automatic resume.\n{}\n\nTechnical scope\nSession: {}\nBranch: {}\ny confirms · n/Esc cancels · Enter does nothing",reverse,session.id,session.active_branch);
+                .unwrap_or(&review.reverse);
+            let preview = format!("Revert {label}\nProposed reverse diff · not applied yet\nRestore first recorded pre-edit contents.\nWorkspace only; history/artifacts retained. No fork or automatic resume.\n{}\n\nTechnical scope\nSession: {}\nBranch: {}\ny confirms · n/Esc cancels · Enter does nothing", reverse, target.session, target.branch);
             Ok(Pending {
-                plan,
+                review: *review,
                 preview,
-                session: session.id,
-                branch: session.active_branch,
-                cutoff: history.last().map(|e| e.0),
             })
         })();
         match result {
@@ -408,25 +348,32 @@ impl App {
             Err(error) => self.raise_diagnostic(format!("Revert unavailable: {error:#}")),
         }
     }
-    pub(super) fn confirm_revert(&mut self, root: &Path, store: &Store) {
+    pub(super) fn confirm_revert(&mut self, application: &dyn Application) {
         let Some(pending) = self.edits.pending.take() else {
             return;
         };
         let result = (|| -> Result<()> {
-            let session = store.session(&pending.session)?;
-            if self.session().map(|s| s.id.as_str()) != Some(&pending.session)
-                || session.active_branch != pending.branch
-                || store.history(&session)?.last().map(|e| e.0) != pending.cutoff
-            {
-                bail!("Session/history changed since preview; review a fresh preview.");
+            if self.session().map(Target::from).as_ref() != Some(&pending.review.target) {
+                bail!("Selected session changed; prepare a fresh preview");
             }
-            pending.plan.apply_silent(root, store, &session)
+            let Submission::EditsReverted = application.submit(Command::ConfirmRevert {
+                review: Box::new(pending.review),
+            })?
+            else {
+                bail!("Unexpected revert outcome; inspect workspace/history before retrying");
+            };
+            Ok(())
         })();
-        match result {Ok(())=>self.notice="Recorded edits reverted. History retained; rerun checks against the restored files.".into(),Err(error)=>self.raise_diagnostic(format!("Revert failed: {error:#}. Inspect workspace/history before retrying."))}
+        match result {
+            Ok(()) => self.notice = "Recorded edits reverted. History retained; rerun checks against the restored files.".into(),
+            Err(error) => self.raise_diagnostic(format!("Revert failed: {error:#}. Inspect workspace/history before retrying.")),
+        }
         self.detail_scroll = 0;
-        self.refresh_edits(store);
+        self.edits.reload = true;
+        self.refresh_edits(application);
     }
 }
+
 pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     if let Some(pending) = &app.edits.pending {
         reader::draw_diff_document(
@@ -737,5 +684,95 @@ mod application_inspection_tests {
         assert_eq!(edits.files[edits.index].path, "z.py");
         assert!(fake.commands.borrow().is_empty());
         assert!(fake.workers.borrow().is_empty());
+    }
+    #[test]
+    fn fake_edit_decisions_preserve_captured_selection_and_keep_revert_failure_visible() {
+        use crate::application::{fixture::FakeApplication, Snapshot};
+        let session = Session {
+            id: "session".into(),
+            active_branch: "branch".into(),
+            workflow: "demo".into(),
+            goal: "Goal".into(),
+            current_step: "work".into(),
+            status: "ready".into(),
+        };
+        let target = Target::from(&session);
+        let file = File {
+            path: "a.txt".into(),
+            before: Some("before".into()),
+            after: Some("after".into()),
+            gap: false,
+            writes: 1,
+            revision: 10,
+            kept: false,
+        };
+        let fake = FakeApplication::default();
+        let mut app = App::new(Some(&session.id));
+        app.sessions = vec![session.clone()];
+        app.edits.generation = Some((session.id.clone(), session.active_branch.clone(), Some(10)));
+        app.edits.files = vec![file.clone()];
+        let selection = app.edits.capture(&session, false).unwrap();
+        let review = RevertReview {
+            target: target.clone(),
+            selection: selection.clone(),
+            checkpoint: 1,
+            stamp: "exact-stamp".into(),
+            reverse: "Preview\n-a before\n+a after".into(),
+        };
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: target.clone(),
+            revision: (0, 10),
+            value: Value::RevertReview(Box::new(review.clone())),
+        }));
+        app.prepare_revert(&fake, false);
+        assert_eq!(app.edits.pending.as_ref().unwrap().review, review);
+        assert!(fake.commands.borrow().is_empty());
+        fake.responses
+            .borrow_mut()
+            .push_back(Err("history changed".into()));
+        app.refresh_revert(&fake);
+        assert!(app.edits.pending.is_none());
+        assert!(fake.commands.borrow().is_empty());
+        app.clear_diagnostic();
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: target.clone(),
+            revision: (0, 10),
+            value: Value::RevertReview(Box::new(review.clone())),
+        }));
+        app.prepare_revert(&fake, false);
+        fake.outcomes.borrow_mut().push_back(Err(
+            "Restore failed after 1 file changed; partial restore".into(),
+        ));
+        fake.responses
+            .borrow_mut()
+            .push_back(Err("journal unavailable".into()));
+        app.confirm_revert(&fake);
+        assert!(
+            matches!(fake.commands.borrow().last().unwrap(), Command::ConfirmRevert { review: captured } if captured.as_ref() == &review)
+        );
+        assert!(app.edits.pending.is_none());
+        assert!(app.diagnostic.as_ref().unwrap().contains("partial restore"));
+        assert!(app
+            .edits
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("journal unavailable"));
+        app.clear_diagnostic();
+        app.edits.files = vec![file.clone()];
+        fake.responses.borrow_mut().push_back(Ok(Snapshot {
+            target: target.clone(),
+            revision: (0, 11),
+            value: Value::NativeEdits(crate::edit_review::Snapshot {
+                cutoff: Some(11),
+                files: vec![File { kept: true, ..file }],
+            }),
+        }));
+        app.keep_edits(&fake, false);
+        assert!(
+            matches!(fake.commands.borrow().last().unwrap(), Command::KeepEdits { target: captured, selection: files } if captured == &target && files.as_ref() == &selection)
+        );
+        assert!(app.edits.files[0].kept);
+        assert!(app.notice.contains("Review saved"));
     }
 }
