@@ -463,7 +463,7 @@ async fn child_command_stop_expires_only_selected_permission_without_recording_e
     assert_eq!(paused.status, "blocked");
     let snap = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
     assert!(snap.jobs()[0].agent.as_ref().unwrap().command.is_none());
-    assert_eq!(snap.states[0], "Stopped locally · unfinished");
+    assert_eq!(snap.states[0].to_string(), "Stopped locally · unfinished");
     assert!(snap.jobs()[1].report.is_some());
     let started: Vec<_> = engine
         .store

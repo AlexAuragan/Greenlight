@@ -62,65 +62,6 @@ pub(super) fn transcript(
     };
     Ok(text)
 }
-impl ReviewerInspection {
-    pub fn display(&self, selected: usize, report: bool) -> String {
-        if report {
-            let text = self
-                .jobs()
-                .get(selected)
-                .map(|job| job.detail.clone())
-                .unwrap_or_default();
-            return if self.current {
-                text
-            } else {
-                text.replace(
-                    "Saved group · retry requires idle ownership and unchanged context",
-                    "Retained group · read-only; reviewer retry unavailable",
-                )
-                .replace(
-                    "[r] Reply to this child · literal text, not tool permission.",
-                    "Historical question · read-only",
-                )
-                .replace(
-                    "[t] Continue selected child when the active worker stops; a reply is saved.",
-                    "Historical question · read-only",
-                )
-            };
-        }
-        let mut out = format!(
-            "Reviewers · {}\n{}\nReports are model-authored advice, not verification.\n\n",
-            self.checkpoint.step,
-            if self.current {
-                "Saved group · retry requires idle ownership and unchanged context"
-            } else {
-                "Retained group · read-only; reviewer retry unavailable"
-            }
-        );
-        for (index, job) in self.jobs().iter().enumerate() {
-            out.push_str(&format!(
-                "{} {} · {}\n    {} · {}{}\n",
-                if selected == index { "›" } else { " " },
-                job.id,
-                self.states[index],
-                job.model,
-                job.output,
-                job.agent
-                    .as_ref()
-                    .and_then(|agent| agent.stage.as_ref())
-                    .map(|source| format!(" · step {}", source))
-                    .unwrap_or_default()
-            ));
-            if let Some(error) = &self.errors[index] {
-                out.push_str(&format!(
-                    "    {}\n",
-                    error.chars().take(240).collect::<String>()
-                ));
-            }
-        }
-        out.push_str("\nArrows select · Enter reads a retained report · Refresh updates this snapshot.\nRetry selected runs one unfinished reviewer; earlier reports remain saved.\nStop active execution before retrying. No report is applied as code.\n");
-        out
-    }
-}
 
 impl App {
     pub(super) fn stop_inspected_reviewer(&mut self, application: &dyn Application) {
@@ -228,7 +169,10 @@ mod tests {
                 attempt: Some("attempt".into()),
             },
             captured_through: 42,
-            states: vec!["Waiting for your reply".into()],
+            states: vec![crate::reviewer_state::ReviewerState {
+                status: crate::reviewer_state::ReviewerStatus::WaitingReply,
+                queued_guidance: 0,
+            }],
             errors: vec![None],
             current: true,
             idle: true,
@@ -239,7 +183,7 @@ mod tests {
                 model: "fixture-model".into(),
                 output: "report.md".into(),
                 report: None,
-                detail: "Captured question details".into(),
+                details: Default::default(),
                 agent: Some(InspectorAgent {
                     writer: false,
                     workspace: None,

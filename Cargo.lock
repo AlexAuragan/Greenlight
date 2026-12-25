@@ -896,6 +896,7 @@ dependencies = [
  "sha2 0.10.9",
  "shlex",
  "sse-stream",
+ "syn 2.0.119",
  "tempfile",
  "tiktoken-rs",
  "tokio",

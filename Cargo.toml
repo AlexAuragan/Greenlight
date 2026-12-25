@@ -40,3 +40,6 @@ tokio-util = { version = "0.7", features = ["rt"] }
 [dev-dependencies]
 # Already in the locked reqwest dependency graph; deterministic loopback TLS tests.
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["ring", "tls12"] }
+
+# Parse architecture checks as Rust syntax, including cfg(test) item boundaries.
+syn = { version = "=2.0.119", features = ["full", "visit"] }

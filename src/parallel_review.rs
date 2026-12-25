@@ -1292,7 +1292,7 @@ impl Engine {
 pub struct Snapshot {
     pub captured_through: i64,
     pub checkpoint: crate::continuation::Checkpoint,
-    pub states: Vec<String>,
+    pub states: Vec<crate::reviewer_state::ReviewerState>,
     pub errors: Vec<Option<String>>,
     pub current: bool,
     pub idle: bool,
@@ -1317,163 +1317,8 @@ impl Snapshot {
             _ => &[],
         }
     }
-    pub fn display(&self, selected: usize, report: bool) -> String {
-        let mut out = format!(
-            "Reviewers · {}\n{}\nReports are model-authored advice, not verification.\n\n",
-            self.checkpoint.step,
-            if self.current {
-                "Saved group · retry requires idle ownership and unchanged context"
-            } else {
-                "Retained group · read-only; reviewer retry unavailable"
-            }
-        );
-        if report {
-            if let Some(job) = self.jobs().get(selected) {
-                if let Some(state) = &job.agent {
-                    out.push_str(match state.kind() {
-                        crate::child_agent::StageKind::Agent if state.writer => "Current profile: private copy read/write proposals; no live imports\n\n",
-                        crate::child_agent::StageKind::Agent => "Current profile: native project read only\n\n",
-                        crate::child_agent::StageKind::ToolFreeAgent => "Current profile: no tools · supplied evidence and user replies only\n\n",
-                        crate::child_agent::StageKind::Command => "Current profile: declared sandbox command · no model tools\n\n",
-                        crate::child_agent::StageKind::Review => "Current profile: independent frozen reviewers · no tools\n\n",
-                        crate::child_agent::StageKind::Human => "Current profile: human gate · no model request or tools\n\n",
-                    });
-                }
-                if let Some(command) = job.agent.as_ref().and_then(|state| {
-                    state
-                        .source
-                        .as_ref()?
-                        .steps
-                        .get(state.completed.len())?
-                        .command
-                        .as_ref()
-                }) {
-                    out.push_str(&format!("Declared command: {command}\n\n"));
-                }
-                if let Some(group) = job.agent.as_ref().and_then(|state| state.review.as_ref()) {
-                    out.push_str(&format!(
-                        "Review group: {} of {} reports saved\n",
-                        group
-                            .members
-                            .iter()
-                            .filter(|member| member.report.is_some())
-                            .count(),
-                        group.members.len()
-                    ));
-                    for member in &group.members {
-                        out.push_str(&format!(
-                            "  {} · {} · model {}\n",
-                            member.id,
-                            if member.report.is_some() {
-                                "Report retained"
-                            } else if member.error.is_some() {
-                                "Paused"
-                            } else {
-                                "Prepared"
-                            },
-                            member.model
-                        ));
-                    }
-                    out.push_str(
-                        "[v] Child conversation shows every prepared request and saved report.\n\n",
-                    );
-                }
-                if let Some(run) = job.agent.as_ref().and_then(|state| state.command.as_ref()) {
-                    if let Some(result) = &run.result {
-                        out.push_str(&format!(
-                            "Confirmed command exit: {}\n{}\n\n",
-                            result.exit_code, result.output
-                        ));
-                    } else {
-                        out.push_str("Command outcome uncertain. Replay is refused; inspect recorded evidence and sandbox recovery, then start a fresh attempt after resolving uncertainty.\n\n");
-                    }
-                }
-                if let Some(definition) = job.agent.as_ref().and_then(|state| {
-                    state
-                        .source
-                        .as_ref()?
-                        .steps
-                        .get(state.completed.len())?
-                        .definition
-                        .as_ref()
-                }) {
-                    out.push_str(&format!(
-                        "Nested definition: {} / {} · local output {}\n\n",
-                        definition.workflow, definition.step, definition.output
-                    ));
-                }
-                if let Some(source) = job.agent.as_ref().and_then(|state| state.source.as_ref()) {
-                    out.push_str(&format!(
-                        "Definition: {} · step {} · {} → {}\n\n",
-                        source.workflow, source.step, source.output, job.output
-                    ));
-                }
-                if let Some(state) = job.agent.as_ref().filter(|state| {
-                    state
-                        .source
-                        .as_ref()
-                        .is_some_and(|source| !source.steps.is_empty())
-                }) {
-                    out.push_str(&format!(
-                        "Child progress: {} of {} steps completed\n\n",
-                        state.completed.len() + usize::from(job.report.is_some()),
-                        state.source.as_ref().unwrap().steps.len()
-                    ));
-                }
-                if let Some(question) = job.agent.as_ref().and_then(|state| state.question.as_ref())
-                {
-                    let action = if !self.current {
-                        "Historical question · read-only"
-                    } else if self.states[selected].starts_with("Reply saved") {
-                        "[t] Continue selected child when the active worker stops; a reply is saved."
-                    } else {
-                        "[r] Reply to this child · literal text, not tool permission."
-                    };
-                    out.push_str(&format!(
-                        "{} · {}\n\n{}\n\nQuestion ID: {}\n{action}\n",
-                        job.id, self.states[selected], question.text, question.id
-                    ));
-                    return out;
-                }
-                out.push_str(&format!(
-                    "{} · {}\nModel: {}\nOutput: {}\n\n{}",
-                    job.id,
-                    self.states[selected],
-                    job.model,
-                    job.output,
-                    job.report
-                        .as_deref()
-                        .or(self.errors[selected].as_deref())
-                        .unwrap_or("No retained report yet.")
-                ));
-            }
-        } else {
-            for (i, job) in self.jobs().iter().enumerate() {
-                out.push_str(&format!(
-                    "{} {} · {}\n    {} · {}{}\n",
-                    if selected == i { "›" } else { " " },
-                    job.id,
-                    self.states[i],
-                    job.model,
-                    job.output,
-                    job.agent
-                        .as_ref()
-                        .and_then(|state| state.source.as_ref())
-                        .map(|source| format!(" · step {}", source.step))
-                        .unwrap_or_default()
-                ));
-                if let Some(error) = &self.errors[i] {
-                    out.push_str(&format!(
-                        "    {}\n",
-                        error.chars().take(240).collect::<String>()
-                    ));
-                }
-            }
-            out.push_str("\nArrows select · Enter reads a retained report · Refresh updates this snapshot.\nRetry selected runs one unfinished reviewer; earlier reports remain saved.\nStop active execution before retrying. No report is applied as code.\n");
-        }
-        out
-    }
 }
+
 impl crate::store::Store {
     pub fn request_reviewer_stop(
         &self,
@@ -1642,7 +1487,7 @@ impl crate::store::Store {
                         .map(|v| (e.2.as_str(), v))
                 });
             let state = if job.report.is_some() {
-                "Report retained"
+                crate::reviewer_state::ReviewerStatus::ReportRetained
             } else if job
                 .agent
                 .as_ref()
@@ -1659,9 +1504,9 @@ impl crate::store::Store {
                         )?
                         .is_some()
                 {
-                    "Reply saved · continue child"
+                    crate::reviewer_state::ReviewerStatus::ReplySaved
                 } else {
-                    "Waiting for your reply"
+                    crate::reviewer_state::ReviewerStatus::WaitingReply
                 }
             } else if !live
                 && current
@@ -1680,37 +1525,45 @@ impl crate::store::Store {
                     .result
                     .as_ref()
                 {
-                    None => "Command outcome uncertain · replay refused",
+                    None => crate::reviewer_state::ReviewerStatus::CommandUncertain,
                     Some(result) if result.exit_code == 0 => {
-                        "Command result saved · continue child"
+                        crate::reviewer_state::ReviewerStatus::CommandSaved
                     }
-                    Some(_) => "Command failed · continue to retry",
+                    Some(_) => crate::reviewer_state::ReviewerStatus::CommandFailed,
                 }
             } else {
                 match event.as_ref().map(|(kind, _)| *kind) {
                     Some("parallel.review-paused")
                         if event.as_ref().is_some_and(|(_, v)| v["cancelled"] == true) =>
                     {
-                        "Stopped locally · unfinished"
+                        crate::reviewer_state::ReviewerStatus::Stopped
                     }
-                    Some("parallel.review-paused") => "Paused",
+                    Some("parallel.review-paused") => crate::reviewer_state::ReviewerStatus::Paused,
                     Some("parallel.review-cancel-requested") if live && current => {
-                        "Stopping · completion/billing uncertain"
+                        crate::reviewer_state::ReviewerStatus::Stopping
                     }
                     Some("parallel.review-cancel-requested") => {
-                        "Unfinished · remote billing may be uncertain"
+                        crate::reviewer_state::ReviewerStatus::UnfinishedBilling
                     }
                     Some("parallel.child-gate-requested") if live && current => {
-                        "Waiting for human decision"
+                        crate::reviewer_state::ReviewerStatus::WaitingHuman
                     }
-                    Some("parallel.child-gate-requested") => "Human decision unfinished",
-                    Some("parallel.child-step-completed") if live && current => "Running",
-                    Some("parallel.child-step-completed") => "Unfinished",
-                    Some("parallel.review-started") if live && current => "Running",
+                    Some("parallel.child-gate-requested") => {
+                        crate::reviewer_state::ReviewerStatus::HumanUnfinished
+                    }
+                    Some("parallel.child-step-completed") if live && current => {
+                        crate::reviewer_state::ReviewerStatus::Running
+                    }
+                    Some("parallel.child-step-completed") => {
+                        crate::reviewer_state::ReviewerStatus::Unfinished
+                    }
+                    Some("parallel.review-started") if live && current => {
+                        crate::reviewer_state::ReviewerStatus::Running
+                    }
                     Some("parallel.review-started") => {
-                        "Unfinished · remote billing may be uncertain"
+                        crate::reviewer_state::ReviewerStatus::UnfinishedBilling
                     }
-                    _ => "Queued",
+                    _ => crate::reviewer_state::ReviewerStatus::Queued,
                 }
             };
             stoppable.push(
@@ -1741,10 +1594,9 @@ impl crate::store::Store {
                     &job.id,
                 )?
                 .len();
-            states.push(if queued > 0 {
-                format!("{state} · {queued} guidance queued")
-            } else {
-                state.into()
+            states.push(crate::reviewer_state::ReviewerState {
+                status: state,
+                queued_guidance: queued,
             });
             errors.push(if job.report.is_some() {
                 None

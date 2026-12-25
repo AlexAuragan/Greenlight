@@ -1,5 +1,13 @@
 # Validation
 
+## GL-038 R8 — boundary cleanup and acceptance
+
+**1016 ordinary tests pass**: 1004 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Combined fake-adapter flows exercise startup → two Inbox questions → exact focused child chat → stale-reply refusal → literal reply and returned continuation; running/provider-retry/queued-permission flows cover dismiss/reopen, request-ID replies, worker loss, late-key refusal and drafts. Actual TestBackend renders cover 48×24 and 120×32, with decision blocking at 48×18. Frozen revert previews and invalidations are also rendered. These fake flows do not open Store, consume credentials, start native workers or dispatch inference/tools.
+
+A scripted native regression queues guidance beside an unanswered question and verifies reviewer/conversation/Inbox reads retain the exact question without extra dispatch. Typed reviewer statuses replace label-string routing; structured detailed inspections and shared CLI/TUI formatting preserve scope, questions, diagnostics, command/provenance observations and existing materialization charging. Historical inspection cannot rewrite quoted UI labels inside source text. Workspace/restart/route/manager/summary formatting and bounded plain-text previewing no longer require terminal widgets in backend modules.
+
+Syntax-parsed boundary tests inspect production frontend paths/imports, backend terminal imports and shared formatters, with scanner regressions for renamed/grouped imports, local names and production code after test-only items. These checks are maintenance tripwires, not macro expansion or compiler visibility isolation. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass. Existing backend/CLI ownership, permission, recovery, scoped decisions, persistence, native edits and export regressions remain intact. [Full acceptance matrix](69-chat-first-ui-boundary.md#r8c-acceptance-matrix). **GL-038 is complete on the feature branch; merging and GL-039 remain separate.**
+
 ## GL-038 R7 — injected frontend call graph
 
 **1005 ordinary tests pass**: 999 unit and six real-CLI integrations; nineteen opt-in cases remain ignored. New Store-free initialization/render and manager-poll fixtures use the same production entry/control methods with a fake adapter and channels. They preserve missing-session refusal, backend write feedback, captured summary scope, cross-session results and literal drafts without starting workers. A CLI regression verifies TUI TTY refusal before backend storage initialization. Existing manager/cancellation, approvals, ownership, recovery, native edits, exports and editor tests now explicitly compose live adapters and retain their behavior.

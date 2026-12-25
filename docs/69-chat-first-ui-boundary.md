@@ -1,6 +1,6 @@
 # Chat-first interaction and frontend/backend separation
 
-Recorded 2026-12-12 from user feedback. This is the delivery contract for GL-038 and the product brief for GL-039, not a committed replacement layout. GL-037 was accepted and merged. Scoped backend queries and the injectable application port now cover session/history, Inbox/chat, child-message decisions, accounting and artifact/native-edit inspections on the current feature branch; complete frontend migration remains open.
+Recorded 2026-12-12 from user feedback. This is the delivery contract for GL-038 and the product brief for GL-039, not a committed replacement layout. GL-037 was accepted and merged. The complete frontend now uses one injected application port, with neutral snapshots, shared terminal-independent formatting and fake-backed interaction/render coverage. R1–R8 implementation and final validation are recorded below; GL-039 remains the later frontend replacement. Delivery sections retain their historical scope/status at the time of each slice.
 
 ## Product direction — GL-039
 
@@ -14,9 +14,9 @@ The default interaction should be one conversation with the main agent plus acti
 
 Acceptance scenario: describe a task, follow the main conversation, answer notifications, inspect the result and optionally open evidence. Ordinary work should not require knowledge of internal step IDs, agent profiles or pipeline navigation. Exact layout, main-agent authority and the mapping of inline notification replies remain design work; the current UI is a usable interim implementation.
 
-## Current separation audit — GL-038
+## Initial separation audit — GL-038
 
-There is useful separation already, but it is not complete:
+Historical baseline before R1–R8. The delivery records and acceptance matrix below describe the current implementation:
 
 | Area | Observed state | Follow-up |
 | --- | --- | --- |
@@ -188,9 +188,9 @@ The remaining scope is the following fixed checklist. These are work packages, n
 - [x] **R5 — Remaining inspections and navigation rechecks** — Migrate exact event bodies, technical/provider historical evidence, branch comparisons/latest summaries, remaining workspace-history reads and session/Inbox opening revalidation. Reads must retain exact selection and report unavailable evidence without dispatch.
 - [x] **R6 — Export and Git-checkpoint commands** — Move native patch/verification export, stored-text saving and Git-checkpoint operations behind backend commands. Clipboard/editor interaction stays in presentation; native path, size, ownership and publication guards remain authoritative.
 - [x] **R7 — Whole-frontend injection** — Inject one bound application adapter at the TUI entry point instead of constructing LiveApplication throughout handlers. Production presentation must no longer instantiate Engine, read Store or enforce execution/storage policy.
-- [ ] **R8 — Boundary cleanup and acceptance tests** — Finish shared presentation-label separation; enforce backend/presentation import direction and prohibit direct backend access in UI handlers. Run complete fake-backed interaction/render flows without SQLite, credentials, inference or real tools, alongside real-adapter/CLI policy regressions. Cover running work, multiple notifications, expiry, provider failures, stale replies/confirmations, drafts and narrow/wide layouts.
+- [x] **R8 — Boundary cleanup and acceptance tests** — Finish shared presentation-label separation; enforce backend/presentation import direction and prohibit direct backend access in UI handlers. Run complete fake-backed interaction/render flows without SQLite, credentials, inference or real tools, alongside real-adapter/CLI policy regressions. Cover running work, multiple notifications, expiry, provider failures, stale replies/confirmations, drafts and narrow/wide layouts.
 
-**Next implementation: R8 — boundary cleanup and acceptance tests.** GL-038 closes after R1–R8 pass their stated conditions and the fake-backed whole-frontend test can exercise complete UI flows without changing or duplicating backend policy. GL-039's chat redesign remains separate.
+**GL-038 / R1–R8 is complete on `feat/api-context-evaluation`, not yet merged.** All 1,016 ordinary tests, strict Clippy, formatting and actual Rust 1.89.0 all-target compilation pass. The fake-backed whole-frontend flows use the existing application contract without changing or duplicating backend policy. GL-039's chat redesign and merging remain separate.
 
 ## Boundary to establish
 
@@ -289,3 +289,36 @@ Bootstrap uses a project-bound initial-session lookup and backend project write-
 Manager polling now uses the supplied adapter and its captured session/branch/result identity. Background transport no longer carries a root path for presentation to reopen. Cancellation, cross-session results, optional summaries, literal drafts and explicit-versus-automatic delivery semantics remain unchanged. Two remaining direct reads found by the trait-only compilation pass—recorded edit diff selection and grouped-progress exact event bodies—now use scoped queries as well.
 
 Store-free bootstrap/render and manager-poll tests cover absent session lookup, write-status feedback, narrow/wide rendering, captured results, cross-session results, failure feedback and draft retention. A real CLI regression ensures noninteractive TUI refusal precedes storage initialization. Existing real lifecycle, manager, permission, recovery, editor and ownership tests remain intact. R8 remains: finish shared presentation-label separation, enforce import/boundary direction in tests and run comprehensive fake-backed interaction/render acceptance flows. No GL-039 layout redesign is included.
+
+
+## R8a delivery — neutral status and architecture tripwires
+
+Workspace markers, action/attempt labels, width-dependent steppers, context text, restart-choice labels and route/manager/summary formatting now live in `workspace_presentation`; reviewer labels and the shared CLI diagnostic formatter live in `reviewer_presentation`. These are terminal-independent formatters of existing observations. Native workspace/reviewer projection modules retain their data and state derivation. No stored checkpoint schema or scheduler changes.
+
+Reviewer status is a typed `ReviewerStatus` plus queued-guidance count, through the native snapshot and application inspectors. Question discovery/opening and reply/continue selection use the typed state; UI colors also match typed variants. A label suffix previously made `Waiting for your reply · 1 guidance queued` fail an exact text comparison, hiding the still-unanswered question or refusing navigation. A scripted native regression queues guidance for an unanswered child, then reads the same question through reviewer, conversation and Inbox queries without any additional model dispatch. Existing status wording and native authority checks are preserved.
+
+`tests/application_boundary.rs` parses Rust items and checks production frontend paths/imports for Store, Engine, live adapters, SQL and native worker factories (including renamed/grouped imports), while permitting owned DTOs and request/worker transport handles. Backend modules cannot import terminal presentation. The checks skip exact `cfg(test)` items, rather than truncating a source file at its first test block; scanner regressions cover production following a test-only block. This is an architecture tripwire, not a compiler visibility/security boundary: it does not expand arbitrary macros or establish a multi-crate capability sandbox. Main remains the composition root; shared terminal-independent document formatting is allowed.
+
+A fake-backed flow uses real UI timer/key/render methods with owned session observations and local channels: running work, two queued requests, provider retry, dismiss/reopen without a decision, exact request-ID reply, worker disconnect, rejected late input, preserved literal draft and narrow/wide rendering. The small-terminal guard is explicitly checked. It opens no Store, starts no fake/native worker, invokes no provider/tool and creates no project files.
+
+## R8b delivery — structured detailed reviewer inspection
+
+The inspector now contains owned profile, declared-command, independent-member, command-result, nested-definition, source and progress observations. It contains neither formatted detail strings nor executable checkpoint frames. One shared terminal-independent formatter renders CLI and TUI diagnostics. Historical scope selects the read-only heading/action structurally; it never replaces strings inside a saved question or report. A fake regression places the old UI action/heading strings verbatim inside a question and verifies historical inspection preserves that evidence. Existing diagnostic/report materialization charging is retained, and native source/attempt/ownership/continuation checks remain authoritative.
+
+Native route, manager and summary formatters no longer pass plain text through a Ratatui `Text` value. Bounded Unicode/control-character previewing is shared in `text_preview`; Markdown wraps the resulting plain text in terminal widgets. Existing bounds, escaping and source preservation tests still exercise the same implementation.
+
+## R8c acceptance matrix
+
+All UI cases below use the production controller/render methods and an injected fake adapter. Fixtures explicitly supply owned query values, log every query/command and use channel endpoints without starting native worker threads. Keyed repeatable fixture values supplement queued fault responses; the fake contains no SQL, scheduler, provider/tool execution or duplicate permission policy.
+
+| Acceptance condition | Fake interaction/render proof | Native adapter/CLI proof |
+| --- | --- | --- |
+| Bootstrap, missing session and unavailable project state | `injected_bootstrap_renders_without_storage_and_reports_backend_write_observations`; combined Inbox flow initializes through the same entry method | Noninteractive TUI refuses before storage initialization; project metadata/creation/recovery adapter tests |
+| Running work, queued decisions and provider failure | `injected_running_permissions_and_provider_retry_render_and_route_without_native_services`: two queued prompts, provider retry, dismiss/reopen, request-ID reply, worker disconnect and late-key refusal | Saved-provider retry and approval-router scope/expiry tests; existing provider failure/CLI trust regressions |
+| Multiple notifications and exact child conversation | `initialize_inbox_chat_stale_reply_and_scoped_continuation_use_one_fake_adapter`: startup → two questions → Inbox → Enter → focused child chat | Native question/read/Inbox scope tests; queued-guidance regression preserves an unanswered question and performs no additional dispatch |
+| Literal reply, stale refusal and explicit continuation | The combined flow rejects a stale save with draft intact, then captures the exact reply and only its returned continuation target | Native child-message persistence, sibling progress, exact attempts/questions and continuation guards |
+| Stale confirmations and failed edits | `fake_edit_decisions_preserve_captured_selection_and_keep_revert_failure_visible`: proposed preview and invalidated preview rendered at narrow/wide sizes; no command on expiry; exact captured command on explicit confirm | `application_edit_decisions_freeze_revisions_and_rebuild_only_the_reviewed_revert`, native drift/partial-restore/Keep regressions |
+| Drafts and rendering | Combined reply flow retains the main-step draft; retry/permission flow retains literal input; 48×24 and 120×32 renders, plus 48×18 decision blocking | Existing navigation/editor/Unicode/approval lifecycle tests retained |
+| Import direction and no native access in handlers | Syntax-parsed checks reject native constructors/worker factories in production UI, terminal imports in backend and storage/widgets in shared formatters; scanner fixtures cover aliases and code after test items | Main alone composes the production UI adapter; established policy tests remain the authority |
+
+This completes the intended in-process ports/adapters boundary, not a multi-crate capability sandbox or proof about generated macro expansions. Typed backend diagnostic/evidence documents and existing request-ID-bound transports are intentionally reusable across frontends. No second scheduler or HTTP service was added. GL-039 can replace the frontend while retaining these backend operations. Final locked-suite/lint/MSRV results are recorded in [validation](06-validation.md).

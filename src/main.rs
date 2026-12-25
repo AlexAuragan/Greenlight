@@ -72,6 +72,8 @@ mod resource_limits;
 mod restore;
 mod review_workflow;
 mod reviewer_guidance;
+mod reviewer_presentation;
+mod reviewer_state;
 mod sandbox;
 mod sandbox_job;
 mod sandbox_validation;
@@ -80,6 +82,7 @@ mod session_picker;
 mod source_snapshot;
 mod store;
 mod summarizer;
+mod text_preview;
 mod tool_rerun;
 mod tools;
 mod tui;
@@ -90,6 +93,7 @@ mod verification_storage;
 mod verification_workspace;
 mod workspace;
 mod workspace_audit;
+mod workspace_presentation;
 mod workspace_view;
 mod write_journal;
 
@@ -1001,7 +1005,7 @@ async fn main() -> Result<()> {
             for (index, candidate) in choices.iter().enumerate() {
                 println!(
                     "{} · step {} · --event {}",
-                    tui_actions::restart_label(&choices, index),
+                    crate::workspace_presentation::restart_label(&choices, index),
                     candidate.step,
                     candidate.prior_event
                 );

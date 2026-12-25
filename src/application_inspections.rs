@@ -135,7 +135,7 @@ impl LiveApplication<'_> {
             .position(|child| child.id == job)
             .context("Child unavailable")?;
         if let Some(question) = question {
-            if snapshot.states[index] != "Waiting for your reply"
+            if !snapshot.states[index].waiting_reply()
                 || snapshot.jobs()[index]
                     .agent
                     .as_ref()

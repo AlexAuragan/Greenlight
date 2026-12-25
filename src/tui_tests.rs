@@ -894,3 +894,125 @@ fn injected_manager_polling_uses_captured_scope_without_reopening_storage_or_ste
     assert!(fake.commands.borrow().is_empty());
     assert_eq!(fake.project_reads.get(), 0);
 }
+
+#[test]
+fn injected_running_permissions_and_provider_retry_render_and_route_without_native_services() {
+    use crate::application::fixture::FakeApplication;
+    let fake = FakeApplication::default();
+    let root = Path::new("/no-filesystem-needed/project");
+    let mut app = App::new(None);
+    app.sessions = vec![Session {
+        id: "fixture".into(),
+        workflow: "demo".into(),
+        goal: "Review evidence".into(),
+        active_branch: "branch".into(),
+        current_step: "review".into(),
+        status: "running".into(),
+    }];
+    app.sync_draft();
+    app.shell.project = "fixture project".into();
+    app.composer = "  unsent literal draft\nkeep identifiers  ".into();
+    let draft = app.composer.clone();
+    let (prompt_tx, prompts) = std::sync::mpsc::channel();
+    let (answers, answer_rx) = std::sync::mpsc::channel();
+    let (finished_tx, finished) = std::sync::mpsc::channel();
+    app.runner = Some(Runner {
+        workspace_outcome: None,
+        tool_rerun: false,
+        live: None,
+        cancel_retry: None,
+        prompts,
+        answers,
+        finished,
+        session_id: Some("fixture".into()),
+    });
+    let request = |mode, text: &str| ApprovalPrompt {
+        origin: None,
+        live: Default::default(),
+        request_id: uuid::Uuid::new_v4(),
+        review: None,
+        command: None,
+        content: text.into(),
+        mode,
+    };
+    let provider = request(
+        ApprovalMode::ProviderRetry,
+        "Model busy (HTTP 429); retry the same prepared request",
+    );
+    let permission = request(ApprovalMode::Tool, "Read requested evidence");
+    let provider_id = provider.request_id;
+    let permission_id = permission.request_id;
+    prompt_tx.send(provider).unwrap();
+    prompt_tx.send(permission).unwrap();
+    app.tick(&fake);
+    assert_eq!(app.approval_queue.len(), 1);
+    assert_eq!(app.approval.as_ref().unwrap().request_id, provider_id);
+    for (width, height) in [(48, 18), (48, 24), (120, 32)] {
+        app.viewport = (width, height);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        if height < 20 {
+            assert!(text.contains("Resize to at least"));
+            app.on_key(
+                KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+                root,
+                &fake,
+            )
+            .unwrap();
+            assert!(
+                answer_rx.try_recv().is_err(),
+                "A cramped decision cannot be approved"
+            );
+        } else {
+            assert!(
+                text.contains("Provider request paused"),
+                "{width}x{height}: {text}"
+            );
+        }
+    }
+    app.viewport = (120, 32);
+    app.on_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE), root, &fake)
+        .unwrap();
+    assert!(app.approval_hidden);
+    assert!(answer_rx.try_recv().is_err(), "Esc must not decide");
+    app.reopen_permission();
+    app.on_key(
+        KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+        root,
+        &fake,
+    )
+    .unwrap();
+    let reply = answer_rx.try_recv().unwrap();
+    assert_eq!(reply.request_id, provider_id);
+    assert_eq!(reply.answer, "y");
+    app.tick(&fake);
+    assert_eq!(app.approval.as_ref().unwrap().request_id, permission_id);
+    assert_eq!(app.composer, draft);
+    // Losing the worker invalidates its remaining decision; it cannot reach a successor.
+    drop(finished_tx);
+    app.tick(&fake);
+    assert!(app.runner.is_none());
+    assert!(app.approval.is_none());
+    app.on_key(
+        KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
+        root,
+        &fake,
+    )
+    .unwrap();
+    assert!(answer_rx.try_recv().is_err());
+    assert_eq!(app.composer, draft);
+    assert!(
+        fake.commands.borrow().is_empty(),
+        "Only exact request-ID reply transport is used"
+    );
+    assert!(fake.queries.borrow().is_empty());
+    assert!(fake.workers.borrow().is_empty());
+}

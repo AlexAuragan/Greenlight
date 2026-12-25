@@ -1319,7 +1319,7 @@ impl App {
                     let question = self.details.reviewers.as_ref().is_some_and(|s| {
                         s.states
                             .get(self.details.reviewer_index)
-                            .is_some_and(|state| state == "Waiting for your reply")
+                            .is_some_and(|state| state.waiting_reply())
                     });
                     return self.activate(
                         if question { ReplyChild } else { GuideReviewer },
@@ -1333,7 +1333,7 @@ impl App {
                         && snapshot
                             .states
                             .get(self.details.reviewer_index)
-                            .is_some_and(|state| state == "Waiting for your reply")
+                            .is_some_and(|state| state.waiting_reply())
                 }) {
                     return self.activate(ReplyChild, root, application);
                 }

@@ -315,19 +315,6 @@ pub fn historical_restart_candidates(
         })
         .collect())
 }
-pub fn restart_label(choices: &[RestartCandidate], index: usize) -> String {
-    let choice = &choices[index];
-    let ordinal = choices[..=index]
-        .iter()
-        .filter(|c| c.step == choice.step)
-        .count();
-    format!(
-        "{} · run {} · checkpoint #{}",
-        choice.step.escape_debug(),
-        ordinal,
-        choice.prior_event
-    )
-}
 /// Compare captured hashes only: missing scans or changed coverage are not equality.
 pub fn compare_branches(
     store: &Store,
@@ -568,7 +555,7 @@ mod tests {
         assert_eq!(historical[0].prior_event, init);
         assert_eq!(historical[1].prior_event, plan_done);
         assert!(historical[2].prior_event > historical[1].prior_event);
-        assert!(restart_label(&historical, 2).contains("run 2"));
+        assert!(crate::workspace_presentation::restart_label(&historical, 2).contains("run 2"));
         assert_eq!(
             restart_candidates(&store, &session, &workflow).unwrap(),
             vec![

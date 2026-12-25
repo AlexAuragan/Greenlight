@@ -374,7 +374,10 @@ async fn selected_retry_is_checkpoint_bound_and_does_not_dispatch_its_sibling() 
     engine.run(&s.id, None, None).await.unwrap();
     let snapshot = engine.store.reviewer_snapshot(&s).unwrap().unwrap();
     assert!(snapshot.current);
-    assert!(snapshot.states.iter().all(|state| state == "Paused"));
+    assert!(snapshot
+        .states
+        .iter()
+        .all(|state| state.status == crate::reviewer_state::ReviewerStatus::Paused));
     let old = snapshot.checkpoint.id.clone();
     let mut reopened = Engine::open(root.path()).unwrap();
     let calls = script(&mut reopened, vec![Ok("only selected A")]);
@@ -565,7 +568,9 @@ async fn addressed_stop_cancels_one_http_request_keeps_its_sibling_and_never_rep
         snapshot.jobs()[1].report.as_deref(),
         Some("retained sibling")
     );
-    assert!(snapshot.states[0].starts_with("Stopped locally"));
+    assert!(snapshot.states[0]
+        .to_string()
+        .starts_with("Stopped locally"));
     assert!(engine
         .store
         .request_reviewer_stop(&s, &snapshot.checkpoint.id, "correctness")
@@ -932,6 +937,7 @@ async fn idle_guidance_is_bound_bounded_and_applied_before_dispatch() {
         .is_err());
     assert!(
         engine.store.reviewer_snapshot(&s).unwrap().unwrap().states[0]
+            .to_string()
             .contains("8 guidance queued")
     );
     let calls = script(&mut engine, vec![Ok("guided report")]);

@@ -20,15 +20,11 @@ impl LiveApplication<'_> {
                             .agent
                             .as_ref()
                             .and_then(|state| state.question.clone())
-                            .filter(|_| status == "Waiting for your reply"),
+                            .filter(|_| status.waiting_reply()),
                     },
-                    status: status.clone(),
+                    status: *status,
                     report_saved: job.report.is_some(),
-                    needs_input: status.contains("Human")
-                        || status.starts_with("Reply saved")
-                        || status.starts_with("Paused")
-                        || status.starts_with("Stopped")
-                        || status.starts_with("Unfinished"),
+                    needs_input: status.needs_input(),
                     error: snapshot.errors[index].clone(),
                 }
             })
@@ -61,9 +57,7 @@ impl LiveApplication<'_> {
                 job.agent
                     .as_ref()
                     .and_then(|state| state.question.as_ref())
-                    .filter(|question| {
-                        question.id == *id && snapshot.states[index] == "Waiting for your reply"
-                    })
+                    .filter(|question| question.id == *id && snapshot.states[index].waiting_reply())
                     .context("Question changed or was answered; refresh without retargeting")?
                     .clone(),
             )

@@ -1518,6 +1518,9 @@ mod picker_tests;
 mod navigation_tests;
 
 #[cfg(test)]
+#[path = "tui_boundary_tests.rs"]
+mod boundary_tests;
+#[cfg(test)]
 #[path = "tui_tests.rs"]
 mod tests;
 

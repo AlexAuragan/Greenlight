@@ -21,6 +21,8 @@ pub(crate) struct FakeApplication {
     pub catalogs: RefCell<VecDeque<std::result::Result<SessionCatalog, String>>>,
     pub queries: RefCell<Vec<(Target, Query)>>,
     pub responses: RefCell<VecDeque<std::result::Result<Snapshot, String>>>,
+    /// Repeatable, explicitly keyed read fixtures; queued responses override these.
+    pub values: RefCell<Vec<(Target, Query, Value)>>,
     pub commands: RefCell<Vec<Command>>,
     pub outcomes: RefCell<VecDeque<std::result::Result<Submission, String>>>,
     pub submit_error: RefCell<Option<String>>,
@@ -102,13 +104,24 @@ impl Application for FakeApplication {
             .map_err(anyhow::Error::msg)
     }
     fn query(&self, target: &Target, query: Query) -> Result<Snapshot> {
-        self.queries.borrow_mut().push((target.clone(), query));
-        self.responses
+        self.queries
             .borrow_mut()
-            .pop_front()
-            .context("No fixture query response")?
-            .map_err(anyhow::Error::msg)
+            .push((target.clone(), query.clone()));
+        if let Some(response) = self.responses.borrow_mut().pop_front() {
+            return response.map_err(anyhow::Error::msg);
+        }
+        let values = self.values.borrow();
+        let value = values
+            .iter()
+            .find(|(scope, key, _)| scope == target && key == &query)
+            .with_context(|| format!("No fixture query response: {query:?}"))?;
+        Ok(Snapshot {
+            target: target.clone(),
+            revision: self.generation.get(),
+            value: value.2.clone(),
+        })
     }
+
     fn submit(&self, command: Command) -> Result<Submission> {
         let export = matches!(&command, Command::ExportRecorded { .. });
         let checkpoint = matches!(&command, Command::RecordCheckpoint { .. });

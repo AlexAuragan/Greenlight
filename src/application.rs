@@ -87,7 +87,7 @@ impl ConversationTarget {
 #[derive(Clone, Debug)]
 pub struct ReviewerSummary {
     pub target: ChildTarget,
-    pub status: String,
+    pub status: crate::reviewer_state::ReviewerState,
     pub report_saved: bool,
     pub needs_input: bool,
     pub error: Option<String>,

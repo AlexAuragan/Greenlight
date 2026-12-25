@@ -22,35 +22,7 @@ pub struct SavedSummary {
     pub snapshot: Snapshot,
     pub summary: Summary,
 }
-impl SavedSummary {
-    pub fn display(&self) -> String {
-        let mut text=format!("Model-authored summary · {}\nAs of {} · branch {} · through event #{}\nThis is a snapshot, not a verification verdict.\n\n{}\n\nRecorded sources:\n",self.snapshot.model,self.snapshot.captured_at,self.snapshot.session.active_branch,self.snapshot.event_cutoff,self.summary.text);
-        for citation in &self.summary.citations {
-            if let Some(source) = self
-                .snapshot
-                .sources
-                .iter()
-                .find(|s| &s.source_id == citation)
-            {
-                text.push_str(&format!(
-                    "\n{} · {}\n{}\n",
-                    citation, source.origin, source.body
-                ));
-            }
-        }
-        crate::markdown::raw(&text)
-            .lines
-            .into_iter()
-            .map(|line| {
-                line.spans
-                    .into_iter()
-                    .map(|span| span.content.into_owned())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-}
+
 impl Engine {
     pub async fn summarize(
         &self,

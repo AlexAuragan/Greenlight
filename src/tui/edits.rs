@@ -709,6 +709,7 @@ mod application_inspection_tests {
         let fake = FakeApplication::default();
         let mut app = App::new(Some(&session.id));
         app.sessions = vec![session.clone()];
+        app.set_content_view(View::Edits);
         app.edits.generation = Some((session.id.clone(), session.active_branch.clone(), Some(10)));
         app.edits.files = vec![file.clone()];
         let selection = app.edits.capture(&session, false).unwrap();
@@ -726,11 +727,13 @@ mod application_inspection_tests {
         }));
         app.prepare_revert(&fake, false);
         assert_eq!(app.edits.pending.as_ref().unwrap().review, review);
+        crate::tui::boundary_tests::render(&mut app, "Revert preview");
         assert!(fake.commands.borrow().is_empty());
         fake.responses
             .borrow_mut()
             .push_back(Err("history changed".into()));
         app.refresh_revert(&fake);
+        crate::tui::boundary_tests::render(&mut app, "Revert");
         assert!(app.edits.pending.is_none());
         assert!(fake.commands.borrow().is_empty());
         app.clear_diagnostic();

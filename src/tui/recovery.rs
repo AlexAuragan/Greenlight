@@ -27,7 +27,10 @@ impl App {
         } else {
             format!(
                 "Restart '{}' from event #{} (the previous checkpoint).\n\n{}",
-                tui_actions::restart_label(&self.restart_choices, self.restart_cursor),
+                crate::workspace_presentation::restart_label(
+                    &self.restart_choices,
+                    self.restart_cursor
+                ),
                 review.candidate.prior_event,
                 review.preview
             )
@@ -206,7 +209,10 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
         );
     } else if !app.restart_choices.is_empty() {
         let choices = app.restart_choices.iter().enumerate().map(|(index, _)| {
-            ListItem::new(tui_actions::restart_label(&app.restart_choices, index))
+            ListItem::new(crate::workspace_presentation::restart_label(
+                &app.restart_choices,
+                index,
+            ))
         });
         let choices_widget = List::new(choices)
             .block(border(

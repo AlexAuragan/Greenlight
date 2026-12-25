@@ -20,20 +20,6 @@ pub enum StepState {
     Deviated,
     Partial,
 }
-impl StepState {
-    pub fn marker(self) -> &'static str {
-        match self {
-            Self::Pending => "·",
-            Self::Ready => "▷",
-            Self::Running => "▶",
-            Self::Completed => "✓",
-            Self::Blocked => "!",
-            Self::Interrupted => "×",
-            Self::Deviated => "↻",
-            Self::Partial => "?",
-        }
-    }
-}
 #[derive(Clone, Debug)]
 pub struct StepProgress {
     pub id: String,
@@ -48,18 +34,6 @@ pub enum PrimaryAction {
     RecoverWrites,
     Review,
     Inspect,
-}
-impl PrimaryAction {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Observe => "Observe active run/control; approvals stay with its owner",
-            Self::Resume => "i: give instructions and resume · r: restart",
-            Self::RecoverOwner => "/recover: recover interrupted owner before resuming",
-            Self::RecoverWrites => "CLI recover-writes: reconcile interrupted writes first",
-            Self::Review => "s: result · 2: artifacts · 3: edits/revert · h: activity",
-            Self::Inspect => "e: inspect evidence before deciding how to continue",
-        }
-    }
 }
 #[derive(Clone, Debug)]
 pub struct Blocker {
@@ -352,120 +326,6 @@ impl SessionWorkspace {
             primary,
             warning,
         })
-    }
-
-    pub fn attempt_label(&self) -> String {
-        if self.next_attempt {
-            format!("next attempt {}", self.attempt_number)
-        } else if let Some(a) = &self.attempt {
-            format!(
-                "attempt {} · {}",
-                self.attempt_number,
-                a.id.chars().take(8).collect::<String>()
-            )
-        } else {
-            "attempt ID not recorded (legacy history)".into()
-        }
-    }
-    pub fn stepper(&self, current: &str, width: usize) -> String {
-        let labels: Vec<_> = self
-            .steps
-            .iter()
-            .map(|s| format!("{} {}", s.state.marker(), s.id))
-            .collect();
-        let all = labels.join("  ");
-        if unicode_width::UnicodeWidthStr::width(all.as_str()) <= width {
-            return all;
-        }
-        let current = self.steps.iter().position(|s| s.id == current).unwrap_or(0);
-        let mut left = current;
-        let mut right = current + 1;
-        let render = |left: usize, right: usize| {
-            format!(
-                "{}{}{}",
-                if left > 0 { "… " } else { "" },
-                labels[left..right].join("  "),
-                if right < labels.len() { " …" } else { "" }
-            )
-        };
-        while left > 0 || right < labels.len() {
-            let (l, r) = if left > 0 && (right == labels.len() || current - left <= right - current)
-            {
-                (left - 1, right)
-            } else {
-                (left, right + 1)
-            };
-            if unicode_width::UnicodeWidthStr::width(render(l, r).as_str()) > width {
-                break;
-            }
-            left = l;
-            right = r;
-        }
-        render(left, right)
-    }
-    pub fn context(&self) -> String {
-        let mut out = format!(
-            "Goal: {}\n{}\nContext: {}\nObjective: {}\nRequired outputs: {}\nVerification: {}\n",
-            self.goal,
-            self.attempt_label(),
-            self.context_source,
-            self.objective,
-            self.outputs
-                .as_ref()
-                .map(|v| if v.is_empty() {
-                    "none declared".into()
-                } else {
-                    v.join(", ")
-                })
-                .unwrap_or_else(|| "unavailable".into()),
-            self.verification
-        );
-        if let Some(a) = &self.attempt {
-            out.push_str(&format!(
-                "Latest attempt ID: {}\nDefinition event: #{}\n",
-                a.id, a.definition_event
-            ));
-        }
-        match &self.inputs {
-            Some(inputs) => {
-                out.push_str("Pinned inputs:\n");
-                for (name, id) in inputs {
-                    out.push_str(&format!("  {name} — event #{id}\n"));
-                }
-                if inputs.is_empty() {
-                    out.push_str("  none selected\n");
-                }
-            }
-            None => out.push_str("Pinned inputs: not recorded/selected for this attempt\n"),
-        }
-        if !self.approval_events.is_empty() {
-            out.push_str(&format!("Approval events: {:?}\n", self.approval_events));
-        }
-        if let Some(blocker) = &self.blocker {
-            out.push_str(&format!(
-                "\nBlocker — evidence #{}:\n{}\n",
-                blocker.event_id, blocker.reason
-            ));
-        }
-        if let Some(warning) = &self.warning {
-            out.push_str(&format!("\n{warning}\n"));
-        }
-        out.push_str(&format!("\nNext: {}\n", self.primary.label()));
-        out
-    }
-    pub fn step_summary(&self) -> String {
-        self.steps
-            .iter()
-            .map(|s| {
-                format!(
-                    "{} {} ({} recorded attempts)",
-                    s.state.marker(),
-                    s.id,
-                    s.attempts
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
     }
 }
 

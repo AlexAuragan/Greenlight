@@ -50,38 +50,6 @@ impl Route {
         messages
     }
 
-    pub fn display(&self) -> String {
-        let mut text=format!("{} → {} · {}\nOriginal message: {}\nBranch: {}\n{}",self.message_id,self.step,self.state,self.original,self.branch,
-            match self.state.as_str() {
-                "queued" => "Reserved for the next matching attempt on this branch; no request has included it yet.",
-                "included_in_request" => "Included in a persisted coding request. This does not prove provider acceptance or completed work.",
-                "restart_proposed" => "This target requires restart review. Inspect the existing restart/restore flow; nothing was restarted or delivered.",
-                "withdrawn" => "Withdrawn before request inclusion; original evidence retained.",
-                _ => "Delivery needs review; no automatic replay. Inspect the original and create a fresh routing decision.",
-            });
-        text.push_str(&format!(
-            "\nAttempt: {}\nFirst prepared call: {}",
-            self.attempt.as_deref().unwrap_or("not bound"),
-            self.call.as_deref().unwrap_or("not included")
-        ));
-        if !self.clarification_thread.is_empty() {
-            text.push_str(&format!(
-                "\nLinked original request / clarification context:\n{}",
-                serde_json::to_string_pretty(&self.clarification_thread).unwrap_or_default()
-            ));
-        }
-        crate::markdown::raw(&text)
-            .lines
-            .into_iter()
-            .map(|line| {
-                line.spans
-                    .into_iter()
-                    .map(|span| span.content.into_owned())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
     pub(crate) fn metadata(&self, attempt: &str) -> Value {
         let note = if self.clarification_thread.is_empty() {
             "The next user message is the original instruction, verbatim. Existing tool permissions, input approvals and verification still apply."

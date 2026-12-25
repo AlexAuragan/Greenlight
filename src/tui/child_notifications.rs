@@ -101,7 +101,7 @@ impl App {
                 job.id == target.job
                     && snapshot.current
                     && snapshot.checkpoint.attempt == target.attempt
-                    && snapshot.states[*index] == "Waiting for your reply"
+                    && snapshot.states[*index].waiting_reply()
                     && job
                         .agent
                         .as_ref()

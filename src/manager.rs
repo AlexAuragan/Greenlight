@@ -691,48 +691,6 @@ pub struct Reply {
     pub captured_at: String,
     pub sources: Vec<Source>,
 }
-impl Reply {
-    pub fn display(&self) -> String {
-        let mut text = format!(
-            "Manager · {} · as of {}\n\n{}\n",
-            self.status,
-            self.captured_at,
-            self.decision.content()
-        );
-        if let Decision::Forward { step_id, .. } = &self.decision {
-            text.push_str(&format!("\nProposed destination: {step_id}. Use the explicit Deliver original action for idle routing, or inspect the guarded restart proposal for an already visited target. Original message {} is retained; this answer alone did not resume, queue or restart work.\n",self.decision.message_id()));
-        }
-        if self.snapshot_changed {
-            text.push_str("\nPipeline/workflow state changed during inference. This answer is a snapshot interpretation; any proposed route needs review.\n");
-        }
-        text.push_str("\nCited captured sources (may be truncated; no further files were read):\n");
-        for source in &self.sources {
-            text.push_str(&format!(
-                "\n{} · {} · captured-text SHA-256 {}{}\n{}\n",
-                source.source_id,
-                source.origin,
-                source.sha256_captured_text,
-                if source.truncated {
-                    " · truncated"
-                } else {
-                    ""
-                },
-                source.body
-            ));
-        }
-        crate::markdown::raw(&text)
-            .lines
-            .into_iter()
-            .map(|line| {
-                line.spans
-                    .into_iter()
-                    .map(|span| span.content.into_owned())
-                    .collect::<String>()
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-}
 
 impl Engine {
     pub async fn ask_manager(

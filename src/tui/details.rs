@@ -735,6 +735,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
             if let Some(job) = snapshot.jobs().get(app.details.reviewer_index) {
                 if let Some(question) = job.agent.as_ref().and_then(|state| state.question.as_ref())
                 {
+                    let status = snapshot.states[app.details.reviewer_index].to_string();
                     compose::draw_child_question(
                         frame,
                         app,
@@ -742,7 +743,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
                         &job.id,
                         question,
                         if snapshot.current {
-                            &snapshot.states[app.details.reviewer_index]
+                            &status
                         } else {
                             "Historical question · read-only"
                         },
@@ -755,7 +756,7 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
     if page == Page::ReviewerReport {
         if let Some(snapshot) = &app.details.reviewers {
             if let Some(job) = snapshot.jobs().get(app.details.reviewer_index) {
-                let state = &snapshot.states[app.details.reviewer_index];
+                let state = &snapshot.states[app.details.reviewer_index].to_string();
                 let regions = Layout::vertical([
                     Constraint::Length(3),
                     Constraint::Min(1),
@@ -809,17 +810,16 @@ pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
             .iter()
             .enumerate()
             .map(|(i, job)| {
-                let state = &snapshot.states[i];
-                let color = if state.starts_with("Paused")
-                    || state.starts_with("Unfinished")
-                    || state.starts_with("Stopping")
-                    || state.starts_with("Stopped locally")
-                {
-                    theme::ATTENTION
-                } else if state.starts_with("Running") {
-                    theme::FOCUS
-                } else {
-                    theme::TEXT
+                let state = snapshot.states[i];
+                use crate::reviewer_state::ReviewerStatus;
+                let color = match state.status {
+                    ReviewerStatus::Paused
+                    | ReviewerStatus::Unfinished
+                    | ReviewerStatus::UnfinishedBilling
+                    | ReviewerStatus::Stopping
+                    | ReviewerStatus::Stopped => theme::ATTENTION,
+                    ReviewerStatus::Running => theme::FOCUS,
+                    _ => theme::TEXT,
                 };
                 ListItem::new(vec![
                     Line::from(vec![

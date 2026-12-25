@@ -1396,7 +1396,7 @@ async fn child_human_gate_decline_then_fresh_approval_reuses_reports_and_records
         let s = store.session(&id).unwrap();
         store.check_child_review(&s, review).unwrap();
         let snapshot = store.reviewer_snapshot(&s).unwrap().unwrap();
-        assert_eq!(snapshot.states[0], "Waiting for human decision");
+        assert_eq!(snapshot.states[0].to_string(), "Waiting for human decision");
         assert!(snapshot.stoppable[0]);
         answers.send(prompt.reply("n")).unwrap();
         prompt
@@ -1933,7 +1933,7 @@ async fn child_question_pauses_preserves_sibling_and_delivers_literal_reply_afte
     assert_eq!(paused.status, "blocked");
     let snapshot = engine.store.reviewer_snapshot(&paused).unwrap().unwrap();
     assert_eq!(snapshot.checkpoint.schema_version, 9);
-    assert_eq!(snapshot.states[0], "Waiting for your reply");
+    assert_eq!(snapshot.states[0].to_string(), "Waiting for your reply");
     assert!(!snapshot.stoppable[0]);
     assert!(snapshot
         .display(0, true)
@@ -2653,4 +2653,70 @@ async fn changing_selected_provider_profile_blocks_saved_children_before_dispatc
     );
     reopened.resume_saved(&s.id).await.unwrap();
     assert_eq!(reopened.store.session(&s.id).unwrap().status, "completed");
+}
+
+#[tokio::test]
+async fn queued_guidance_does_not_hide_unanswered_question_from_application_readers() {
+    use crate::application::{
+        Application, ConversationTarget, LiveApplication, Query, Target, Value as ApplicationValue,
+    };
+    let (root, mut engine, session) = fixture();
+    declare_agents(root.path(), false);
+    let calls = script(&mut engine, vec![]);
+    calls.lock().unwrap().responder = Some(question_response);
+    engine.run(&session.id, None, None).await.unwrap();
+    let session = engine.store.session(&session.id).unwrap();
+    let snapshot = engine.store.reviewer_snapshot(&session).unwrap().unwrap();
+    engine
+        .store
+        .queue_reviewer_guidance(
+            root.path(),
+            &session,
+            &snapshot.checkpoint.id,
+            "correctness",
+            "Keep the exact identifiers",
+        )
+        .unwrap();
+    let count = calls.lock().unwrap().requests.len();
+    let snapshot = engine.store.reviewer_snapshot(&session).unwrap().unwrap();
+    assert!(snapshot.states[0].waiting_reply());
+    assert_eq!(snapshot.states[0].queued_guidance, 1);
+    assert_eq!(
+        snapshot.states[0].to_string(),
+        "Waiting for your reply · 1 guidance queued"
+    );
+    let application = LiveApplication::new(&engine.store);
+    let target = Target::from(&session);
+    let (_, value) = application
+        .query(&target, Query::Reviewers)
+        .unwrap()
+        .unpack(&target)
+        .unwrap();
+    let ApplicationValue::Reviewers(Some(reviewers)) = value else {
+        panic!("Missing reviewers")
+    };
+    let child = &reviewers.jobs[0].target;
+    let question = child
+        .question
+        .as_ref()
+        .expect("Queued guidance must not hide a question");
+    for query in [
+        Query::ChildConversation(ConversationTarget::from(child)),
+        Query::InboxChild {
+            job: child.job.clone(),
+            attempt: child.attempt.clone(),
+            question: Some(question.id.clone()),
+        },
+    ] {
+        application
+            .query(&target, query)
+            .unwrap()
+            .unpack(&target)
+            .unwrap();
+    }
+    assert_eq!(
+        calls.lock().unwrap().requests.len(),
+        count,
+        "Read-only inspection must not dispatch"
+    );
 }

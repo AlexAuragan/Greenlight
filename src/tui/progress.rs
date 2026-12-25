@@ -910,7 +910,10 @@ mod read_model_tests {
                         text: format!("Evidence for {job}?"),
                     }),
                 },
-                status: "Waiting for your reply".into(),
+                status: crate::reviewer_state::ReviewerState {
+                    status: crate::reviewer_state::ReviewerStatus::WaitingReply,
+                    queued_guidance: 0,
+                },
                 report_saved: false,
                 needs_input: false,
                 error: None,
