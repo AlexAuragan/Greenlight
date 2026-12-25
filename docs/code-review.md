@@ -1,3 +1,7 @@
+## GL-038 R6 explicit export commands
+
+The TUI no longer chooses export filenames/directories or calls native export/Git operations directly. Session-scoped commands retain captured branches and delegate to native patch/verification/checkpoint implementations. Project-bound stored-text publication preserves sessionless help/diagnostic exports, applies current byte limits and uses anchored atomic non-overwriting publication. Frozen conversations are rendered from their captured snapshot and are not refreshed during saving. Clipboard/editor handling stays in presentation. Tests preserve literal selections, refusal feedback, Git identity and no-execution/no-inference semantics.
+
 ## GL-038 R5 inspection queries
 
 Remaining exact-event, technical/provider historical evidence, summary/comparison/dump/context and workspace-copy reads now delegate to the application port. Historical failure lookup binds a verified session call ID to its recorded branch; missing calls and failed reads never select another request. Technical evidence checks the captured attempt against the current recorded projection. Workspace receipt/history reduction and child/question opening checks moved out of presentation. Scoped session rechecks preserve the captured branch before opening. Native metadata/inspection guards remain authoritative; bootstrap/poll adapter construction remains R7, and presentation labels remain R8.

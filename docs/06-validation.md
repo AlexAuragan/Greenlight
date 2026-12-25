@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 R6 — export and Git-checkpoint commands
+
+**1002 ordinary tests pass**: 997 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. New real/fake regressions cover literal UTF-8/whitespace and non-execution, frozen text after branch progress, stale scoped exports/checkpoints, live-owner refusal, unchanged Git HEAD/index and source files, current byte limits, symlink publication refusal and no partial outputs. Project-bound stored-text saves also work without a selected session. Queries/exports create no model requests, and text/export operations preserve history. Native checkpoint observation retains its explicit recorded event.
+
+Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass. Existing patch applicability, verification evidence/cutoffs, Git metadata/symlink, publication/size-failure, conversation-dump and clipboard/editor tests pass through the same native implementations. [R7–R8 remain](69-chat-first-ui-boundary.md#remaining-gl-038-delivery): whole-frontend injection including bootstrap/poll wrappers, then shared-label/import-boundary cleanup and full fake-backed acceptance. No inference or manual checks are required for this slice.
+
 ## GL-038 R5 — remaining inspection queries
 
 **999 ordinary tests pass**: 994 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. New real/fake regressions cover exact event bodies, foreign response scopes, captured session values, fork cutoffs and excluded late-parent events, exact historical call errors, missing-call refusal, current attempt/definition identity and no additional model dispatch. Scripted child-request coverage now rechecks exact Inbox attempt/question identity through the backend. Inspection reads preserve recorded history; budget views retain their captured limits without rereading raw configuration or changing engine enforcement.

@@ -1080,27 +1080,7 @@ impl App {
                     text: code,
                 }));
             }
-            SaveText => {
-                let source = if let Some(picker) = &self.compose.code {
-                    exports::Snapshot {
-                        label: "selected code".into(),
-                        text: picker
-                            .blocks
-                            .get(picker.index)
-                            .context("No code selected")?
-                            .clone(),
-                    }
-                } else {
-                    self.export_snapshot()?
-                };
-                let name = format!("text-export-{}.txt", uuid::Uuid::new_v4());
-                store.write_blob(&name, &source.text)?;
-                self.notice = format!(
-                    "Saved {} to {} · no command executed",
-                    source.label,
-                    store.directory.join("blobs").join(name).display()
-                );
-            }
+            SaveText => self.save_text_export(&crate::application::LiveApplication::new(store))?,
             Inbox => {
                 self.clear_diagnostic();
                 self.context_detail = None;
@@ -1564,7 +1544,7 @@ impl App {
                 self.reload_conversation_dump(store);
             }
             SaveDump => {
-                self.save_conversation_dump(store);
+                self.save_conversation_dump(&crate::application::LiveApplication::new(store));
             }
             FullDiagnostic => {
                 if self.diagnostic_attention
@@ -1801,26 +1781,16 @@ impl App {
                 self.rendered_scroll.set(None);
                 self.notice = "Full recorded file diff; no files changed.".into();
             }
-            ExportVerification => self.export_verification(store),
-            ExportNativePatch => {
-                let result = self
-                    .session()
-                    .context("No selected session")
-                    .and_then(|s| store.save_native_patch(s, None));
-                self.notice = match result {
-                    Ok(path) => format!("Native-history patch saved: {}. Shell/manual changes excluded; nothing staged or applied.", path.display()),
-                    Err(error) => format!("Native patch export failed: {error:#}"),
-                };
-            }
+            ExportVerification => self.export_recorded(
+                &crate::application::LiveApplication::new(store),
+                crate::application::RecordedExport::Verification,
+            ),
+            ExportNativePatch => self.export_recorded(
+                &crate::application::LiveApplication::new(store),
+                crate::application::RecordedExport::NativePatch,
+            ),
             RecordCheckpoint => {
-                let result = self
-                    .session()
-                    .context("No selected session")
-                    .and_then(|s| store.record_git_checkpoint(root, s, "TUI checkpoint"));
-                self.notice = match result {
-                    Ok(event) => format!("Checkpoint #{event} recorded: Git identity/workspace hashes only; no Git commit or rollback."),
-                    Err(error) => format!("Checkpoint operation failed; inspect history/recovery: {error:#}"),
-                };
+                self.record_checkpoint(&crate::application::LiveApplication::new(store))
             }
             EditArtifact | CommentArtifact => {
                 if let Err(error) = self.prepare_artifact_review(store, action == CommentArtifact) {

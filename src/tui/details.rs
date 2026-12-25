@@ -326,30 +326,20 @@ impl App {
             }
         }
     }
-    pub(super) fn save_conversation_dump(&mut self, store: &Store) {
+    pub(super) fn save_conversation_dump(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) {
         let result = (|| -> Result<std::path::PathBuf> {
             let dump = self
                 .details
                 .dump
                 .as_ref()
                 .context("No conversation snapshot loaded")?;
-            let directory = store
-                .directory
-                .parent()
-                .context("Missing project state directory")?
-                .join("exports");
-            let parent = crate::anchored_fs::Dir::open(
-                directory
-                    .parent()
-                    .context("export directory lacks parent")?,
-            )?;
-            let anchored = parent.create_dirs(Path::new("exports"))?;
-            let name = format!("conversation-{}.md", uuid::Uuid::new_v4());
-            let path = directory.join(&name);
-            anchored
-                .target(Path::new(&name))?
-                .publish_new(dump.markdown()?.as_bytes())?;
-            Ok(path)
+            application.save_text(
+                crate::application::TextExport::Conversation,
+                &dump.markdown()?,
+            )
         })();
         match result {
             Ok(path) => self.notice = format!("Saved full conversation dump: {}", path.display()),
@@ -1367,7 +1357,7 @@ mod tests {
         assert_eq!(app.details.page, Some(Page::Conversation));
         assert!(!app.details.text.contains("FULL_RESPONSE_END"));
         assert!(app.export_snapshot().unwrap().text.contains(&raw));
-        app.save_conversation_dump(&store);
+        app.save_conversation_dump(&crate::application::LiveApplication::new(&store));
         assert!(app.notice.starts_with("Saved full conversation dump:"));
         let exports = store.directory.parent().unwrap().join("exports");
         let path = std::fs::read_dir(exports)

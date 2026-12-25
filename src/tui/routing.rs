@@ -984,7 +984,7 @@ impl App {
                     self.reload_conversation_dump(store)
                 }
                 KeyCode::Char('w') if self.details.page == Some(details::Page::Conversation) => {
-                    self.save_conversation_dump(store)
+                    self.save_conversation_dump(&crate::application::LiveApplication::new(store))
                 }
                 KeyCode::Char('C') => self.start_copy(),
                 KeyCode::Char('E') => self.request_editor(),

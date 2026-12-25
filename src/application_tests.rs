@@ -1663,3 +1663,161 @@ fn application_remaining_inspections_preserve_fork_scope_and_exact_historical_re
         Value::BudgetStatus(_)
     ));
 }
+
+#[test]
+fn application_exports_keep_literal_snapshots_and_native_checkpoint_guards() {
+    let root = tempfile::tempdir().unwrap();
+    crate::project::init(root.path()).unwrap();
+    std::fs::create_dir(root.path().join(".git")).unwrap();
+    let head = "a".repeat(40) + "\n";
+    std::fs::write(root.path().join(".git/HEAD"), &head).unwrap();
+    std::fs::write(root.path().join(".git/index"), "opaque unchanged index").unwrap();
+    std::fs::write(
+        root.path().join(".git/config"),
+        "Not a parsed Git configuration",
+    )
+    .unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let mut session = store.create("demo", "Goal", "work").unwrap();
+    std::fs::write(root.path().join("file.txt"), "candidate\n").unwrap();
+    store
+        .add_change(
+            &session,
+            "work",
+            "file.txt",
+            Some("original\n"),
+            "candidate\n",
+        )
+        .unwrap();
+    store
+        .add_artifact(&session, "work", "report.md", "Recorded report")
+        .unwrap();
+    store
+        .event(
+            &session,
+            Some("work"),
+            "verification.none",
+            "No checks required",
+        )
+        .unwrap();
+    let target = Target::from(&session);
+    let backend = LiveApplication::new(&store);
+    let before = store.history(&session).unwrap();
+    for kind in [RecordedExport::NativePatch, RecordedExport::Verification] {
+        let Submission::Exported { path } = backend
+            .submit(Command::ExportRecorded {
+                target: target.clone(),
+                kind,
+            })
+            .unwrap()
+        else {
+            panic!("export path");
+        };
+        let text = std::fs::read_to_string(path).unwrap();
+        match kind {
+            RecordedExport::NativePatch => {
+                assert!(text.contains("-original") && text.contains("+candidate"))
+            }
+            RecordedExport::Verification => assert!(text.contains("verification.none")),
+        }
+    }
+    let literal = format!(
+        "  touch {}\n# Unicode é 漢字\n  ",
+        root.path().join("must-not-run").display()
+    );
+    let path = backend.save_text(TextExport::StoredText, &literal).unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), literal);
+    assert!(!root.path().join("must-not-run").exists());
+    let frozen = crate::conversation_dump::Dump::load(
+        &store,
+        &session.id,
+        Some(&session.active_branch),
+        false,
+    )
+    .unwrap()
+    .markdown()
+    .unwrap();
+    assert_eq!(store.history(&session).unwrap(), before);
+    let Submission::CheckpointRecorded { event } = backend
+        .submit(Command::RecordCheckpoint {
+            target: target.clone(),
+            label: "  Explicit checkpoint é  ".into(),
+        })
+        .unwrap()
+    else {
+        panic!("checkpoint");
+    };
+    let checkpoint = store.git_checkpoint(&session, event).unwrap();
+    assert_eq!(checkpoint.label, "  Explicit checkpoint é  ");
+    assert_eq!(
+        std::fs::read_to_string(root.path().join(".git/HEAD")).unwrap(),
+        head
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.path().join(".git/index")).unwrap(),
+        "opaque unchanged index"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.path().join("file.txt")).unwrap(),
+        "candidate\n"
+    );
+    let owner = store.claim_execution(&session.id, None).unwrap();
+    assert!(backend
+        .submit(Command::RecordCheckpoint {
+            target: target.clone(),
+            label: "busy".into()
+        })
+        .is_err());
+    store.finish_execution(&session.id, &owner, None).unwrap();
+    drop(owner);
+    let cutoff = store.history(&session).unwrap().last().unwrap().0;
+    store.fork(&mut session, cutoff, "work").unwrap();
+    let before = store.history(&session).unwrap();
+    for kind in [RecordedExport::NativePatch, RecordedExport::Verification] {
+        assert!(backend
+            .submit(Command::ExportRecorded {
+                target: target.clone(),
+                kind
+            })
+            .is_err());
+    }
+    assert!(backend
+        .submit(Command::RecordCheckpoint {
+            target,
+            label: "stale".into()
+        })
+        .is_err());
+    let path = backend
+        .save_text(TextExport::Conversation, &frozen)
+        .unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), frozen);
+    assert_eq!(store.history(&session).unwrap(), before);
+    assert!(store
+        .usage_report(&session, crate::usage::Scope::Session)
+        .unwrap()
+        .calls
+        .is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn application_text_publication_rejects_size_and_symlink_destinations_without_partial_outputs() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let mut store = Store::open(root.path()).unwrap();
+    store.limits.blob_bytes = 4;
+    store.limits.export_bytes = 4;
+    let backend = LiveApplication::new(&store);
+    for kind in [TextExport::StoredText, TextExport::Conversation] {
+        assert!(backend.save_text(kind, "12345").is_err());
+    }
+    assert!(!store.directory.join("blobs").exists());
+    assert!(!root.path().join(".greenlight/exports").exists());
+    let outside = tempfile::tempdir().unwrap();
+    symlink(outside.path(), store.directory.join("blobs")).unwrap();
+    symlink(outside.path(), root.path().join(".greenlight/exports")).unwrap();
+    for kind in [TextExport::StoredText, TextExport::Conversation] {
+        assert!(backend.save_text(kind, "safe").is_err());
+    }
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+}

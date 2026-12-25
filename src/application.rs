@@ -287,6 +287,14 @@ impl Snapshot {
 }
 #[derive(Clone, Debug)]
 pub enum Command {
+    ExportRecorded {
+        target: Target,
+        kind: RecordedExport,
+    },
+    RecordCheckpoint {
+        target: Target,
+        label: String,
+    },
     KeepEdits {
         target: Target,
         selection: Box<crate::edit_review::Selection>,
@@ -371,6 +379,7 @@ pub enum Command {
 impl Command {
     pub fn target(&self) -> &Target {
         match self {
+            Self::ExportRecorded { target, .. } | Self::RecordCheckpoint { target, .. } => target,
             Self::ConfirmRestart { review } => &review.target,
             Self::ConfirmRevert { review } => &review.target,
             Self::KeepEdits { target, .. } => target,
@@ -399,6 +408,12 @@ pub struct ReviewerContinuation {
     pub job: String,
 }
 pub enum Submission {
+    Exported {
+        path: std::path::PathBuf,
+    },
+    CheckpointRecorded {
+        event: i64,
+    },
     EditsKept {
         count: usize,
     },
@@ -429,7 +444,9 @@ impl Submission {
     pub fn into_worker(self) -> Result<Runner> {
         match self {
             Self::Worker(worker) => Ok(worker),
-            Self::EditsKept { .. }
+            Self::Exported { .. }
+            | Self::CheckpointRecorded { .. }
+            | Self::EditsKept { .. }
             | Self::EditsReverted
             | Self::ManagerSaved { .. }
             | Self::RouteAccepted(_)
@@ -445,6 +462,7 @@ impl Submission {
     }
 }
 pub trait Application {
+    fn save_text(&self, kind: TextExport, text: &str) -> Result<std::path::PathBuf>;
     fn mcp_report(&self) -> Result<String>;
     fn acknowledge_mcp(&self, intent: &str, note: &str) -> Result<()>;
     fn workflows(&self) -> Result<Vec<crate::session_picker::WorkflowChoice>>;
@@ -472,6 +490,9 @@ impl<'a> LiveApplication<'a> {
     }
 }
 impl Application for LiveApplication<'_> {
+    fn save_text(&self, kind: TextExport, text: &str) -> Result<std::path::PathBuf> {
+        exports::save_text(self.store, kind, text)
+    }
     fn mcp_report(&self) -> Result<String> {
         self.store.mcp_report()
     }
@@ -764,6 +785,18 @@ impl Application for LiveApplication<'_> {
             .context("Application project root unavailable")?
             .to_path_buf();
         match command {
+            Command::ExportRecorded { kind, .. } => {
+                let path = match kind {
+                    RecordedExport::NativePatch => self.store.save_native_patch(&session, None)?,
+                    RecordedExport::Verification => {
+                        self.store.save_verification_export(&session)?
+                    }
+                };
+                Ok(Submission::Exported { path })
+            }
+            Command::RecordCheckpoint { label, .. } => Ok(Submission::CheckpointRecorded {
+                event: self.store.record_git_checkpoint(&root, &session, &label)?,
+            }),
             Command::KeepEdits { selection, .. } => Ok(Submission::EditsKept {
                 count: crate::edit_review::keep(&root, self.store, &session, &selection)?,
             }),
@@ -1031,3 +1064,7 @@ pub use edits::RevertReview;
 #[path = "application_inspections.rs"]
 mod inspections;
 pub use inspections::*;
+
+#[path = "application_exports.rs"]
+mod exports;
+pub use exports::{RecordedExport, TextExport};

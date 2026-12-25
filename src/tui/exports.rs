@@ -372,16 +372,72 @@ pub(super) fn with_terminal_suspended<T>(action: impl FnOnce() -> Result<T>) -> 
 }
 
 impl App {
-    pub(super) fn export_verification(&mut self, store: &Store) {
-        let result = self
-            .session()
-            .context("No selected session")
-            .and_then(|s| store.save_verification_export(s));
-        self.notice = match result {
-            Ok(path) => format!("Saved historical verification evidence: {}", path.display()),
-            Err(error) => {
-                format!("Verification export failed; no complete export produced: {error:#}")
+    pub(super) fn save_text_export(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
+        let source = if let Some(picker) = &self.compose.code {
+            Snapshot {
+                label: "selected code".into(),
+                text: picker
+                    .blocks
+                    .get(picker.index)
+                    .context("No code selected")?
+                    .clone(),
             }
+        } else {
+            self.export_snapshot()?
+        };
+        let path =
+            application.save_text(crate::application::TextExport::StoredText, &source.text)?;
+        self.notice = format!(
+            "Saved {} to {} · no command executed",
+            source.label,
+            path.display()
+        );
+        Ok(())
+    }
+    pub(super) fn export_recorded(
+        &mut self,
+        application: &dyn crate::application::Application,
+        kind: crate::application::RecordedExport,
+    ) {
+        use crate::application::{
+            Command as ApplicationCommand, RecordedExport, Submission, Target,
+        };
+        let result = (|| -> Result<PathBuf> {
+            let target = Target::from(self.session().context("No selected session")?);
+            let Submission::Exported { path } =
+                application.submit(ApplicationCommand::ExportRecorded { target, kind })?
+            else {
+                bail!("Unexpected export outcome; inspect saved exports before retrying");
+            };
+            Ok(path)
+        })();
+        self.notice = match (kind, result) {
+            (RecordedExport::NativePatch, Ok(path)) => format!("Native-history patch saved: {}. Shell/manual changes excluded; nothing staged or applied.", path.display()),
+            (RecordedExport::Verification, Ok(path)) => format!("Saved historical verification evidence: {}", path.display()),
+            (RecordedExport::NativePatch, Err(error)) => format!("Native patch export failed: {error:#}"),
+            (RecordedExport::Verification, Err(error)) => format!("Verification export failed; no complete export produced: {error:#}"),
+        };
+    }
+    pub(super) fn record_checkpoint(&mut self, application: &dyn crate::application::Application) {
+        use crate::application::{Command as ApplicationCommand, Submission, Target};
+        let result = (|| -> Result<i64> {
+            let target = Target::from(self.session().context("No selected session")?);
+            let Submission::CheckpointRecorded { event } =
+                application.submit(ApplicationCommand::RecordCheckpoint {
+                    target,
+                    label: "TUI checkpoint".into(),
+                })?
+            else {
+                bail!("Unexpected checkpoint outcome; inspect recorded state");
+            };
+            Ok(event)
+        })();
+        self.notice = match result {
+            Ok(event) => format!("Checkpoint #{event} recorded: Git identity/workspace hashes only; no Git commit or rollback."),
+            Err(error) => format!("Checkpoint operation failed; inspect history/recovery: {error:#}"),
         };
     }
 }
@@ -553,6 +609,71 @@ mod code_tests {
         assert_eq!(std::fs::read_to_string(saved.path()).unwrap(), body);
         assert_eq!(store.history(&session).unwrap(), before);
         assert!(app.runner.is_none() && app.manager_job.is_none());
+        assert!(app.compose.code.is_some());
+    }
+    #[test]
+    fn fake_exports_capture_exact_text_and_scope_without_workers_or_files() {
+        use crate::application::{
+            fixture::FakeApplication, Command as ApplicationCommand, RecordedExport, Submission,
+            Target, TextExport,
+        };
+        let fake = FakeApplication::default();
+        let mut app = App::new(None);
+        let text = "  printf not-executed\n# é 漢字\n  ";
+        app.compose.code = Some(compose::CodePicker {
+            blocks: vec![text.into()],
+            index: 0,
+        });
+        fake.saved_text
+            .borrow_mut()
+            .push_back(Err("publication refused".into()));
+        assert!(app.save_text_export(&fake).is_err());
+        assert!(app.compose.code.is_some());
+        fake.saved_text
+            .borrow_mut()
+            .push_back(Ok("/fixture/text-export.txt".into()));
+        app.save_text_export(&fake).unwrap();
+        assert_eq!(
+            fake.text_exports.borrow().as_slice(),
+            &[
+                (TextExport::StoredText, text.into()),
+                (TextExport::StoredText, text.into())
+            ]
+        );
+        assert!(app.notice.contains("no command executed"));
+        assert!(app.runner.is_none() && app.manager_job.is_none());
+        let session = Session {
+            id: "session".into(),
+            active_branch: "branch".into(),
+            workflow: "demo".into(),
+            current_step: "work".into(),
+            goal: "Goal".into(),
+            status: "ready".into(),
+        };
+        app.sessions = vec![session.clone()];
+        let target = Target::from(&session);
+        fake.outcomes
+            .borrow_mut()
+            .push_back(Err("stale branch".into()));
+        app.export_recorded(&fake, RecordedExport::Verification);
+        assert!(app.notice.contains("no complete export produced"));
+        for kind in [RecordedExport::NativePatch, RecordedExport::Verification] {
+            fake.outcomes
+                .borrow_mut()
+                .push_back(Ok(Submission::Exported {
+                    path: "/fixture/export".into(),
+                }));
+            app.export_recorded(&fake, kind);
+            assert!(
+                matches!(fake.commands.borrow().last().unwrap(), ApplicationCommand::ExportRecorded { target: captured, kind: captured_kind } if captured == &target && captured_kind == &kind)
+            );
+        }
+        app.record_checkpoint(&fake);
+        assert!(
+            matches!(fake.commands.borrow().last().unwrap(), ApplicationCommand::RecordCheckpoint { target: captured, label } if captured == &target && label == "TUI checkpoint")
+        );
+        assert!(app.notice.contains("no Git commit or rollback"));
+        assert!(fake.workers.borrow().is_empty());
         assert!(app.compose.code.is_some());
     }
 }

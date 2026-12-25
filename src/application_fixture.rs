@@ -3,6 +3,8 @@ use super::*;
 use std::{cell::RefCell, collections::VecDeque, sync::mpsc};
 #[derive(Default)]
 pub(crate) struct FakeApplication {
+    pub text_exports: RefCell<Vec<(TextExport, String)>>,
+    pub saved_text: RefCell<VecDeque<std::result::Result<std::path::PathBuf, String>>>,
     pub workflow_catalogs:
         RefCell<VecDeque<std::result::Result<Vec<crate::session_picker::WorkflowChoice>, String>>>,
     pub workflow_reads: std::cell::Cell<usize>,
@@ -29,6 +31,14 @@ pub(crate) struct FakeWorker {
     _answers: mpsc::Receiver<crate::approval_prompt::ApprovalReply>,
 }
 impl Application for FakeApplication {
+    fn save_text(&self, kind: TextExport, text: &str) -> Result<std::path::PathBuf> {
+        self.text_exports.borrow_mut().push((kind, text.into()));
+        self.saved_text
+            .borrow_mut()
+            .pop_front()
+            .context("No fixture text-save outcome")?
+            .map_err(anyhow::Error::msg)
+    }
     fn mcp_report(&self) -> Result<String> {
         self.mcp_reports
             .borrow_mut()
@@ -90,6 +100,8 @@ impl Application for FakeApplication {
             .map_err(anyhow::Error::msg)
     }
     fn submit(&self, command: Command) -> Result<Submission> {
+        let export = matches!(&command, Command::ExportRecorded { .. });
+        let checkpoint = matches!(&command, Command::RecordCheckpoint { .. });
         let keep_count = match &command {
             Command::KeepEdits { selection, .. } => Some(selection.files.len()),
             _ => None,
@@ -129,6 +141,14 @@ impl Application for FakeApplication {
         }
         if let Some(error) = self.submit_error.borrow().as_ref() {
             bail!("{error}");
+        }
+        if export {
+            return Ok(Submission::Exported {
+                path: "/fixture/export".into(),
+            });
+        }
+        if checkpoint {
+            return Ok(Submission::CheckpointRecorded { event: 42 });
         }
         if let Some(count) = keep_count {
             return Ok(Submission::EditsKept { count });
