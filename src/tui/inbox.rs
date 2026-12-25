@@ -58,8 +58,12 @@ impl Inbox {
     }
 }
 impl App {
-    pub(super) fn refresh_inbox(&mut self, store: &Store, force: bool) -> Result<()> {
-        self.load_inbox(&crate::application::LiveApplication::new(store), force)
+    pub(super) fn refresh_inbox(
+        &mut self,
+        application: &dyn crate::application::Application,
+        force: bool,
+    ) -> Result<()> {
+        self.load_inbox(application, force)
     }
     pub(super) fn load_inbox(
         &mut self,
@@ -277,18 +281,22 @@ impl App {
         self.inbox.generation = Some(key);
         Ok(())
     }
-    pub(super) fn open_inbox_item(&mut self, root: &Path, store: &Store) -> Result<bool> {
+    pub(super) fn open_inbox_item(
+        &mut self,
+        root: &Path,
+        application: &dyn crate::application::Application,
+    ) -> Result<bool> {
         let row = self
             .inbox
             .item()
             .cloned()
             .context("Select a pending request")?;
-        self.refresh_inbox(store, false)?;
+        self.refresh_inbox(application, false)?;
         if !self.inbox.rows.iter().any(|item| item.id == row.id) {
             bail!("Request expired or changed; choose another entry");
         }
         let session = Self::read_session(
-            &crate::application::LiveApplication::new(store),
+            application,
             &crate::application::Target {
                 session: row.session.clone(),
                 branch: row.branch.clone(),
@@ -303,7 +311,7 @@ impl App {
         self.artifact_browser = None;
         self.close_navigator();
         self.requested_session = Some(session.id.clone());
-        self.refresh(store)?;
+        self.refresh(application)?;
         self.clear_diagnostic();
         match row.target {
             Target::Question {
@@ -312,7 +320,7 @@ impl App {
                 question,
             } => {
                 let crate::application::Value::InboxChild(opened) = Self::read_inspection(
-                    &crate::application::LiveApplication::new(store),
+                    application,
                     &session,
                     crate::application::Query::InboxChild {
                         job: child,
@@ -327,11 +335,11 @@ impl App {
                 self.details.reviewer_index = opened.index;
                 self.location.chat_return =
                     Some((location::Tab::Inbox, Some(details::Page::Inbox), None));
-                return self.activate(shell::Action::ReplyChild, root, store);
+                return self.activate(shell::Action::ReplyChild, root, application);
             }
             Target::Child { child, attempt } => {
                 let crate::application::Value::InboxChild(opened) = Self::read_inspection(
-                    &crate::application::LiveApplication::new(store),
+                    application,
                     &session,
                     crate::application::Query::InboxChild {
                         job: child,
@@ -342,12 +350,12 @@ impl App {
                 else {
                     bail!("Unexpected Inbox child response");
                 };
-                self.open_run_details(details::Page::Reviewers, store);
+                self.open_run_details(details::Page::Reviewers, application);
                 self.details.reviewers = Some(opened.snapshot);
                 self.details.reviewer_index = opened.index;
                 self.location.chat_return =
                     Some((location::Tab::Inbox, Some(details::Page::Inbox), None));
-                return self.activate(shell::Action::OpenReviewer, root, store);
+                return self.activate(shell::Action::OpenReviewer, root, application);
             }
             Target::Live(id) => {
                 if !self
@@ -379,13 +387,13 @@ impl App {
             Target::Clarification(id) => {
                 self.progress.raw = true;
                 self.show_all = true;
-                self.refresh(store)?;
+                self.refresh(application)?;
                 self.event_index = self
                     .events
                     .iter()
                     .position(|e| e.id == id)
                     .context("Clarification record unavailable")?;
-                return self.activate(shell::Action::ReplyClarification, root, store);
+                return self.activate(shell::Action::ReplyClarification, root, application);
             }
             Target::Unavailable => {
                 self.context_detail = Some(row.body);
@@ -484,30 +492,42 @@ mod tests {
         let question = clarification(&store, &a);
         clarification(&store, &b);
         let mut app = App::new(Some(&a.id));
-        app.refresh(&store).unwrap();
-        app.refresh_inbox(&store, true).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
+        app.refresh_inbox(&crate::application::LiveApplication::new(&store), true)
+            .unwrap();
         assert_eq!(app.inbox.pending_count(), 1);
         assert_eq!(app.inbox.item().unwrap().session, a.id);
         let selected = app.inbox.selected.clone();
         app.inbox.project = true;
-        app.refresh_inbox(&store, false).unwrap();
+        app.refresh_inbox(&crate::application::LiveApplication::new(&store), false)
+            .unwrap();
         assert_eq!(app.inbox.pending_count(), 2);
         assert_eq!(app.inbox.selected, selected);
         let before = store.history(&a).unwrap();
-        app.open_run_details(details::Page::Inbox, &store);
-        app.refresh_run_details(&store);
+        app.open_run_details(
+            details::Page::Inbox,
+            &crate::application::LiveApplication::new(&store),
+        );
+        app.refresh_run_details(&crate::application::LiveApplication::new(&store));
         for (w, h) in [(80, 24), (120, 40)] {
             crate::tui::presentation_tests::screen(&mut app, w, h, "inbox-project");
         }
         assert_eq!(store.history(&a).unwrap(), before);
         store.event(&a, None, "manager.message", &serde_json::json!({"message_id":"answer", "text":"A", "clarification_thread":[{"question_event":question}]}).to_string()).unwrap();
-        app.refresh_inbox(&store, false).unwrap();
+        app.refresh_inbox(&crate::application::LiveApplication::new(&store), false)
+            .unwrap();
         assert_eq!(app.inbox.pending_count(), 1);
         assert!(
             app.inbox.item().is_none(),
             "expired selection must not retarget sibling"
         );
-        assert!(app.open_inbox_item(root.path(), &store).is_err());
+        assert!(app
+            .open_inbox_item(
+                root.path(),
+                &crate::application::LiveApplication::new(&store)
+            )
+            .is_err());
         assert!(app.runner.is_none() && app.manager_job.is_none());
     }
     #[test]
@@ -526,8 +546,12 @@ mod tests {
         prompt.live = pending.live.clone();
         app.approval_queue.push_back(prompt);
         app.dismiss_permission();
-        app.activate(shell::Action::Inbox, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::Inbox,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(
             app.inbox
                 .rows
@@ -543,7 +567,11 @@ mod tests {
             .find(|r| matches!(r.target,Target::Live(id) if id == second))
             .map(|r| r.id.clone());
         let before = store.history(&session).unwrap();
-        app.open_inbox_item(root.path(), &store).unwrap();
+        app.open_inbox_item(
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(app.approval.as_ref().unwrap().request_id, second);
         assert_eq!(app.approval_queue.front().unwrap().request_id, first);
         assert!(received.try_recv().is_err());
@@ -551,14 +579,20 @@ mod tests {
         assert_eq!(store.history(&session).unwrap(), before);
         app.dismiss_permission();
         drop(pending);
-        app.refresh_inbox(&store, false).unwrap();
+        app.refresh_inbox(&crate::application::LiveApplication::new(&store), false)
+            .unwrap();
         assert!(app
             .inbox
             .rows
             .iter()
             .all(|r| !matches!(r.target,Target::Live(id) if id == second)));
         assert!(app.inbox.item().is_none());
-        assert!(app.open_inbox_item(root.path(), &store).is_err());
+        assert!(app
+            .open_inbox_item(
+                root.path(),
+                &crate::application::LiveApplication::new(&store)
+            )
+            .is_err());
         assert!(received.try_recv().is_err());
     }
     #[test]
@@ -568,7 +602,8 @@ mod tests {
         let s = store.create("demo", "A", "work").unwrap();
         let owner = store.claim_execution(&s.id, None).unwrap();
         let mut app = App::new(Some(&s.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.inbox.availability_unknown());
         assert!(app
             .inbox

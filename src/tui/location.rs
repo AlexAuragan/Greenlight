@@ -306,7 +306,8 @@ mod tests {
         store.save(&s).unwrap();
         app.approval = None;
         app.runner = None;
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.clear_diagnostic();
         app.blocker_card = false;
         app.focus = Focus::Events;
@@ -314,27 +315,43 @@ mod tests {
     }
     fn key(app: &mut App, store: &Store, root: &Path, code: KeyCode) {
         assert!(!app
-            .on_key(KeyEvent::new(code, KeyModifiers::NONE), root, store)
+            .on_key(
+                KeyEvent::new(code, KeyModifiers::NONE),
+                root,
+                &crate::application::LiveApplication::new(store)
+            )
             .unwrap());
     }
     #[test]
     fn paused_inbox_enters_agent_chat_and_escape_returns_to_requests_with_draft() {
         let (root, store, s, mut app) = paused_agents();
         let before = store.history(&s).unwrap();
-        app.activate(shell::Action::Reviewers, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::Reviewers,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         for (w, h) in [(80, 24), (120, 40), (40, 14)] {
             crate::tui::presentation_tests::screen(&mut app, w, h, "polish-agents-list");
         }
         assert!(!app.footer_actions().contains(&shell::Action::GuideReviewer));
-        app.activate(shell::Action::InspectAgent, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::InspectAgent,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         for (w, h) in [(80, 24), (120, 40), (40, 14)] {
             crate::tui::presentation_tests::screen(&mut app, w, h, "polish-agent-status");
         }
         app.details.close();
-        app.activate(shell::Action::Inbox, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::Inbox,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(app.location.tab, Tab::Inbox);
         assert_eq!(app.inbox.pending_count(), 2);
         app.inbox.selected = app
@@ -389,8 +406,12 @@ mod tests {
         assert!(app
             .footer_actions()
             .contains(&shell::Action::ConversationDetails));
-        app.activate(shell::Action::ConversationDetails, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::ConversationDetails,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app
             .context_detail
             .as_ref()
@@ -506,7 +527,8 @@ mod tests {
             .contains(&shell::Action::ConversationDetails));
 
         assert!(!app.show_all);
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.event().unwrap().id, event);
         key(&mut app, &store, root.path(), KeyCode::Esc);
         assert_eq!(app.focus, Focus::Events);
@@ -531,7 +553,12 @@ mod tests {
             (shell::Action::Edits, Tab::Edits, "[3] Edits"),
             (shell::Action::Inbox, Tab::Inbox, "[4] Inbox"),
         ] {
-            app.activate(action, root.path(), &store).unwrap();
+            app.activate(
+                action,
+                root.path(),
+                &crate::application::LiveApplication::new(&store),
+            )
+            .unwrap();
             assert_eq!(app.location.tab, tab);
             let buffer =
                 crate::tui::presentation_tests::screen(&mut app, 120, 40, "polish-tab-location");
@@ -545,8 +572,12 @@ mod tests {
                 assert_eq!(row[badge].fg, theme::ERROR);
             }
         }
-        app.activate(shell::Action::Reviewers, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::Reviewers,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(app.location.tab, Tab::Activity);
         assert!(app.screen_context().0.contains("Agents"));
         key(&mut app, &store, root.path(), KeyCode::Esc);

@@ -42,15 +42,11 @@ pub(super) struct Composer {
 impl App {
     pub(super) fn capture_child_chat(
         &mut self,
-        store: &Store,
+        application: &dyn crate::application::Application,
         session: &Session,
         target: &ReviewerTarget,
     ) -> Result<()> {
-        self.load_child_chat(
-            &crate::application::LiveApplication::new(store),
-            session,
-            target,
-        )
+        self.load_child_chat(application, session, target)
     }
     pub(super) fn load_child_chat(
         &mut self,
@@ -173,7 +169,10 @@ impl App {
         self.compose.show_history = question.is_none();
         Ok(())
     }
-    pub(super) fn return_from_agent_chat(&mut self, store: &Store) {
+    pub(super) fn return_from_agent_chat(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) {
         if !self.conversing_with_child() {
             return;
         }
@@ -184,7 +183,7 @@ impl App {
             }) {
                 self.location.tab = tab;
                 if let Some(page) = page {
-                    self.open_run_details(page, store);
+                    self.open_run_details(page, application);
                     if let Some(child) = child {
                         if let Some(index) = self
                             .details
@@ -193,7 +192,7 @@ impl App {
                             .and_then(|s| s.jobs().iter().position(|j| j.id == child))
                         {
                             self.details.reviewer_index = index;
-                            self.refresh_run_details(store);
+                            self.refresh_run_details(application);
                         }
                     }
                 }
@@ -288,7 +287,11 @@ impl App {
             8192
         }
     }
-    pub(super) fn send_message(&mut self, root: &Path, store: &Store) {
+    pub(super) fn send_message(
+        &mut self,
+        root: &Path,
+        application: &dyn crate::application::Application,
+    ) {
         self.sync_draft();
         if self.composer.trim().is_empty() {
             self.notice = "Enter a message first; nothing sent.".into();
@@ -298,10 +301,7 @@ impl App {
             .session()
             .filter(|_| matches!(self.compose.mode, Mode::Command))
         {
-            match Self::read_session(
-                &crate::application::LiveApplication::new(store),
-                &crate::application::Target::from(selected),
-            ) {
+            match Self::read_session(application, &crate::application::Target::from(selected)) {
                 Ok(current) if current.active_branch == selected.active_branch => {}
                 Ok(_) => {
                     self.notice = "Target changed. Review the session/branch/step before sending; draft retained.".into();
@@ -315,13 +315,11 @@ impl App {
         }
         match self.compose.mode {
             Mode::Manager | Mode::Conversation => self.start_manager(
-                &crate::application::LiveApplication::new(store),
+                application,
                 self.composer.clone(),
                 self.compose.mode == Mode::Conversation,
             ),
-            Mode::Reviewer => {
-                self.submit_child_message(&crate::application::LiveApplication::new(store))
-            }
+            Mode::Reviewer => self.submit_child_message(application),
             Mode::Command => {
                 if !self.composer.starts_with('/') {
                     self.notice =
@@ -329,10 +327,10 @@ impl App {
                             .into();
                     return;
                 }
-                self.submit(root, store)
+                self.submit(root, application)
             }
             Mode::Step => {
-                self.resume_instruction(store, self.composer.clone());
+                self.resume_instruction(application, self.composer.clone());
             }
         }
     }
@@ -404,11 +402,12 @@ impl App {
         }
     }
 
-    pub(super) fn resume_instruction(&mut self, store: &Store, instruction: String) {
-        self.submit_step_resume(
-            &crate::application::LiveApplication::new(store),
-            instruction,
-        );
+    pub(super) fn resume_instruction(
+        &mut self,
+        application: &dyn crate::application::Application,
+        instruction: String,
+    ) {
+        self.submit_step_resume(application, instruction);
     }
     pub(super) fn submit_step_resume(
         &mut self,
@@ -997,7 +996,8 @@ mod tests {
         let store = Store::open(root.path()).unwrap();
         let session = store.create("demo", "Fixture goal", "work").unwrap();
         let mut app = App::new(Some(&session.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         (root, store, session, app)
     }
     fn server(root: &Path) -> (std::thread::JoinHandle<()>, String) {
@@ -1074,10 +1074,10 @@ mod tests {
         });
         (handle, env)
     }
-    fn wait(app: &mut App) {
+    fn wait(app: &mut App, application: &dyn crate::application::Application) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while app.runner.is_some() || app.manager_job.is_some() {
-            app.tick();
+            app.tick(application);
             assert!(Instant::now() < deadline, "{}", app.notice);
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1086,16 +1086,20 @@ mod tests {
     fn explicit_step_bypasses_manager_and_slash_prefixed_logs_are_verbatim() {
         let (root, store, session, mut app) = setup();
         let (http, env) = server(root.path());
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.manager_enabled);
         app.set_message_mode(Mode::Step);
         app.focus_composer();
         let instruction = "  /recover\nThese are literal logs, not a command.  \n";
         app.composer = instruction.into();
-        app.send_message(root.path(), &store);
+        app.send_message(
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app.runner.is_some());
         assert!(app.manager_job.is_none());
-        wait(&mut app);
+        wait(&mut app, &crate::application::LiveApplication::new(&store));
         http.join().unwrap();
         std::env::remove_var(env);
         let session = store.session(&session.id).unwrap();
@@ -1112,15 +1116,19 @@ mod tests {
     fn manager_question_is_literal_and_does_not_resume_workflow() {
         let (root, store, session, mut app) = setup();
         let (http, env) = server(root.path());
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.set_message_mode(Mode::Manager);
         app.focus_composer();
         app.composer = "/resume\nExplain these logs; don't execute them.".into();
         let original = app.composer.clone();
-        app.send_message(root.path(), &store);
+        app.send_message(
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app.manager_job.is_some());
         assert!(app.runner.is_none());
-        wait(&mut app);
+        wait(&mut app, &crate::application::LiveApplication::new(&store));
         http.join().unwrap();
         std::env::remove_var(env);
         assert_eq!(store.session(&session.id).unwrap().status, "ready");
@@ -1143,13 +1151,15 @@ mod tests {
         assert_eq!(app.composer, "Step instructions");
         let event = store.history(&session).unwrap()[0].0;
         store.fork(&mut session, event, "work").unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.composer.is_empty());
         app.composer = "Other branch".into();
         store
             .switch_branch(&mut session, &original_branch, "work")
             .unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.composer, "Step instructions");
         app.set_message_mode(Mode::Manager);
         assert_eq!(app.composer, "Manager question");
@@ -1167,15 +1177,22 @@ mod tests {
         app.composer = "Keep my instructions".into();
         let event = store.history(&session).unwrap()[0].0;
         store.fork(&mut session, event, "work").unwrap();
-        app.send_message(root.path(), &store);
+        app.send_message(
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app.notice.contains("Target changed"));
         assert_eq!(app.composer, "Keep my instructions");
         assert!(app.runner.is_none());
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.set_message_mode(Mode::Step);
         app.composer = "Never overwrite".into();
         let owner = store.claim_execution(&session.id, None).unwrap();
-        app.send_message(root.path(), &store);
+        app.send_message(
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app.runner.is_none());
         assert_eq!(app.composer, "Never overwrite");
         drop(owner);
@@ -1189,14 +1206,14 @@ mod tests {
         app.on_key(
             KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.composer, "Unsent logh");
         app.on_key(
             KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert!(app.shell.actions_focus);
@@ -1210,27 +1227,31 @@ mod tests {
             app.on_key(
                 KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
                 root.path(),
-                &store,
+                &crate::application::LiveApplication::new(&store),
             )
             .unwrap();
         }
         app.on_key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert!(app.help);
         app.on_key(
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.focus, Focus::Compose);
         assert_eq!(app.composer, "Unsent logh");
-        app.activate(shell::Action::Recipient, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::Recipient,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(app.compose.mode, Mode::Manager);
         assert!(app.composer.is_empty());
         assert!(app.runner.is_none());
@@ -1247,21 +1268,33 @@ mod tests {
         app.on_key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         app.new_session.as_mut().unwrap().goal = Some("Retained creation goal".into());
-        app.activate(shell::Action::BackWorkflow, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::BackWorkflow,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.new_session.as_ref().unwrap().goal.is_none());
-        app.activate(shell::Action::Continue, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::Continue,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(
             app.new_session.as_ref().unwrap().goal.as_deref(),
             Some("Retained creation goal")
         );
-        app.activate(shell::Action::Cancel, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::Cancel,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.new_session.is_none());
         assert!(store.list().unwrap().is_empty());
         app.new_form(&crate::application::LiveApplication::new(&store))
@@ -1271,14 +1304,26 @@ mod tests {
             Some("Retained creation goal")
         );
         app.new_session.as_mut().unwrap().goal = Some("  ".into());
-        app.activate(shell::Action::StartWorkflow, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::StartWorkflow,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.new_session.as_ref().unwrap().error.is_some());
         assert!(store.list().unwrap().is_empty());
-        app.activate(shell::Action::ClearGoal, root.path(), &store)
-            .unwrap();
-        app.activate(shell::Action::Cancel, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::ClearGoal,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
+        app.activate(
+            shell::Action::Cancel,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         app.new_form(&crate::application::LiveApplication::new(&store))
             .unwrap();
         assert!(app.new_session.as_ref().unwrap().goal.is_none());
@@ -1287,12 +1332,16 @@ mod tests {
     fn default_conversation_answers_without_starting_a_worker() {
         let (root, store, session, mut app) = setup();
         let (http, env) = server(root.path());
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.focus_composer();
         assert_eq!(app.compose.mode, Mode::Conversation);
         app.composer = "  Where are we? — é\n ".into();
-        app.send_message(root.path(), &store);
-        wait(&mut app);
+        app.send_message(
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        );
+        wait(&mut app, &crate::application::LiveApplication::new(&store));
         http.join().unwrap();
         std::env::remove_var(env);
         assert_eq!(store.session(&session.id).unwrap().status, "ready");
@@ -1305,15 +1354,19 @@ mod tests {
         for automatic in [false, true] {
             let (root, store, session, mut app) = setup();
             let (http, env) = server_replies(root.path(), "forward", if automatic { 2 } else { 1 });
-            app.refresh(&store).unwrap();
+            app.refresh(&crate::application::LiveApplication::new(&store))
+                .unwrap();
             if !automatic {
                 app.set_message_mode(Mode::Manager);
             }
             app.focus_composer();
             let original = "  Try threads — déjà\nKeep spacing.  ";
             app.composer = original.into();
-            app.send_message(root.path(), &store);
-            wait(&mut app);
+            app.send_message(
+                root.path(),
+                &crate::application::LiveApplication::new(&store),
+            );
+            wait(&mut app, &crate::application::LiveApplication::new(&store));
             http.join().unwrap();
             std::env::remove_var(env);
             let state = store.session(&session.id).unwrap();
@@ -1334,24 +1387,35 @@ mod tests {
     fn default_clarification_reply_preserves_the_original_and_can_route() {
         let (root, store, session, mut app) = setup();
         let (http, env) = server_replies(root.path(), "clarify", 1);
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.focus_composer();
         let original = "Optimize this — é\n ";
         app.composer = original.into();
-        app.send_message(root.path(), &store);
-        wait(&mut app);
+        app.send_message(
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        );
+        wait(&mut app, &crate::application::LiveApplication::new(&store));
         http.join().unwrap();
         std::env::remove_var(env);
         assert!(app
             .footer_actions()
             .contains(&shell::Action::ReplyClarification));
-        app.activate(shell::Action::ReplyClarification, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::ReplyClarification,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(app.compose.mode, Mode::Conversation);
         let (http, env) = server_replies(root.path(), "forward", 2);
         app.composer = "Use threads".into();
-        app.send_message(root.path(), &store);
-        wait(&mut app);
+        app.send_message(
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        );
+        wait(&mut app, &crate::application::LiveApplication::new(&store));
         http.join().unwrap();
         std::env::remove_var(env);
         let routes = store
@@ -1379,7 +1443,8 @@ mod tests {
         let (root, store, session, mut app) = setup();
         let (http, env) = server(root.path());
         let owner = store.claim_execution(&session.id, None).unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.approval = Some(ApprovalPrompt {
             origin: None,
             live: Default::default(),
@@ -1394,7 +1459,7 @@ mod tests {
         assert!(app.summary_running());
         assert!(app.runner.is_none());
         assert!(app.more_actions().contains(&shell::Action::CancelSummary));
-        wait(&mut app);
+        wait(&mut app, &crate::application::LiveApplication::new(&store));
         http.join().unwrap();
         std::env::remove_var(env);
         assert!(app.approval.is_some());
@@ -1413,8 +1478,12 @@ mod tests {
             1
         );
         app.approval = None;
-        app.activate(shell::Action::LatestSummary, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::LatestSummary,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app
             .context_detail
             .as_ref()
@@ -1486,11 +1555,16 @@ mod tests {
         store.save_continuation(&s, &cp).unwrap();
         // Questions are advertised while the owner is still live, but a human
         // decision owns input and cannot be bypassed by opening the notification.
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.questions.pending.len(), 1);
         assert!(app.notice.contains("needs your answer"));
-        app.activate(shell::Action::AnswerPending, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::AnswerPending,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(!app.composer_active());
         assert!(app.approval.is_some());
         store.finish_execution(&s.id, &owner, None).unwrap();
@@ -1508,7 +1582,8 @@ mod tests {
                 crate::parallel_review::INPUT_PENDING,
             )
             .unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.blocker_card = true;
         assert_eq!(
             app.attention.as_ref().unwrap().kind,
@@ -1518,7 +1593,8 @@ mod tests {
         assert!(app.footer_actions().contains(&shell::Action::AnswerPending));
         assert!(!app.footer_actions().contains(&shell::Action::RetrySaved));
         let notice = app.notice.clone();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.notice, notice); // No repeated notification or focus stealing.
         assert!(!app.composer_active());
         // Reproduce the user's attention/diagnostic More menu, then use its
@@ -1558,7 +1634,7 @@ mod tests {
         app.on_key(
             KeyEvent::new(KeyCode::Char('B'), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.details.page, Some(details::Page::Reviewers));
@@ -1569,14 +1645,21 @@ mod tests {
         app.runner = fake_worker;
         assert!(app.details.actions().contains(&shell::Action::OpenReviewer));
         // A read-only question reader still exists for explicit evidence inspection.
-        app.open_run_details(details::Page::ReviewerReport, &store);
+        app.open_run_details(
+            details::Page::ReviewerReport,
+            &crate::application::LiveApplication::new(&store),
+        );
         let reader = render(&app, 80, 24);
         assert!(reader.contains("[A] Assistant"));
         assert!(!reader.contains("Question ID:"));
         assert_eq!(app.export_snapshot().unwrap().text, question_text);
-        app.back_run_details(&store);
-        app.activate(shell::Action::Inbox, root.path(), &store)
-            .unwrap();
+        app.back_run_details(&crate::application::LiveApplication::new(&store));
+        app.activate(
+            shell::Action::Inbox,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(app.inbox.pending_count(), 1);
         assert!(app
             .inbox
@@ -1587,15 +1670,27 @@ mod tests {
         for (w, h) in [(80, 24), (120, 40), (40, 14)] {
             crate::tui::presentation_tests::screen(&mut app, w, h, "inbox-question");
         }
-        app.activate(shell::Action::InboxOpen, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::InboxOpen,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.composer_active());
         assert!(app.diagnostic.is_none());
-        app.close_surface(&store).unwrap();
-        // Enter/click on an unanswered child goes directly to its reply modal.
-        app.open_run_details(details::Page::Reviewers, &store);
-        app.activate(shell::Action::OpenReviewer, root.path(), &store)
+        app.close_surface(&crate::application::LiveApplication::new(&store))
             .unwrap();
+        // Enter/click on an unanswered child goes directly to its reply modal.
+        app.open_run_details(
+            details::Page::Reviewers,
+            &crate::application::LiveApplication::new(&store),
+        );
+        app.activate(
+            shell::Action::OpenReviewer,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.replying_to_child());
         assert!(app
             .footer_actions()
@@ -1611,15 +1706,27 @@ mod tests {
         assert!(!messages
             .iter()
             .any(|m| m.text.contains("SIBLING MUST NOT LEAK")));
-        app.activate(shell::Action::ChatHistory, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::ChatHistory,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         for (w, h) in [(80, 24), (120, 40), (40, 14)] {
             crate::tui::presentation_tests::screen(&mut app, w, h, "child-message-history");
         }
-        app.activate(shell::Action::ChatHistory, root.path(), &store)
-            .unwrap();
-        app.activate(shell::Action::CopyCode, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::ChatHistory,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
+        app.activate(
+            shell::Action::CopyCode,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(
             app.compose.code.as_ref().unwrap().blocks,
             vec!["python3 -m unittest -v\n"]
@@ -1627,17 +1734,25 @@ mod tests {
         for (w, h) in [(80, 24), (120, 40), (40, 14)] {
             crate::tui::presentation_tests::screen(&mut app, w, h, "child-code-copy");
         }
-        app.activate(shell::Action::CloseCode, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::CloseCode,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         app.composer = "Keep this unsent draft".into();
         let before_dismiss = store.history(&blocked).unwrap().len();
         // Help closes independently; it neither sends nor dismisses the reply.
-        app.activate(shell::Action::Help, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::Help,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         app.on_key(
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert!(!app.help);
@@ -1646,7 +1761,7 @@ mod tests {
         app.on_key(
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert!(!app.composer_active());
@@ -1656,7 +1771,7 @@ mod tests {
         app.on_key(
             KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert!(app.composer_active());
@@ -1674,7 +1789,7 @@ mod tests {
             app.on_key(
                 KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
                 root.path(),
-                &store,
+                &crate::application::LiveApplication::new(&store),
             )
             .unwrap();
             let _ = render(&app, 80, 24);
@@ -1691,7 +1806,10 @@ mod tests {
             fs::write(path.join("child-reply-80x24.txt"), render(&app, 80, 24)).unwrap();
             fs::write(path.join("child-reply-120x40.txt"), render(&app, 120, 40)).unwrap();
         }
-        app.send_message(root.path(), &store); // Fake GUI runner prevents auto-dispatch.
+        app.send_message(
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        ); // Fake GUI runner prevents auto-dispatch.
         assert!(app.composer.is_empty());
         let s = store.session(&s.id).unwrap();
         let event = store
@@ -1716,7 +1834,10 @@ mod tests {
         cp.id = "new-question".into();
         store.save_continuation(&s, &cp).unwrap();
         app.composer = "Keep this draft".into();
-        app.send_message(root.path(), &store);
+        app.send_message(
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        );
         assert_eq!(app.composer, "Keep this draft");
         assert!(app.notice.contains("question changed"));
         assert_eq!(
@@ -1756,7 +1877,8 @@ mod tests {
         }
         cp.id = "two-waiting-children".into();
         store.save_continuation(&s, &cp).unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.questions.pending.len(), 2);
         assert_eq!(app.focus, previous_focus);
         assert_eq!(app.composer, "Keep this draft");
@@ -1778,14 +1900,17 @@ mod tests {
                 "No additional checks",
             )
             .unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.questions.pending.len(), 1);
         assert_eq!(app.questions.pending[0].job, "sibling"); // A saved reply is not another unanswered question.
         store.close_continuation(&s, false).unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.questions.pending.is_empty()); // Retained historical questions are not live notifications.
         app.requested_session = Some("missing-session".into());
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.questions.pending.is_empty());
     }
 }

@@ -70,8 +70,12 @@ impl Job {
     }
 }
 impl App {
-    pub(super) fn prepare_artifact_review(&mut self, store: &Store, comment: bool) -> Result<()> {
-        self.prepare_artifact_draft(&crate::application::LiveApplication::new(store), comment)
+    pub(super) fn prepare_artifact_review(
+        &mut self,
+        application: &dyn crate::application::Application,
+        comment: bool,
+    ) -> Result<()> {
+        self.prepare_artifact_draft(application, comment)
     }
     fn prepare_artifact_draft(
         &mut self,
@@ -138,12 +142,11 @@ impl App {
     }
     pub(super) fn finish_artifact_review(
         &mut self,
-        store: &Store,
+        application: &dyn crate::application::Application,
         job: Job,
         edited: Result<String>,
     ) {
-        let result = edited
-            .and_then(|text| job.publish(&crate::application::LiveApplication::new(store), text));
+        let result = edited.and_then(|text| job.publish(application, text));
         match result {
             Ok(saved) => {
                 let comment = job.comment;
@@ -152,7 +155,7 @@ impl App {
                 let job_source = job.source;
                 drop(job);
                 if saved {
-                    if let Err(error) = self.refresh(store) {
+                    if let Err(error) = self.refresh(application) {
                         self.notice = format!("Review saved; refresh failed: {error:#}");
                         return;
                     }
@@ -161,11 +164,8 @@ impl App {
                     } else {
                         crate::tui::artifact_browser::Mode::Content
                     };
-                    match crate::tui::artifact_browser::Browser::open(
-                        &crate::application::LiveApplication::new(store),
-                        &session,
-                        &name,
-                    ) {
+                    match crate::tui::artifact_browser::Browser::open(application, &session, &name)
+                    {
                         Ok(mut browser) => {
                             if comment {
                                 browser.index = browser
@@ -176,8 +176,7 @@ impl App {
                             }
                             browser.mode = mode;
                             browser.reading = true;
-                            browser
-                                .load(&crate::application::LiveApplication::new(store), &session);
+                            browser.load(application, &session);
                             self.artifact_browser = Some(browser);
                             self.detail_scroll = 0;
                         }
@@ -215,7 +214,8 @@ mod tests {
             .unwrap();
         let base = store.artifact_versions(&s, "plan.md").unwrap()[0].event_id;
         let mut app = App::new(Some(&s.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.switch_view(View::Artifacts);
         (root, store, app, base)
     }
@@ -229,7 +229,7 @@ mod tests {
         app.on_key(
             KeyEvent::new(KeyCode::Char('e'), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         let job = app.pending_artifact_review.take().unwrap();
@@ -239,7 +239,11 @@ mod tests {
             0o600
         );
         let edited = job.edit_with(editor.to_str().unwrap());
-        app.finish_artifact_review(&store, job, edited);
+        app.finish_artifact_review(
+            &crate::application::LiveApplication::new(&store),
+            job,
+            edited,
+        );
         assert!(app.notice.contains("New user-authored"));
         assert!(!draft_path.exists());
         let session = app.session().unwrap().clone();
@@ -250,8 +254,11 @@ mod tests {
                 .content,
             "original"
         );
-        app.open_artifact_mode(&store, crate::tui::artifact_browser::Mode::Content)
-            .unwrap();
+        app.open_artifact_mode(
+            &crate::application::LiveApplication::new(&store),
+            crate::tui::artifact_browser::Mode::Content,
+        )
+        .unwrap();
         let browser = app.artifact_browser.as_mut().unwrap();
         browser.index = browser
             .versions
@@ -259,12 +266,24 @@ mod tests {
             .position(|v| v.event_id == base)
             .unwrap();
         browser.load(&crate::application::LiveApplication::new(&store), &session);
-        app.activate(shell::Action::CommentArtifact, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::CommentArtifact,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         let job = app.pending_artifact_review.take().unwrap();
-        app.finish_artifact_review(&store, job, Ok("note about original".into()));
-        app.activate(shell::Action::ArtifactComments, root.path(), &store)
-            .unwrap();
+        app.finish_artifact_review(
+            &crate::application::LiveApplication::new(&store),
+            job,
+            Ok("note about original".into()),
+        );
+        app.activate(
+            shell::Action::ArtifactComments,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app
             .artifact_browser
             .as_ref()
@@ -280,11 +299,17 @@ mod tests {
     #[test]
     fn unchanged_draft_saves_nothing_and_conflict_retains_private_recovery_copy() {
         let (_root, store, mut app, base) = setup();
-        app.prepare_artifact_review(&store, false).unwrap();
+        app.prepare_artifact_review(&crate::application::LiveApplication::new(&store), false)
+            .unwrap();
         let job = app.pending_artifact_review.take().unwrap();
-        app.finish_artifact_review(&store, job, Ok("original".into()));
+        app.finish_artifact_review(
+            &crate::application::LiveApplication::new(&store),
+            job,
+            Ok("original".into()),
+        );
         assert!(app.notice.contains("nothing saved"));
-        app.prepare_artifact_review(&store, false).unwrap();
+        app.prepare_artifact_review(&crate::application::LiveApplication::new(&store), false)
+            .unwrap();
         let job = app.pending_artifact_review.take().unwrap();
         let path = job.directory.path().join("draft.md");
         std::fs::write(&path, "my draft").unwrap();
@@ -292,7 +317,11 @@ mod tests {
         store
             .add_artifact(&session, "plan", "plan.md", "other revision")
             .unwrap();
-        app.finish_artifact_review(&store, job, Ok("my draft".into()));
+        app.finish_artifact_review(
+            &crate::application::LiveApplication::new(&store),
+            job,
+            Ok("my draft".into()),
+        );
         assert!(app
             .diagnostic
             .as_ref()
@@ -316,12 +345,17 @@ mod tests {
     fn saved_review_is_not_reported_as_absent_when_owner_cleanup_fails() {
         for comment in [false, true] {
             let (_root, store, mut app, base) = setup();
-            app.prepare_artifact_review(&store, comment).unwrap();
+            app.prepare_artifact_review(&crate::application::LiveApplication::new(&store), comment)
+                .unwrap();
             let job = app.pending_artifact_review.take().unwrap();
             let path = job.directory.path().join("draft.md");
             std::fs::write(&path, "saved user draft").unwrap();
             store.db.execute_batch("CREATE TRIGGER fail_review_cleanup BEFORE DELETE ON project_owner BEGIN SELECT RAISE(ABORT, 'fixture cleanup failure'); END;").unwrap();
-            app.finish_artifact_review(&store, job, Ok("saved user draft".into()));
+            app.finish_artifact_review(
+                &crate::application::LiveApplication::new(&store),
+                job,
+                Ok("saved user draft".into()),
+            );
             let diagnostic = app.diagnostic.as_ref().unwrap();
             assert!(diagnostic.contains("ownership-cleanup failure"));
             assert!(!diagnostic.contains("Artifact review not saved"));
@@ -344,7 +378,8 @@ mod tests {
     #[test]
     fn replaced_editor_file_cannot_follow_symlinks_and_failed_editor_cannot_import() {
         let (root, store, mut app, _) = setup();
-        app.prepare_artifact_review(&store, false).unwrap();
+        app.prepare_artifact_review(&crate::application::LiveApplication::new(&store), false)
+            .unwrap();
         let job = app.pending_artifact_review.take().unwrap();
         let script = root.path().join("failed-editor");
         std::fs::write(&script, "#!/bin/sh\nprintf 'draft' > \"$1\"\nexit 1\n").unwrap();

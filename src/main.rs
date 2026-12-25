@@ -903,7 +903,11 @@ async fn main() -> Result<()> {
         }
         Commands::Tui { session } => {
             config::load_config(&root)?;
-            tui::run(&root, session.as_deref())?;
+            tui::check_terminal()?;
+            let root = root.canonicalize()?;
+            let store = store::Store::open(&root)?;
+            let application = application::LiveApplication::new(&store);
+            tui::run(&root, &application, session.as_deref())?;
         }
         Commands::WorkspaceStatus { session, json } => {
             let store = store::Store::open(&root)?;

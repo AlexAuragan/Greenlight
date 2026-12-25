@@ -80,16 +80,18 @@ impl App {
             Err(error) => self.notice = format!("Created; not started — {error:#}"),
         }
     }
-    pub(super) fn submit_new_session(&mut self, store: &Store) -> Result<()> {
-        let application = crate::application::LiveApplication::new(store);
-        let Some(created) = self.create_selected_session(&application) else {
+    pub(super) fn submit_new_session(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
+        let Some(created) = self.create_selected_session(application) else {
             return Ok(());
         };
-        if let Err(error) = self.refresh(store) {
+        if let Err(error) = self.refresh(application) {
             self.notice = format!("Session created; refresh failed and execution was not started: {error:#}. Open the saved session rather than creating it again.");
             return Ok(());
         }
-        self.start_created_session(&application, &created);
+        self.start_created_session(application, &created);
         Ok(())
     }
 }

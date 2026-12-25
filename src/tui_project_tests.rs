@@ -20,7 +20,8 @@ fn busy_project_keeps_step_drafts_and_offers_owner_navigation_without_stealing_h
     let b = store.create("demo", "Selected workflow", "work").unwrap();
     let owner = store.claim_execution(&a.id, None).unwrap();
     let mut app = App::new(Some(&b.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(screen(&app).contains("Project busy"));
     assert!(app
         .footer_actions()
@@ -29,7 +30,10 @@ fn busy_project_keeps_step_drafts_and_offers_owner_navigation_without_stealing_h
         .footer_actions()
         .contains(&shell::Action::RefreshProject));
     app.composer = "Keep these original instructions".into();
-    app.resume_instruction(&store, app.composer.clone());
+    app.resume_instruction(
+        &crate::application::LiveApplication::new(&store),
+        app.composer.clone(),
+    );
     assert_eq!(app.composer, "Keep these original instructions");
     assert!(app.runner.is_none());
     assert!(app.notice.contains("Project busy"));
@@ -42,18 +46,22 @@ fn busy_project_keeps_step_drafts_and_offers_owner_navigation_without_stealing_h
     app.on_key(
         KeyEvent::new(KeyCode::Char('O'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.session().unwrap().id, b.id);
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
-    app.activate(shell::Action::OpenProjectOwner, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::OpenProjectOwner,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert_eq!(app.session().unwrap().id, a.id);
     assert!(app.runner.is_none());
     store.finish_execution(&a.id, &owner, None).unwrap();
@@ -82,11 +90,13 @@ fn creating_while_busy_retains_the_goal_as_an_idle_session_and_never_starts_a_wo
     let a = store.create("demo", "Owner", "work").unwrap();
     let owner = store.claim_execution(&a.id, None).unwrap();
     let mut app = App::new(Some(&a.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.new_form(&crate::application::LiveApplication::new(&store))
         .unwrap();
     app.new_session.as_mut().unwrap().goal = Some("My saved goal".into());
-    app.submit_new_session(&store).unwrap();
+    app.submit_new_session(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let new = app.session().unwrap();
     assert_ne!(new.id, a.id);
     assert_eq!(new.goal, "My saved goal");
@@ -105,8 +115,12 @@ fn creating_while_busy_retains_the_goal_as_an_idle_session_and_never_starts_a_wo
     assert!(app.other_project_owner());
     store.finish_execution(&a.id, &owner, None).unwrap();
     drop(owner);
-    app.activate(shell::Action::RefreshProject, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::RefreshProject,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(!app.other_project_owner());
     assert!(app.runner.is_none()); // refresh never queues or starts work
     assert!(app.notice.contains("Start explicitly"));
@@ -122,10 +136,15 @@ fn interrupted_maintenance_is_visible_and_can_be_recovered_from_its_owner_sessio
     }))
     .is_err());
     let mut app = App::new(Some(&b.id));
-    app.refresh(&store).unwrap();
-    assert!(screen(&app).contains("Project interrupted"));
-    app.activate(shell::Action::OpenProjectOwner, root.path(), &store)
+    app.refresh(&crate::application::LiveApplication::new(&store))
         .unwrap();
+    assert!(screen(&app).contains("Project interrupted"));
+    app.activate(
+        shell::Action::OpenProjectOwner,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert_eq!(app.session().unwrap().id, a.id);
     assert!(app
         .workspace
@@ -134,12 +153,16 @@ fn interrupted_maintenance_is_visible_and_can_be_recovered_from_its_owner_sessio
     app.on_key(
         KeyEvent::new(KeyCode::Char('R'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.notice.contains("Project execution interrupted"));
-    app.activate(shell::Action::RecoverOwner, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::RecoverOwner,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(store.project_status().unwrap().is_none());
     assert!(app.runner.is_none());
 }
@@ -151,7 +174,8 @@ fn claim_race_returns_typed_busy_feedback_and_restores_the_unsent_instruction() 
     let a = store.create("demo", "winner", "work").unwrap();
     let b = store.create("demo", "loser", "work").unwrap();
     let mut app = App::new(Some(&b.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let text = "Original instruction that lost the claim race".to_owned();
     app.compose.last_instruction = Some((app.compose.scope.clone(), text.clone()));
     app.composer.clear();
@@ -171,7 +195,7 @@ fn claim_race_returns_typed_busy_feedback_and_restores_the_unsent_instruction() 
         answers: std::sync::mpsc::channel().0,
         finished,
     });
-    app.tick();
+    app.tick(&crate::application::LiveApplication::new(&store));
     assert!(app.runner.is_none());
     assert_eq!(app.composer, text);
     assert!(app.notice.contains("Not started"));
@@ -192,7 +216,8 @@ fn blocker_arriving_during_refresh_cannot_leave_old_rows_tagged_as_current() {
     let external = Store::open(root.path()).unwrap();
     let mut session = store.create("demo", "goal", "work").unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let blocker = external
         .event(&session, Some("work"), "step.blocked", "evidence missing")
         .unwrap();
@@ -202,7 +227,8 @@ fn blocker_arriving_during_refresh_cannot_leave_old_rows_tagged_as_current() {
     // but the generation was stamped after the worker's final commit.
     app.activity_generation.as_mut().unwrap().revision = store.data_revision().unwrap();
     assert!(!app.events.iter().any(|e| e.id == blocker));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.events.iter().any(|e| e.id == blocker));
     assert!(app
         .diagnostic

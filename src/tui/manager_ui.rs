@@ -69,7 +69,7 @@ impl App {
         self.notice = "Generating an optional summary in the background (provider usage is recorded). Workflow continues independently.".into();
         Ok(())
     }
-    pub(super) fn poll_manager(&mut self) {
+    pub(super) fn poll_manager(&mut self, application: &dyn Application) {
         let Some(job) = self.manager_job.as_ref() else {
             return;
         };
@@ -83,14 +83,12 @@ impl App {
         let selected = self
             .session()
             .is_some_and(|s| s.id == job.session && s.active_branch == job.branch);
-        let root = job.root.clone();
         let automatic = job.automatic && !job.cancel.load(Ordering::SeqCst);
         let scope = (job.session.clone(), job.branch.clone());
         let summary = job.summary;
         self.manager_job = None;
         let handled = (|| -> Result<()> {
             let event = result.map_err(anyhow::Error::msg)?;
-            let store = Store::open(&root)?;
             if !selected {
                 self.notice = "Background result saved for its original session/branch; inspect its recorded history. No workflow execution started.".into();
                 return Ok(());
@@ -100,7 +98,6 @@ impl App {
                 session: scope.0,
                 branch: scope.1,
             };
-            let application = crate::application::LiveApplication::new(&store);
             let query = if summary {
                 Query::SummaryResult { event }
             } else {
@@ -118,9 +115,9 @@ impl App {
             let Value::ManagerReply(reply) = result else {
                 bail!("Unexpected manager result response");
             };
-            self.refresh(&store)?;
+            self.refresh(application)?;
             if automatic && matches!(reply.decision, crate::manager::Decision::Forward { .. }) {
-                self.deliver_manager_result(&store, event)?;
+                self.deliver_manager_result(application, event)?;
             } else {
                 self.notice=if matches!(reply.decision,crate::manager::Decision::Clarify{..}) {"Manager needs clarification. Open Manager replies and choose Reply to clarification."} else {"Manager reply saved. Any proposed route still requires explicit acceptance."}.into();
                 if may_present {
@@ -140,10 +137,13 @@ impl App {
             self.notice=format!("Background request/result unavailable: {error:#}. Inspect recorded history and provider diagnostics; no fallback execution was attempted.");
         }
     }
-    pub(super) fn deliver_manager_result(&mut self, store: &Store, event: i64) -> Result<()> {
-        let application = crate::application::LiveApplication::new(store);
-        let route = self.accept_manager_result(&application, event)?;
-        if let Err(error) = self.refresh(store) {
+    pub(super) fn deliver_manager_result(
+        &mut self,
+        application: &dyn crate::application::Application,
+        event: i64,
+    ) -> Result<()> {
+        let route = self.accept_manager_result(application, event)?;
+        if let Err(error) = self.refresh(application) {
             self.notice = format!(
                 "{} View refresh failed: {error:#}. Saved delivery state is retained.",
                 self.notice
@@ -154,7 +154,7 @@ impl App {
             && !self.reading_overlay()
             && self.focus != Focus::Compose
         {
-            if let Err(error) = self.prepare_manager_restart(store, &route.message_id) {
+            if let Err(error) = self.prepare_manager_restart(application, &route.message_id) {
                 self.notice = format!(
                     "Restart proposed; stop the worker before reviewing restoration: {error:#}"
                 );
@@ -352,13 +352,14 @@ mod tests {
             )
             .unwrap();
         let mut app = App::new(Some(&session.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         let (sent, finished) = mpsc::channel();
         sent.send(Ok(event)).unwrap();
         app.manager_job = Some(ManagerJob {
             session: session.id.clone(),
             branch: session.active_branch.clone(),
-            root: root.path().to_path_buf(),
+
             automatic: true,
             summary: false,
             finished,
@@ -390,10 +391,11 @@ mod tests {
                 _ => {
                     let other = store.create("demo", "Other", "work").unwrap();
                     app.requested_session = Some(other.id);
-                    app.refresh(&store).unwrap();
+                    app.refresh(&crate::application::LiveApplication::new(&store))
+                        .unwrap();
                 }
             }
-            app.poll_manager();
+            app.poll_manager(&crate::application::LiveApplication::new(&store));
             assert!(
                 store.manager_routes(&session).unwrap().is_empty(),
                 "{scenario}"
@@ -407,7 +409,8 @@ mod tests {
         for approval in [false, true] {
             let (_root, store, session, mut app, _event) = fixture(false);
             app.activity_query = "no matching result".into();
-            app.refresh(&store).unwrap();
+            app.refresh(&crate::application::LiveApplication::new(&store))
+                .unwrap();
             if approval {
                 app.approval = Some(ApprovalPrompt {
                     origin: None,
@@ -422,7 +425,7 @@ mod tests {
                 app.focus = Focus::Compose;
                 app.composer = "Unsent next message".into();
             }
-            app.poll_manager();
+            app.poll_manager(&crate::application::LiveApplication::new(&store));
             let routes = store.manager_routes(&session).unwrap();
             assert_eq!(routes.len(), 1, "{}", app.notice);
             assert_eq!(routes[0].state, "queued");
@@ -441,7 +444,7 @@ mod tests {
     fn automatic_restart_requires_review_and_does_not_restore_or_fork() {
         let (_root, store, session, mut app, _event) = fixture(true);
         let before = store.session(&session.id).unwrap();
-        app.poll_manager();
+        app.poll_manager(&crate::application::LiveApplication::new(&store));
         let after = store.session(&session.id).unwrap();
         assert_eq!(before.active_branch, after.active_branch);
         assert_eq!(before.current_step, after.current_step);

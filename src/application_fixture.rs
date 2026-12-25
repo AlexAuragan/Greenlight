@@ -3,6 +3,8 @@ use super::*;
 use std::{cell::RefCell, collections::VecDeque, sync::mpsc};
 #[derive(Default)]
 pub(crate) struct FakeApplication {
+    pub lookups: RefCell<Vec<String>>,
+    pub looked_up: RefCell<VecDeque<std::result::Result<Session, String>>>,
     pub text_exports: RefCell<Vec<(TextExport, String)>>,
     pub saved_text: RefCell<VecDeque<std::result::Result<std::path::PathBuf, String>>>,
     pub workflow_catalogs:
@@ -31,6 +33,14 @@ pub(crate) struct FakeWorker {
     _answers: mpsc::Receiver<crate::approval_prompt::ApprovalReply>,
 }
 impl Application for FakeApplication {
+    fn lookup_session(&self, id: &str) -> Result<Session> {
+        self.lookups.borrow_mut().push(id.into());
+        self.looked_up
+            .borrow_mut()
+            .pop_front()
+            .context("No fixture session lookup")?
+            .map_err(anyhow::Error::msg)
+    }
     fn save_text(&self, kind: TextExport, text: &str) -> Result<std::path::PathBuf> {
         self.text_exports.borrow_mut().push((kind, text.into()));
         self.saved_text
@@ -166,7 +176,7 @@ impl Application for FakeApplication {
                 session: session_id,
                 branch,
                 finished,
-                root: "/fixture".into(),
+
                 automatic,
                 summary,
                 cancel: Default::default(),

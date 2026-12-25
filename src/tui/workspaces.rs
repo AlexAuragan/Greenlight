@@ -143,7 +143,10 @@ impl Workspaces {
     }
 }
 impl App {
-    pub(super) fn reload_child_workspaces(&mut self, store: &Store) -> Result<()> {
+    pub(super) fn reload_child_workspaces(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         let s = self.session().cloned().context("No selected session")?;
         let scope = (s.id.clone(), s.active_branch.clone());
         let same = self.child_workspaces.scope.as_ref() == Some(&scope);
@@ -163,11 +166,8 @@ impl App {
             revision,
             ..Default::default()
         };
-        let crate::application::Value::WorkspaceCopies(copies) = Self::read_inspection(
-            &crate::application::LiveApplication::new(store),
-            &s,
-            crate::application::Query::WorkspaceCopies,
-        )?
+        let crate::application::Value::WorkspaceCopies(copies) =
+            Self::read_inspection(application, &s, crate::application::Query::WorkspaceCopies)?
         else {
             bail!("Unexpected workspace copies response");
         };
@@ -193,7 +193,7 @@ impl App {
         self.shell.actions_focus = false;
         Ok(())
     }
-    pub(super) fn workspace_back(&mut self, store: &Store) {
+    pub(super) fn workspace_back(&mut self, application: &dyn crate::application::Application) {
         let state = &mut self.child_workspaces;
         state.revision = state.revision.wrapping_add(1);
         self.detail_scroll = 0;
@@ -203,7 +203,7 @@ impl App {
         } else if state.review.take().is_some() || state.error.take().is_some() {
             state.selected.clear();
         } else {
-            self.back_run_details(store);
+            self.back_run_details(application);
         }
     }
     pub(super) fn confirm_workspace(
@@ -260,7 +260,11 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn workspace_action(&mut self, action: shell::Action, store: &Store) -> Result<()> {
+    pub(super) fn workspace_action(
+        &mut self,
+        action: shell::Action,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         use shell::Action::*;
         let s = self.session().cloned().context("No selected session")?;
         if self.details.page != Some(details::Page::Workspaces)
@@ -272,8 +276,8 @@ impl App {
         }
         self.child_workspaces.revision = self.child_workspaces.revision.wrapping_add(1);
         match action {
-            RefreshWorkspaces => self.reload_child_workspaces(store)?,
-            WorkspaceBack | CancelWorkspace => self.workspace_back(store),
+            RefreshWorkspaces => self.reload_child_workspaces(application)?,
+            WorkspaceBack | CancelWorkspace => self.workspace_back(application),
             WorkspaceRow(index) => {
                 if self.child_workspaces.review.is_some() {
                     if self
@@ -283,11 +287,11 @@ impl App {
                         .is_some_and(|r| index < r.files.len())
                     {
                         self.child_workspaces.file = index;
-                        self.workspace_action(OpenWorkspace, store)?;
+                        self.workspace_action(OpenWorkspace, application)?;
                     }
                 } else if index < self.child_workspaces.rows.len() {
                     self.child_workspaces.index = index;
-                    self.workspace_action(OpenWorkspace, store)?;
+                    self.workspace_action(OpenWorkspace, application)?;
                 }
             }
             OpenWorkspace => {
@@ -312,7 +316,7 @@ impl App {
                         .context("No workspace selected")?;
                     if row.discarded {
                         self.details.text = match Self::read_inspection(
-                            &crate::application::LiveApplication::new(store),
+                            application,
                             &s,
                             crate::application::Query::WorkspaceStatus {
                                 workspace: row.id.clone(),
@@ -329,7 +333,7 @@ impl App {
                         return Ok(());
                     }
                     match Self::read_inspection(
-                        &crate::application::LiveApplication::new(store),
+                        application,
                         &s,
                         crate::application::Query::WorkspaceProposal {
                             workspace: row.id.clone(),
@@ -376,7 +380,7 @@ impl App {
                     .row()
                     .context("No workspace selected")?;
                 self.details.text = match Self::read_inspection(
-                    &crate::application::LiveApplication::new(store),
+                    application,
                     &s,
                     crate::application::Query::WorkspaceStatus {
                         workspace: row.id.clone(),
@@ -398,9 +402,7 @@ impl App {
                     pending.choose = !pending.choose;
                 }
             }
-            ConfirmWorkspace => {
-                self.confirm_workspace(&crate::application::LiveApplication::new(store))?
-            }
+            ConfirmWorkspace => self.confirm_workspace(application)?,
             ContinueWorkspace => {
                 if self.runner.is_some() {
                     bail!("Wait for current work to stop");
@@ -413,9 +415,9 @@ impl App {
                     .continuation
                     .clone()
                     .context("Child is no longer continuable")?;
-                use crate::application::{Application, Command, LiveApplication, Target};
+                use crate::application::{Command, Target};
                 self.runner = Some(
-                    LiveApplication::new(store)
+                    application
                         .submit(Command::ContinueReviewer {
                             target: Target::from(&s),
                             checkpoint,
@@ -499,7 +501,7 @@ impl App {
                             .context("No workspace selected")?;
                         let crate::application::Value::WorkspaceCopyStamp(stamp) =
                             Self::read_inspection(
-                                &crate::application::LiveApplication::new(store),
+                                application,
                                 &s,
                                 crate::application::Query::WorkspaceCopyStamp {
                                     workspace: row.id.clone(),

@@ -934,23 +934,20 @@ impl App {
     }
     pub(super) fn open_artifact_mode(
         &mut self,
-        store: &Store,
+        application: &dyn crate::application::Application,
         mode: crate::tui::artifact_browser::Mode,
     ) -> Result<()> {
         let session = self.session().cloned().context("No selected session")?;
         if self.artifact_browser.is_none() {
             let artifact = self.artifact().context("No selected artifact")?;
-            let mut browser = crate::tui::artifact_browser::Browser::open(
-                &crate::application::LiveApplication::new(store),
-                &session,
-                &artifact.name,
-            )?;
+            let mut browser =
+                crate::tui::artifact_browser::Browser::open(application, &session, &artifact.name)?;
             browser.index = browser
                 .versions
                 .iter()
                 .position(|v| v.event_id == artifact.event_id)
                 .context("Selected artifact version unavailable")?;
-            browser.load(&crate::application::LiveApplication::new(store), &session);
+            browser.load(application, &session);
             self.artifact_browser = Some(browser);
         }
         let browser = self.artifact_browser.as_mut().unwrap();
@@ -959,11 +956,16 @@ impl App {
         }
         browser.mode = mode;
         browser.reading = mode != crate::tui::artifact_browser::Mode::Content;
-        browser.load(&crate::application::LiveApplication::new(store), &session);
+        browser.load(application, &session);
         self.detail_scroll = 0;
         Ok(())
     }
-    pub(super) fn activate(&mut self, action: Action, root: &Path, store: &Store) -> Result<bool> {
+    pub(super) fn activate(
+        &mut self,
+        action: Action,
+        root: &Path,
+        application: &dyn crate::application::Application,
+    ) -> Result<bool> {
         use super::actions::DecisionLayer;
         use Action::*;
         if self.partial_history
@@ -972,9 +974,7 @@ impl App {
             && !self.reading_overlay()
             && matches!(action, Open | Copy | Editor)
         {
-            if let Err(error) =
-                self.load_selected_event(&crate::application::LiveApplication::new(store))
-            {
+            if let Err(error) = self.load_selected_event(application) {
                 self.raise_diagnostic(format!("Exact event unavailable: {error:#}"));
                 return Ok(false);
             }
@@ -1038,7 +1038,7 @@ impl App {
             self.shell.more = false;
         }
         match action {
-            ConversationDetails => self.open_conversation_details(store)?,
+            ConversationDetails => self.open_conversation_details(application)?,
             ChatHistory => {
                 self.compose.show_history = !self.compose.show_history;
                 self.detail_scroll = 0;
@@ -1080,21 +1080,21 @@ impl App {
                     text: code,
                 }));
             }
-            SaveText => self.save_text_export(&crate::application::LiveApplication::new(store))?,
+            SaveText => self.save_text_export(application)?,
             Inbox => {
                 self.clear_diagnostic();
                 self.context_detail = None;
                 self.artifact_browser = None;
                 self.close_navigator();
-                self.refresh_inbox(store, true)?;
-                self.open_run_details(details::Page::Inbox, store);
+                self.refresh_inbox(application, true)?;
+                self.open_run_details(details::Page::Inbox, application);
             }
             RefreshInbox => {
-                self.refresh_inbox(store, true)?;
+                self.refresh_inbox(application, true)?;
             }
             InboxScope => {
                 self.inbox.project = !self.inbox.project;
-                self.refresh_inbox(store, true)?;
+                self.refresh_inbox(application, true)?;
             }
             InboxEvidence => {
                 let item = self.inbox.item().context("Select a request")?;
@@ -1104,10 +1104,10 @@ impl App {
                 ));
                 self.detail_scroll = 0;
             }
-            InboxOpen => return self.open_inbox_item(root, store),
+            InboxOpen => return self.open_inbox_item(root, application),
             InboxRow(index) => {
                 self.inbox.selected = self.inbox.rows.get(index).map(|row| row.id.clone());
-                return self.open_inbox_item(root, store);
+                return self.open_inbox_item(root, application);
             }
             RawEvidence => {
                 let event = self.event().context("No selected record")?;
@@ -1121,7 +1121,7 @@ impl App {
                 self.progress.raw = !self.progress.raw;
                 self.show_all = self.progress.raw;
                 self.progress.inspect_group = false;
-                self.refresh(store)?;
+                self.refresh(application)?;
             }
             ExpandProgress => {
                 if let Some((group, _)) = self.progress.selected() {
@@ -1138,34 +1138,31 @@ impl App {
             ProgressUp => self.progress_up(),
             ProgressRow(index) => {
                 self.progress.index = index;
-                self.open_progress_selection(root, store)?;
+                self.open_progress_selection(root, application)?;
             }
-            ContinueGuidance => {
-                match self.continue_guidance(&crate::application::LiveApplication::new(store)) {
-                    Ok(()) => {
-                        self.clear_diagnostic();
-                        self.refresh(store)?;
-                        self.notice="Review hold resolved using the recorded success edge. No step was repeated; resume the next ready step explicitly.".into();
-                    }
-                    Err(error) => self.notice = format!("Cannot continue: {error:#}"),
+            ContinueGuidance => match self.continue_guidance(application) {
+                Ok(()) => {
+                    self.clear_diagnostic();
+                    self.refresh(application)?;
+                    self.notice="Review hold resolved using the recorded success edge. No step was repeated; resume the next ready step explicitly.".into();
                 }
-            }
+                Err(error) => self.notice = format!("Cannot continue: {error:#}"),
+            },
             ReviewGuidanceRestart => {
                 let message = self
                     .selected_route_message()
                     .context("Select an undelivered instruction")?;
-                if let Err(error) = self.prepare_manager_restart(store, &message) {
+                if let Err(error) = self.prepare_manager_restart(application, &message) {
                     self.notice = format!("Restart review unavailable: {error:#}");
                 }
             }
             RouteStatus => {
                 let session = self.session().context("No session selected")?;
-                use crate::application::{Application, Query, Target, Value};
+                use crate::application::{Query, Target, Value};
                 let target = Target::from(session);
-                let (_, Value::ManagerRoutes(routes)) =
-                    crate::application::LiveApplication::new(store)
-                        .query(&target, Query::ManagerRoutes)?
-                        .unpack(&target)?
+                let (_, Value::ManagerRoutes(routes)) = application
+                    .query(&target, Query::ManagerRoutes)?
+                    .unpack(&target)?
                 else {
                     bail!("Unexpected route response");
                 };
@@ -1180,7 +1177,7 @@ impl App {
                 let event = self
                     .selected_route_event()
                     .context("Select a manager forward proposal")?;
-                if let Err(error) = self.deliver_manager_result(store, event) {
+                if let Err(error) = self.deliver_manager_result(application, event) {
                     self.notice = format!("Route not delivered: {error:#}. Original retained.");
                 }
             }
@@ -1188,22 +1185,19 @@ impl App {
                 let message = self
                     .selected_route_message()
                     .context("Select a manager delivery record")?;
-                use crate::application::{Application, Command, Submission, Target};
+                use crate::application::{Command, Submission, Target};
                 let target = Target::from(self.session().context("No session")?);
-                self.notice = match crate::application::LiveApplication::new(store)
-                    .submit(Command::WithdrawRoute { target, message })
-                {
+                self.notice = match application.submit(Command::WithdrawRoute { target, message }) {
                     Ok(Submission::DecisionRecorded) => {
                         "Instruction withdrawn; original evidence retained.".into()
                     }
                     Ok(_) => "Unexpected withdrawal outcome; inspect recorded state.".into(),
                     Err(error) => format!("Cannot withdraw: {error:#}"),
                 };
-                self.refresh(store)?;
+                self.refresh(application)?;
             }
             OpenProjectOwner => {
-                use crate::application::Application;
-                if let Some(owner) = crate::application::LiveApplication::new(store)
+                if let Some(owner) = application
                     .project()?
                     .ownership
                     .map_err(anyhow::Error::msg)?
@@ -1214,15 +1208,15 @@ impl App {
                     self.requested_session = Some(owner.id);
                     self.shell.sessions = false;
                     self.clear_diagnostic();
-                    self.refresh(store)?;
+                    self.refresh(application)?;
                     self.notice = "Opened project owner. Other clients' approval/input waits may be unavailable here; browsing does not stop the worker.".into();
                 } else {
-                    self.refresh(store)?;
+                    self.refresh(application)?;
                     self.notice = "Project owner changed; refreshed.".into();
                 }
             }
             RefreshProject => {
-                self.refresh(store)?;
+                self.refresh(application)?;
                 self.notice = self
                     .project
                     .as_ref()
@@ -1255,30 +1249,30 @@ impl App {
                 self.artifact_browser = None;
                 self.context_detail = None;
                 self.clear_diagnostic();
-                self.open_run_details(details::Page::Workspaces, store);
-                self.reload_child_workspaces(store)?;
+                self.open_run_details(details::Page::Workspaces, application);
+                self.reload_child_workspaces(application)?;
                 self.child_workspaces.prepare = selected;
             }
             RefreshWorkspaces | OpenWorkspace | WorkspaceBack | PrepareWorkspace
             | BindWorkspace | ContinueWorkspace | ToggleWorkspaceFile | ImportWorkspace
             | DiscardWorkspace | WorkspaceStatus | ChooseWorkspace | ConfirmWorkspace
             | CancelWorkspace | WorkspaceRow(_) => {
-                self.workspace_action(action, store)?;
+                self.workspace_action(action, application)?;
             }
-            AnswerPending => return self.open_pending_question(root, store),
+            AnswerPending => return self.open_pending_question(root, application),
             Reviewers => {
                 self.artifact_browser = None;
                 self.context_detail = None;
                 self.clear_diagnostic();
-                self.open_run_details(details::Page::Reviewers, store);
+                self.open_run_details(details::Page::Reviewers, application);
                 self.location.tab = location::Tab::Activity;
             }
             RefreshReviewers => {
                 self.details.reviewers = None;
                 self.details.reviewer_index = 0;
-                self.refresh_run_details(store);
+                self.refresh_run_details(application);
             }
-            InspectAgent => self.open_run_details(details::Page::ReviewerReport, store),
+            InspectAgent => self.open_run_details(details::Page::ReviewerReport, application),
             DrillAgent => {
                 let selected = self.details.reviewers.as_ref().and_then(|s| {
                     s.jobs()
@@ -1330,7 +1324,7 @@ impl App {
                     return self.activate(
                         if question { ReplyChild } else { GuideReviewer },
                         root,
-                        store,
+                        application,
                     );
                 }
 
@@ -1341,7 +1335,7 @@ impl App {
                             .get(self.details.reviewer_index)
                             .is_some_and(|state| state == "Waiting for your reply")
                 }) {
-                    return self.activate(ReplyChild, root, store);
+                    return self.activate(ReplyChild, root, application);
                 }
                 if self
                     .details
@@ -1350,7 +1344,7 @@ impl App {
                     .and_then(|s| s.jobs().get(self.details.reviewer_index))
                     .is_some()
                 {
-                    self.open_run_details(details::Page::ChildConversation, store);
+                    self.open_run_details(details::Page::ChildConversation, application);
                 }
             }
             ChildConversation => {
@@ -1362,7 +1356,7 @@ impl App {
                     .is_some()
                 {
                     self.details.child_conversation = None;
-                    self.open_run_details(details::Page::ChildConversation, store);
+                    self.open_run_details(details::Page::ChildConversation, application);
                 }
             }
             RefreshChildConversation => {
@@ -1378,11 +1372,8 @@ impl App {
                     .context("No selected child")?
                     .id
                     .clone();
-                let next = crate::tui::reviewers::read(
-                    &crate::application::LiveApplication::new(store),
-                    selected,
-                )?
-                .context("No child group")?;
+                let next = crate::tui::reviewers::read(application, selected)?
+                    .context("No child group")?;
                 if old.checkpoint.session != next.checkpoint.session
                     || old.checkpoint.branch != next.checkpoint.branch
                     || old.checkpoint.attempt.is_none()
@@ -1403,7 +1394,7 @@ impl App {
                 self.details.reviewers = Some(next);
                 self.details.reviewer_index = index;
                 self.details.child_conversation = None;
-                self.refresh_run_details(store);
+                self.refresh_run_details(application);
             }
             GuideReviewer | ReplyChild => {
                 if self.location.chat_return.is_none() {
@@ -1483,7 +1474,7 @@ impl App {
                         )
                     })
                     .unwrap_or_default();
-                self.capture_child_chat(store, &session, &target)?;
+                self.capture_child_chat(application, &session, &target)?;
                 let answering_question = target.question.is_some();
                 self.compose
                     .reviewer_targets
@@ -1494,22 +1485,22 @@ impl App {
                 self.shell.actions_focus = false;
             }
             StopReviewer => {
-                self.stop_inspected_reviewer(&crate::application::LiveApplication::new(store));
-                self.refresh_run_details(store);
+                self.stop_inspected_reviewer(application);
+                self.refresh_run_details(application);
             }
             RetryReviewer => {
-                self.continue_inspected_reviewer(&crate::application::LiveApplication::new(store))?;
+                self.continue_inspected_reviewer(application)?;
             }
             RetrySaved => {
-                self.retry_saved_request(&crate::application::LiveApplication::new(store), false);
+                self.retry_saved_request(application, false);
             }
             RetrySavedManager => {
-                self.retry_saved_request(&crate::application::LiveApplication::new(store), true);
+                self.retry_saved_request(application, true);
             }
             ResumeProvider => {
-                self.refresh(store)?;
+                self.refresh(application)?;
                 if self.saved_workflow_request {
-                    return self.activate(RetrySaved, root, store);
+                    return self.activate(RetrySaved, root, application);
                 }
                 if !self
                     .attention
@@ -1522,7 +1513,7 @@ impl App {
                 self.clear_diagnostic();
                 let draft = self.composer.clone();
                 let last_instruction = self.compose.last_instruction.clone();
-                self.resume_instruction(store, String::new());
+                self.resume_instruction(application, String::new());
                 self.composer = draft;
                 self.compose.last_instruction = last_instruction;
             }
@@ -1535,16 +1526,16 @@ impl App {
             ConversationDump => {
                 self.diagnostic = None;
                 self.diagnostic_attention = false;
-                self.open_conversation_dump(store);
+                self.open_conversation_dump(application);
             }
             CopyDump => {
                 self.start_copy();
             }
             RefreshDump => {
-                self.reload_conversation_dump(store);
+                self.reload_conversation_dump(application);
             }
             SaveDump => {
-                self.save_conversation_dump(&crate::application::LiveApplication::new(store));
+                self.save_conversation_dump(application);
             }
             FullDiagnostic => {
                 if self.diagnostic_attention
@@ -1585,10 +1576,7 @@ impl App {
             }
             ReplyClarification => {
                 let event = self.event().context("Select a clarification")?.id;
-                self.reply_to_manager_clarification(
-                    &crate::application::LiveApplication::new(store),
-                    event,
-                )?;
+                self.reply_to_manager_clarification(application, event)?;
             }
             Conversation => {
                 self.clear_diagnostic();
@@ -1597,12 +1585,12 @@ impl App {
             }
             CancelSummary => self.cancel_manager(),
             GenerateSummary => {
-                self.start_summary(&crate::application::LiveApplication::new(store))?;
+                self.start_summary(application)?;
             }
             LatestSummary => {
                 let session = self.session().context("Select a session")?;
                 let crate::application::Value::LatestSummary(summary) = Self::read_inspection(
-                    &crate::application::LiveApplication::new(store),
+                    application,
                     session,
                     crate::application::Query::LatestSummary,
                 )?
@@ -1619,7 +1607,7 @@ impl App {
                 self.focus_composer();
             }
             RecoverOwner => {
-                self.recover_owner_action(store)?;
+                self.recover_owner_action(application)?;
             }
             WriteGuidance => {
                 self.clear_diagnostic();
@@ -1629,7 +1617,7 @@ impl App {
             CompareBranches => {
                 let session = self.session().context("Select a session")?;
                 let crate::application::Value::CompareBranches(report) = Self::read_inspection(
-                    &crate::application::LiveApplication::new(store),
+                    application,
                     session,
                     crate::application::Query::CompareBranches,
                 )?
@@ -1641,7 +1629,7 @@ impl App {
             }
             RestartReview => {
                 self.clear_diagnostic();
-                self.open_restart(store);
+                self.open_restart(application);
             }
             SendStep | SendQuestion | SendConversation | SendCommand | SendReviewer
             | SendChildReply => {
@@ -1655,7 +1643,7 @@ impl App {
                 if self.compose.mode != expected || self.focus != Focus::Compose {
                     bail!("Message target changed; review the recipient before sending")
                 }
-                self.send_message(root, store);
+                self.send_message(root, application);
             }
             StopManager => {
                 self.cancel_manager();
@@ -1683,10 +1671,10 @@ impl App {
                 self.restore_instruction();
             }
             Continue | StartWorkflow => {
-                self.submit_new_session(store)?;
+                self.submit_new_session(application)?;
             }
             Cancel | Close => {
-                self.close_surface(store)?;
+                self.close_surface(application)?;
             }
             ClearGoal => {
                 self.compose.creation_goal.clear();
@@ -1722,18 +1710,15 @@ impl App {
                     .and_then(|r| r.report.clone())
                     .context("No final report recorded")?;
                 let session = self.session().context("No selected session")?;
-                let mut browser = crate::tui::artifact_browser::Browser::open(
-                    &crate::application::LiveApplication::new(store),
-                    session,
-                    &name,
-                )?;
+                let mut browser =
+                    crate::tui::artifact_browser::Browser::open(application, session, &name)?;
                 browser.index = browser
                     .versions
                     .iter()
                     .position(|v| v.event_id == id)
                     .context("Final report version no longer visible")?;
                 browser.reading = true;
-                browser.load(&crate::application::LiveApplication::new(store), session);
+                browser.load(application, session);
                 self.artifact_browser = Some(browser);
                 self.detail_scroll = 0;
             }
@@ -1754,9 +1739,9 @@ impl App {
             }
             ReviewEdits => {
                 self.switch_view(View::Edits);
-                self.refresh_edits(&crate::application::LiveApplication::new(store));
+                self.refresh_edits(application);
             }
-            GroupedReview => self.open_grouped_review(store),
+            GroupedReview => self.open_grouped_review(application),
             PreviousGroup | NextGroup => {
                 if let Some(review) = &self.details.groups {
                     self.details.group_index = move_index(
@@ -1765,14 +1750,14 @@ impl App {
                         review.len(self.details.groups_by_step),
                     );
                     self.detail_scroll = 0;
-                    self.refresh_run_details(store);
+                    self.refresh_run_details(application);
                 }
             }
             GroupSteps | GroupAttempts => {
                 self.details.groups_by_step = action == GroupSteps;
                 self.details.group_index = 0;
                 self.detail_scroll = 0;
-                self.refresh_run_details(store);
+                self.refresh_run_details(application);
             }
             PreviousHunk | NextHunk => self.navigate_hunk(action == PreviousHunk),
             FullDiff => {
@@ -1782,32 +1767,34 @@ impl App {
                 self.notice = "Full recorded file diff; no files changed.".into();
             }
             ExportVerification => self.export_recorded(
-                &crate::application::LiveApplication::new(store),
+                application,
                 crate::application::RecordedExport::Verification,
             ),
-            ExportNativePatch => self.export_recorded(
-                &crate::application::LiveApplication::new(store),
-                crate::application::RecordedExport::NativePatch,
-            ),
-            RecordCheckpoint => {
-                self.record_checkpoint(&crate::application::LiveApplication::new(store))
+            ExportNativePatch => {
+                self.export_recorded(application, crate::application::RecordedExport::NativePatch)
             }
+            RecordCheckpoint => self.record_checkpoint(application),
             EditArtifact | CommentArtifact => {
-                if let Err(error) = self.prepare_artifact_review(store, action == CommentArtifact) {
+                if let Err(error) =
+                    self.prepare_artifact_review(application, action == CommentArtifact)
+                {
                     self.notice = format!("Artifact review unavailable: {error:#}");
                 }
             }
             ArtifactComments => {
-                self.open_artifact_mode(store, crate::tui::artifact_browser::Mode::Comments)?;
+                self.open_artifact_mode(application, crate::tui::artifact_browser::Mode::Comments)?;
             }
             Versions => {
-                self.open_artifact_mode(store, crate::tui::artifact_browser::Mode::Content)?;
+                self.open_artifact_mode(application, crate::tui::artifact_browser::Mode::Content)?;
             }
             Provenance => {
-                self.open_artifact_mode(store, crate::tui::artifact_browser::Mode::Provenance)?;
+                self.open_artifact_mode(
+                    application,
+                    crate::tui::artifact_browser::Mode::Provenance,
+                )?;
             }
             Compare => {
-                self.open_artifact_mode(store, crate::tui::artifact_browser::Mode::Diff)?;
+                self.open_artifact_mode(application, crate::tui::artifact_browser::Mode::Diff)?;
             }
             Sessions => {
                 if self.shell.sessions {
@@ -1817,7 +1804,7 @@ impl App {
                 }
             }
             OpenCandidate => {
-                self.open_candidate(store)?;
+                self.open_candidate(application)?;
             }
             CloseNavigator => {
                 self.close_navigator();
@@ -1825,14 +1812,14 @@ impl App {
             ClearSearch => {
                 self.session_query.clear();
                 self.session_editor.reset();
-                self.refresh(store)?;
+                self.refresh(application)?;
             }
             NavSearch => {
                 self.searching = true;
                 self.session_editor.reset();
             }
             RetryDiscovery => {
-                self.refresh(store)?;
+                self.refresh(application)?;
             }
             Compose => {
                 if self.shell.sessions {
@@ -1841,7 +1828,7 @@ impl App {
                 self.focus_composer();
             }
             Details => {
-                self.open_run_details(details::Page::Run, store);
+                self.open_run_details(details::Page::Run, application);
             }
             Help => {
                 self.open_help();
@@ -1860,7 +1847,7 @@ impl App {
                     _ => View::Edits,
                 });
                 if action == Edits {
-                    self.refresh_edits(&crate::application::LiveApplication::new(store));
+                    self.refresh_edits(application);
                 }
             }
             New => {
@@ -1870,9 +1857,7 @@ impl App {
                 if self.runner.is_some() {
                     self.notice =
                         "Wait for the active worker before creating another session.".into();
-                } else if let Err(error) =
-                    self.new_form(&crate::application::LiveApplication::new(store))
-                {
+                } else if let Err(error) = self.new_form(application) {
                     self.raise_diagnostic(format!("Cannot list workflows: {error:#}"));
                 }
             }
@@ -1882,7 +1867,7 @@ impl App {
                 self.detail_scroll = 0;
             }
             Open => {
-                self.open_selection(root, store)?;
+                self.open_selection(root, application)?;
             }
             Copy | CopyQuestion => {
                 self.start_copy();
@@ -1898,7 +1883,7 @@ impl App {
             }
             ConfirmRevert => {
                 if !self.too_small() {
-                    self.confirm_revert(&crate::application::LiveApplication::new(store));
+                    self.confirm_revert(application);
                 }
             }
             CancelRevert => {
@@ -1914,16 +1899,16 @@ impl App {
                 self.detail_scroll = 0;
             }
             KeepFile => {
-                self.keep_edits(&crate::application::LiveApplication::new(store), false);
+                self.keep_edits(application, false);
             }
             KeepAll => {
-                self.keep_edits(&crate::application::LiveApplication::new(store), true);
+                self.keep_edits(application, true);
             }
             RevertFile => {
-                self.prepare_revert(&crate::application::LiveApplication::new(store), false);
+                self.prepare_revert(application, false);
             }
             RevertAll => {
-                self.prepare_revert(&crate::application::LiveApplication::new(store), true);
+                self.prepare_revert(application, true);
             }
             EditAll => {
                 self.edits.hunk = None;
@@ -1932,34 +1917,34 @@ impl App {
                 self.detail_scroll = 0;
             }
             ReviewOpen => {
-                self.checkpoint_open(&crate::application::LiveApplication::new(store));
+                self.checkpoint_open(application);
             }
             ReviewBack => {
-                self.checkpoint_back(&crate::application::LiveApplication::new(store));
+                self.checkpoint_back(application);
             }
             Usage => {
-                self.open_run_details(details::Page::Usage, store);
+                self.open_run_details(details::Page::Usage, application);
             }
             Provider => {
                 self.clear_diagnostic();
                 self.context_detail = None;
-                self.open_run_details(details::Page::Provider, store);
+                self.open_run_details(details::Page::Provider, application);
             }
             Technical => {
-                self.open_run_details(details::Page::Technical, store);
+                self.open_run_details(details::Page::Technical, application);
             }
             Requests => {
-                self.open_run_details(details::Page::Requests, store);
+                self.open_run_details(details::Page::Requests, application);
             }
             UsageAccounting => {
-                self.open_run_details(details::Page::Accounting, store);
+                self.open_run_details(details::Page::Accounting, application);
             }
             DetailsBack => {
-                self.back_run_details(store);
+                self.back_run_details(application);
             }
             OpenRequest => {
                 if self.details.selected_call().is_some() {
-                    self.open_run_details(details::Page::Request, store);
+                    self.open_run_details(details::Page::Request, application);
                 }
             }
             Reviewer(index) => {
@@ -1971,7 +1956,7 @@ impl App {
                         .is_some_and(|s| index < s.jobs().len())
                 {
                     self.details.reviewer_index = index;
-                    return self.activate(OpenReviewer, root, store);
+                    return self.activate(OpenReviewer, root, application);
                 }
             }
             UsageRequest(index) => {
@@ -1983,7 +1968,7 @@ impl App {
                         .and_then(|r| r.calls.get(index))
                     {
                         self.details.selected = Some(call.id.clone());
-                        self.open_run_details(details::Page::Request, store);
+                        self.open_run_details(details::Page::Request, application);
                     }
                 }
             }
@@ -1995,16 +1980,12 @@ impl App {
                 }
             }
             McpOutcomes => {
-                use crate::application::Application;
                 self.clear_diagnostic();
-                self.context_detail =
-                    Some(crate::application::LiveApplication::new(store).mcp_report()?);
+                self.context_detail = Some(application.mcp_report()?);
                 self.detail_scroll = 0;
                 self.shell.more = false;
             }
-            RerunTool => {
-                self.submit_selected_tool_rerun(&crate::application::LiveApplication::new(store))?
-            }
+            RerunTool => self.submit_selected_tool_rerun(application)?,
             Stop => {
                 if let Some(cancel) = self
                     .runner
@@ -2036,10 +2017,7 @@ impl App {
             }
             Decision(choice) => {
                 if !self.too_small() {
-                    self.deliver_checked_approval(
-                        choice,
-                        &crate::application::LiveApplication::new(store),
-                    )?;
+                    self.deliver_checked_approval(choice, application)?;
                 }
             }
             Event(id) => {
@@ -2051,9 +2029,7 @@ impl App {
                     self.inspector_open = true;
                     self.follow_activity = false;
                     self.detail_scroll = 0;
-                    if let Err(error) =
-                        self.load_selected_event(&crate::application::LiveApplication::new(store))
-                    {
+                    if let Err(error) = self.load_selected_event(application) {
                         self.raise_diagnostic(format!("Exact event unavailable: {error:#}"));
                     }
                 }
@@ -2087,16 +2063,26 @@ impl App {
         }
         Ok(false)
     }
-    pub(super) fn on_event(&mut self, event: Event, root: &Path, store: &Store) -> Result<bool> {
-        let result = self.route_event(event, root, store);
-        self.load_selected_artifact(store);
+    pub(super) fn on_event(
+        &mut self,
+        event: Event,
+        root: &Path,
+        application: &dyn crate::application::Application,
+    ) -> Result<bool> {
+        let result = self.route_event(event, root, application);
+        self.load_selected_artifact(application);
         result
     }
-    fn route_event(&mut self, event: Event, root: &Path, store: &Store) -> Result<bool> {
+    fn route_event(
+        &mut self,
+        event: Event,
+        root: &Path,
+        application: &dyn crate::application::Application,
+    ) -> Result<bool> {
         match event {
             Event::Key(key) => {
                 self.shell.pressed = None;
-                self.on_key(key, root, store)
+                self.on_key(key, root, application)
             }
             Event::Resize(w, h) => {
                 self.viewport = (w, h);
@@ -2120,7 +2106,7 @@ impl App {
                 } else if self.searching {
                     self.session_editor
                         .paste(&mut self.session_query, &text, false, 256);
-                    self.refresh(store)?;
+                    self.refresh(application)?;
                 } else if self.activity_filtering {
                     self.filter_editor
                         .paste(&mut self.activity_query, &text, false, 256);
@@ -2168,7 +2154,7 @@ impl App {
                     MouseEventKind::Up(MouseButton::Left) => {
                         if let Some((action, stamp)) = self.shell.pressed.take() {
                             if hit == Some(action) && stamp == self.shell_stamp() {
-                                return self.activate(action, root, store);
+                                return self.activate(action, root, application);
                             }
                         }
                     }
@@ -2194,7 +2180,7 @@ impl App {
                                 KeyModifiers::NONE,
                             ),
                             root,
-                            store,
+                            application,
                         );
                     }
                     _ => self.shell.pressed = None,
@@ -2409,7 +2395,7 @@ mod tests {
         app.on_event(
             Event::Key(KeyEvent::new(code, KeyModifiers::NONE)),
             root,
-            store,
+            &crate::application::LiveApplication::new(store),
         )
         .unwrap();
     }
@@ -2422,7 +2408,7 @@ mod tests {
                 modifiers: KeyModifiers::NONE,
             }),
             root,
-            store,
+            &crate::application::LiveApplication::new(store),
         )
         .unwrap();
     }
@@ -2435,7 +2421,8 @@ mod tests {
             .event(&session, None, "user.message", "Recorded evidence")
             .unwrap();
         let mut app = App::new(Some(&session.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.composer = "Unsent draft".into();
         for (w, h) in [(80, 24), (120, 36), (40, 14)] {
             let text = render(&mut app, w, h);
@@ -2492,7 +2479,7 @@ mod tests {
             "fixture disconnected".into(),
         )))
         .unwrap();
-        app.tick();
+        app.tick(&crate::application::LiveApplication::new(&store));
         key(&mut app, root.path(), &store, KeyCode::Esc);
         assert!(app.approval.is_none());
         assert!(app.runner.is_none());
@@ -2514,7 +2501,7 @@ mod tests {
         app.on_event(
             Event::Paste("h\nj/k\n/resume\x1b".into()),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.composer, "h\nj/k\n/resumeé文");
@@ -2605,8 +2592,12 @@ mod tests {
             hit.area.x,
             hit.area.y,
         );
-        app.on_event(Event::Resize(100, 30), root.path(), &store)
-            .unwrap();
+        app.on_event(
+            Event::Resize(100, 30),
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         render(&mut app, 100, 30);
         mouse(
             &mut app,
@@ -2668,7 +2659,8 @@ mod tests {
         let store = Store::open(root.path()).unwrap();
         let session = store.create("demo", "Workspace goal", "work").unwrap();
         let mut app = App::new(Some(&session.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         key(&mut app, root.path(), &store, KeyCode::BackTab);
         assert!(app.shell.actions_focus);
         assert!(app.runner.is_none());

@@ -388,7 +388,6 @@ pub(crate) struct ManagerJob {
     pub session: String,
     pub branch: String,
     pub finished: Receiver<std::result::Result<i64, String>>,
-    pub root: PathBuf,
     pub automatic: bool,
     pub summary: bool,
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -436,7 +435,7 @@ pub(crate) fn retry_saved_manager(
     ManagerJob {
         session: session.id,
         branch: session.active_branch,
-        root,
+
         automatic: false,
         summary: false,
         cancel,
@@ -456,7 +455,7 @@ pub(crate) fn ask_manager(
     let (sent, finished) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = cancel.clone();
-    let job_root = root.to_path_buf();
+
     let root = root.clone();
     std::thread::spawn(move || {
         let mut opened = false;
@@ -480,7 +479,7 @@ pub(crate) fn ask_manager(
     ManagerJob {
         session,
         branch,
-        root: job_root,
+
         automatic,
         summary: false,
         finished,
@@ -490,7 +489,7 @@ pub(crate) fn ask_manager(
 pub(crate) fn summarize(root: PathBuf, session: Session) -> ManagerJob {
     use std::sync::{atomic::AtomicBool, Arc};
     let scope = session.clone();
-    let job_root = root.to_path_buf();
+
     let root = root.clone();
     let cancel = Arc::new(AtomicBool::new(false));
     let worker_cancel = cancel.clone();
@@ -523,7 +522,7 @@ pub(crate) fn summarize(root: PathBuf, session: Session) -> ManagerJob {
     ManagerJob {
         session: session.id,
         branch: session.active_branch,
-        root: job_root,
+
         automatic: false,
         summary: true,
         finished,

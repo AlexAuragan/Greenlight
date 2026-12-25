@@ -369,15 +369,18 @@ impl App {
             );
         }
     }
-    pub(super) fn recover_owner_action(&mut self, store: &Store) -> Result<()> {
+    pub(super) fn recover_owner_action(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         if self.runner.is_some() {
             self.notice = "Recovery refused: a local worker is active. No work resumed.".into();
             return Ok(());
         }
-        match self.recover_selected_owner(&crate::application::LiveApplication::new(store)) {
+        match self.recover_selected_owner(application) {
             Ok(_) => {
                 self.clear_diagnostic();
-                self.notice = match self.refresh(store) {
+                self.notice = match self.refresh(application) {
                     Ok(()) => "Owner recovery check finished. No work resumed; review recorded state and unfinished writes.".into(),
                     Err(error) => format!("Owner recovery finished; refresh failed: {error:#}. No work resumed; inspect recorded state before continuing."),
                 };
@@ -536,7 +539,8 @@ mod tests {
         session.status = "blocked".into();
         store.save(&session).unwrap();
         let mut app = App::new(Some(&session.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         (root, store, session, app)
     }
     fn failure(store: &Store, session: &Session, purpose: &str, kind: ProviderKind) -> i64 {
@@ -567,16 +571,20 @@ mod tests {
             )
             .unwrap();
         store.event(&session,Some("investigate"),"budget.blocked",&serde_json::json!({"purpose":"coding","model":"fixture","reason":"request limit reached"}).to_string()).unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(
             app.attention.as_ref().unwrap().title,
             "Session model budget reached"
         );
-        app.open_run_details(details::Page::Usage, &store);
+        app.open_run_details(
+            details::Page::Usage,
+            &crate::application::LiveApplication::new(&store),
+        );
         let mut config = crate::model_budget::Config::default();
         config.session.requests = Some(0);
         app.details.budget_config = Some(config);
-        app.refresh_run_details(&store);
+        app.refresh_run_details(&crate::application::LiveApplication::new(&store));
         assert!(app.details.text.contains("Session model budgets"));
         assert!(app.details.text.contains("all branches/purposes"));
         assert!(app.details.text.contains("not provider billing guarantees"));
@@ -585,7 +593,8 @@ mod tests {
     fn provider_categories_are_typed_and_old_or_manager_failures_do_not_become_current_cause() {
         let (_root, store, session, mut app) = fixture();
         failure(&store, &session, "coding", ProviderKind::Billing);
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.attention.as_ref().unwrap().kind, Kind::Provider);
         assert!(app.attention.as_ref().unwrap().title.contains("billing"));
         assert!(!app
@@ -607,7 +616,8 @@ mod tests {
             );
             store.begin_model_call(&session, &mut call).unwrap();
             failure(&store, &session, role, ProviderKind::Credentials);
-            app.refresh(&store).unwrap();
+            app.refresh(&crate::application::LiveApplication::new(&store))
+                .unwrap();
             assert_eq!(app.attention.as_ref().unwrap().kind, Kind::Provider);
             assert!(app.attention.as_ref().unwrap().title.contains("billing"));
         }
@@ -627,13 +637,15 @@ mod tests {
                 "action: finish\nsummary: done",
             )
             .unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.attention.as_ref().unwrap().kind, Kind::Blocked);
         store
             .event(&session, Some(&session.current_step), "step.started", "")
             .unwrap();
         failure(&store, &session, "manager", ProviderKind::Credentials);
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.attention.as_ref().unwrap().kind, Kind::Blocked);
     }
     #[test]
@@ -663,18 +675,28 @@ mod tests {
     fn recover_button_refuses_a_live_owner_then_recovers_without_resuming_or_replaying_approvals() {
         let (root, store, session, mut app) = fixture();
         let owner = store.claim_execution(&session.id, None).unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.attention.as_ref().unwrap().kind, Kind::Observing);
         let before = store.history(&session).unwrap().len();
-        app.activate(shell::Action::RecoverOwner, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::RecoverOwner,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.notice.contains("refused"));
         assert_eq!(store.history(&session).unwrap().len(), before);
         drop(owner);
-        app.refresh(&store).unwrap();
-        assert_eq!(app.attention.as_ref().unwrap().kind, Kind::Owner);
-        app.activate(shell::Action::RecoverOwner, root.path(), &store)
+        app.refresh(&crate::application::LiveApplication::new(&store))
             .unwrap();
+        assert_eq!(app.attention.as_ref().unwrap().kind, Kind::Owner);
+        app.activate(
+            shell::Action::RecoverOwner,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.runner.is_none());
         assert!(app.approval.is_none());
         assert_eq!(store.session(&session.id).unwrap().status, "blocked");
@@ -711,8 +733,12 @@ mod tests {
             .footer_actions()
             .contains(&shell::Action::GiveInstructions));
         let before = store.history(&session).unwrap().len();
-        app.activate(shell::Action::WriteGuidance, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::WriteGuidance,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app
             .context_detail
             .as_ref()
@@ -730,26 +756,30 @@ mod tests {
     fn full_diagnostics_keep_evidence_and_help_does_not_trigger_a_recovery_action() {
         let (root, store, _session, mut app) = fixture();
         app.raise_diagnostic("A diagnostic with full details\nsecond line\nthird line".into());
-        app.activate(shell::Action::FullDiagnostic, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::FullDiagnostic,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.diagnostic_detail);
         assert!(app.export_snapshot().unwrap().text.contains("third line"));
         app.on_key(
             KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         app.on_key(
             KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         app.on_key(
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert!(app.diagnostic_detail);
@@ -767,8 +797,12 @@ mod tests {
             answers,
             finished,
         });
-        app.activate(shell::Action::RecoverOwner, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::RecoverOwner,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(received.try_recv().is_err());
         assert!(app.notice.contains("refused"));
     }
@@ -776,7 +810,8 @@ mod tests {
     fn blocked_provider_has_a_direct_continue_action_but_rechecks_changed_evidence() {
         let (root, store, session, mut app) = fixture();
         failure(&store, &session, "coding", ProviderKind::RateLimit);
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.blocker_card = true;
         app.clear_diagnostic();
         assert!(app
@@ -796,8 +831,12 @@ mod tests {
                 "superseding-call",
             )
             .unwrap();
-        app.activate(shell::Action::ResumeProvider, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::ResumeProvider,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.runner.is_none());
         assert!(app.notice.contains("state changed"));
     }

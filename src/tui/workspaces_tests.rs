@@ -61,26 +61,38 @@ async fn setup(finish: bool) -> (tempfile::TempDir, Store, Session, App) {
     let s = store.session(&s.id).unwrap();
     let mut app = App::new(Some(&s.id));
     app.viewport = (100, 30);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.clear_diagnostic();
     (root, store, s, app)
 }
 fn activate(app: &mut App, root: &Path, store: &Store, action: shell::Action) {
-    assert!(!app.activate(action, root, store).unwrap());
+    assert!(!app
+        .activate(
+            action,
+            root,
+            &crate::application::LiveApplication::new(store)
+        )
+        .unwrap());
 }
 fn key(app: &mut App, root: &Path, store: &Store, key: KeyCode) {
     assert!(!app
-        .on_key(KeyEvent::new(key, KeyModifiers::NONE), root, store)
+        .on_key(
+            KeyEvent::new(key, KeyModifiers::NONE),
+            root,
+            &crate::application::LiveApplication::new(store)
+        )
         .unwrap());
 }
 fn settle(app: &mut App, store: &Store) {
     let deadline = Instant::now() + Duration::from_secs(8);
     while app.runner.is_some() {
         assert!(Instant::now() < deadline, "Workspace worker did not join");
-        app.tick();
+        app.tick(&crate::application::LiveApplication::new(store));
         std::thread::sleep(Duration::from_millis(5));
     }
-    app.refresh(store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(store))
+        .unwrap();
 }
 fn screen(app: &mut App, width: u16, height: u16) -> String {
     app.viewport = (width, height);
@@ -238,11 +250,16 @@ async fn workspace_tui_refresh_and_scope_changes_clear_selection_and_confirmatio
     assert!(app.child_workspaces.pending.is_some());
     let other = store.create("demo", "Other session", "review").unwrap();
     app.requested_session = Some(other.id);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.child_workspaces.pending.is_none());
     assert!(app.details.page.is_none());
     assert!(app
-        .activate(shell::Action::ConfirmWorkspace, root.path(), &store)
+        .activate(
+            shell::Action::ConfirmWorkspace,
+            root.path(),
+            &crate::application::LiveApplication::new(&store)
+        )
         .is_err());
     assert!(app.runner.is_none());
 }
@@ -312,7 +329,8 @@ async fn workspace_tui_captured_head_survives_passive_refresh_and_late_copy_chan
         "unconfirmed late contents",
     )
     .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.child_workspaces.review.as_ref().unwrap().head, captured);
     assert!(app.child_workspaces.selected.contains("file.txt"));
     activate(
@@ -369,7 +387,7 @@ async fn workspace_tui_repeat_permission_priority_and_stale_mouse_release_cannot
             state: crossterm::event::KeyEventState::NONE,
         },
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.runner.is_none());
@@ -416,7 +434,7 @@ async fn workspace_tui_repeat_permission_priority_and_stale_mouse_release_cannot
     app.on_event(
         mouse(MouseEventKind::Down(MouseButton::Left)),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     // Change the dialog twice; the final visible choice agrees, but its epoch differs.
@@ -436,20 +454,20 @@ async fn workspace_tui_repeat_permission_priority_and_stale_mouse_release_cannot
     app.on_event(
         mouse(MouseEventKind::Up(MouseButton::Left)),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.runner.is_none());
     app.on_event(
         mouse(MouseEventKind::Down(MouseButton::Left)),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     app.on_event(
         mouse(MouseEventKind::Up(MouseButton::Left)),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.runner.is_some());

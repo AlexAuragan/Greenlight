@@ -426,20 +426,24 @@ impl Action {
 }
 
 impl App {
-    pub(super) fn open_selection(&mut self, root: &Path, store: &Store) -> Result<()> {
+    pub(super) fn open_selection(
+        &mut self,
+        root: &Path,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         if self.permission_popup_visible() {
             return Ok(());
         }
         if self.human_review().is_some() {
-            self.checkpoint_open(&crate::application::LiveApplication::new(store));
+            self.checkpoint_open(application);
         } else if self.new_session.is_some() {
-            self.submit_new_session(store)?;
+            self.submit_new_session(application)?;
         } else if self.searching {
             self.searching = false;
-            self.refresh(store)?;
+            self.refresh(application)?;
         } else if self.details.page == Some(details::Page::Requests) {
             if self.details.selected_call().is_some() {
-                self.open_run_details(details::Page::Request, store);
+                self.open_run_details(details::Page::Request, application);
             }
         } else if let Some(browser) = &mut self.artifact_browser {
             browser.reading = !browser.reading;
@@ -459,9 +463,9 @@ impl App {
         } else if self.focus == Focus::Detail {
             self.focus_left();
         } else if self.view == View::Conversation && self.grouped_activity() {
-            self.open_progress_selection(root, store)?;
+            self.open_progress_selection(root, application)?;
         } else if self.focus == Focus::Sessions {
-            self.open_candidate(store)?;
+            self.open_candidate(application)?;
         } else {
             self.inspector_open = true;
             self.focus = Focus::Detail;
@@ -470,17 +474,20 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn close_surface(&mut self, store: &Store) -> Result<()> {
+    pub(super) fn close_surface(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         if self.help {
             self.help = false;
-            self.refresh_checkpoint(&crate::application::LiveApplication::new(store));
+            self.refresh_checkpoint(application);
             self.detail_scroll = self.shell.help_scroll;
         } else if self.permission_popup_visible() {
             self.dismiss_permission();
         } else if self.human_review().is_some() && self.checkpoint.reading {
-            self.checkpoint_back(&crate::application::LiveApplication::new(store));
+            self.checkpoint_back(application);
         } else if self.approval_visible() {
-            self.deliver_checked_approval('n', &crate::application::LiveApplication::new(store))?;
+            self.deliver_checked_approval('n', application)?;
         } else if self.shell.more {
             self.shell.more = false;
         } else if self.new_session.is_some() {
@@ -490,7 +497,7 @@ impl App {
         } else if self.searching {
             self.searching = false;
             self.session_query.clear();
-            self.refresh(store)?;
+            self.refresh(application)?;
         } else if self.activity_filtering {
             self.activity_query.clear();
             self.commit_activity_filter();
@@ -522,16 +529,16 @@ impl App {
                 0
             };
         } else if self.details.page == Some(details::Page::Workspaces) {
-            self.workspace_back(store);
+            self.workspace_back(application);
         } else if self.details.page.is_some() {
-            self.back_run_details(store);
+            self.back_run_details(application);
         } else if self.restart_review.is_some() || !self.restart_choices.is_empty() {
             self.restart_review = None;
             self.restart_choices.clear();
             self.notice = "Restart cancelled; no files modified.".into();
         } else if self.focus == Focus::Compose {
             self.focus = self.focus_before_compose;
-            self.return_from_agent_chat(store);
+            self.return_from_agent_chat(application);
         } else if self.result_open && self.view == View::Conversation {
             self.result_open = false;
             self.focus = Focus::Events;
@@ -606,16 +613,26 @@ mod tests {
                 .unwrap();
             let mut keyboard = App::new(Some(&session.id));
             let mut button = App::new(Some(&session.id));
-            keyboard.refresh(&store).unwrap();
-            button.refresh(&store).unwrap();
+            keyboard
+                .refresh(&crate::application::LiveApplication::new(&store))
+                .unwrap();
+            button
+                .refresh(&crate::application::LiveApplication::new(&store))
+                .unwrap();
             keyboard
                 .on_key(
                     KeyEvent::new(binding.key, KeyModifiers::NONE),
                     root.path(),
-                    &store,
+                    &crate::application::LiveApplication::new(&store),
                 )
                 .unwrap();
-            button.activate(action, root.path(), &store).unwrap();
+            button
+                .activate(
+                    action,
+                    root.path(),
+                    &crate::application::LiveApplication::new(&store),
+                )
+                .unwrap();
             assert_eq!(
                 (keyboard.view, keyboard.focus, keyboard.details.page),
                 (button.view, button.focus, button.details.page),
@@ -653,17 +670,41 @@ mod tests {
             command: None,
         });
         assert_eq!(app.decision_layer(), DecisionLayer::Permission);
-        app.activate(Action::Help, root.path(), &store).unwrap();
+        app.activate(
+            Action::Help,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(!app.help);
         app.dismiss_permission();
-        app.activate(Action::Help, root.path(), &store).unwrap();
+        app.activate(
+            Action::Help,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(app.decision_layer(), DecisionLayer::Help);
-        app.activate(Action::Decision('y'), root.path(), &store)
-            .unwrap();
-        app.activate(Action::Compose, root.path(), &store).unwrap();
+        app.activate(
+            Action::Decision('y'),
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
+        app.activate(
+            Action::Compose,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.approval.is_some());
         assert_ne!(app.focus, Focus::Compose);
-        app.activate(Action::Close, root.path(), &store).unwrap();
+        app.activate(
+            Action::Close,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(app.decision_layer(), DecisionLayer::Workspace);
         assert!(app.approval_hidden);
         app.reopen_permission();
@@ -677,7 +718,8 @@ mod tests {
         let mut keyboard = App::new(Some(&session.id));
         let mut button = App::new(Some(&session.id));
         for app in [&mut keyboard, &mut button] {
-            app.refresh(&store).unwrap();
+            app.refresh(&crate::application::LiveApplication::new(&store))
+                .unwrap();
             app.activity_query = "no matching event".into();
             app.activity_filtering = true;
             app.filter_activity();
@@ -687,10 +729,16 @@ mod tests {
             .on_key(
                 KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
                 root.path(),
-                &store,
+                &crate::application::LiveApplication::new(&store),
             )
             .unwrap();
-        button.activate(Action::Close, root.path(), &store).unwrap();
+        button
+            .activate(
+                Action::Close,
+                root.path(),
+                &crate::application::LiveApplication::new(&store),
+            )
+            .unwrap();
         assert!(!button.activity_filtering);
         assert!(button.activity_query.is_empty());
         assert!(!button.events.is_empty());

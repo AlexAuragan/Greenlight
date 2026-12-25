@@ -2,7 +2,11 @@
 use super::*;
 fn key(app: &mut App, root: &Path, store: &Store, key: KeyCode) {
     assert!(!app
-        .on_key(KeyEvent::new(key, KeyModifiers::NONE), root, store)
+        .on_key(
+            KeyEvent::new(key, KeyModifiers::NONE),
+            root,
+            &crate::application::LiveApplication::new(store)
+        )
         .unwrap());
 }
 fn fixture() -> (tempfile::TempDir, Store, crate::store::Session, i64) {
@@ -26,7 +30,8 @@ fn fixture() -> (tempfile::TempDir, Store, crate::store::Session, i64) {
 fn each_tab_keeps_its_selection_focus_scroll_and_draft_across_polling() {
     let (root, store, s, event) = fixture();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.event_index = app.events.iter().position(|e| e.id == event).unwrap();
     app.follow_activity = false;
     app.focus = Focus::Detail;
@@ -46,7 +51,8 @@ fn each_tab_keeps_its_selection_focus_scroll_and_draft_across_polling() {
     store
         .event(&s, None, "user.instruction", "new activity")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.event().unwrap().id, event);
     assert_eq!(app.detail_scroll, 7);
     key(&mut app, root.path(), &store, KeyCode::Char('2'));
@@ -64,25 +70,30 @@ fn session_and_branch_scopes_restore_their_own_positions() {
         .add_artifact(&b, "work", "other.md", "Other body")
         .unwrap();
     let mut app = App::new(Some(&a.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.switch_view(View::Artifacts);
     app.focus = Focus::Detail;
     app.detail_scroll = 5;
     app.requested_session = Some(b.id);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.detail_scroll, 0);
     app.focus = Focus::Detail;
     app.detail_scroll = 2;
     app.requested_session = Some(a.id.clone());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.detail_scroll, 5);
     store.fork(&mut a, cutoff, "work").unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.detail_scroll, 0);
     app.focus = Focus::Detail;
     app.detail_scroll = 3;
     store.switch_branch(&mut a, &old_branch, "work").unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.detail_scroll, 5);
     key(&mut app, root.path(), &store, KeyCode::Char('1'));
 }
@@ -90,7 +101,8 @@ fn session_and_branch_scopes_restore_their_own_positions() {
 fn help_and_context_scroll_do_not_overwrite_the_tab_position() {
     let (root, store, s, _) = fixture();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.focus = Focus::Detail;
     app.follow_activity = false;
     app.detail_scroll = 8;
@@ -109,7 +121,8 @@ fn help_and_context_scroll_do_not_overwrite_the_tab_position() {
 fn a_replacement_artifact_resets_scroll_instead_of_reusing_an_old_body_offset() {
     let (root, store, s, _) = fixture();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.switch_view(View::Artifacts);
     app.focus = Focus::Detail;
     app.detail_scroll = 9;
@@ -117,7 +130,8 @@ fn a_replacement_artifact_resets_scroll_instead_of_reusing_an_old_body_offset() 
     store
         .add_artifact(&s, "work", "report.md", "replacement")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut app, root.path(), &store, KeyCode::Esc);
     assert_eq!(app.detail_scroll, 0);
     assert_eq!(app.artifact().unwrap().content, "replacement");
@@ -137,7 +151,8 @@ fn activity_filter_is_unicode_aware_and_scoped_and_export_keys_are_literal_in_it
         .tool_outcome(&s, "work", request, "read", "tool.result", "body")
         .unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut app, root.path(), &store, KeyCode::Char('F'));
     for ch in "RÉSUMÉ".chars() {
         key(&mut app, root.path(), &store, KeyCode::Char(ch));
@@ -149,10 +164,12 @@ fn activity_filter_is_unicode_aware_and_scoped_and_export_keys_are_literal_in_it
     assert!(!app.activity_filtering);
     let other = store.create("demo", "Other session", "work").unwrap();
     app.requested_session = Some(other.id);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.activity_query.is_empty());
     app.requested_session = Some(s.id.clone());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.activity_query, "RÉSUMÉ");
     assert_eq!(app.events.len(), 1);
     key(&mut app, root.path(), &store, KeyCode::Char('F'));
@@ -174,7 +191,8 @@ fn export_snapshot_is_full_source_and_editor_refuses_an_active_worker() {
         .add_artifact(&s, "work", "report.md", &source)
         .unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.switch_view(View::Artifacts);
     assert_eq!(app.export_snapshot().unwrap().text, source);
     let count = store.history(&s).unwrap().len();
@@ -221,7 +239,8 @@ fn journal_diff_reading_state_survives_tabs_and_session_hops() {
         .unwrap();
     let other = store.create("demo", "Other", "work").unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.event_index = app.events.iter().position(|e| e.id == id).unwrap();
     key(&mut app, root.path(), &store, KeyCode::Char('d'));
     app.detail_scroll = 2;
@@ -230,10 +249,12 @@ fn journal_diff_reading_state_survives_tabs_and_session_hops() {
     assert!(app.detail().contains("-before"));
     assert_eq!(app.detail_scroll, 2);
     app.requested_session = Some(other.id);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.diff.is_none());
     app.requested_session = Some(s.id);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.detail().contains("+after"));
     assert_eq!(app.detail_scroll, 2);
 }

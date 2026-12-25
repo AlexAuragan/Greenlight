@@ -248,13 +248,17 @@ fn request_text(call: &Call) -> String {
     text
 }
 impl App {
-    pub(super) fn open_grouped_review(&mut self, store: &Store) {
-        let result = self.session().context("No selected session").and_then(|s| {
-            super::grouped_edits::read(&crate::application::LiveApplication::new(store), s)
-        });
+    pub(super) fn open_grouped_review(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) {
+        let result = self
+            .session()
+            .context("No selected session")
+            .and_then(|s| super::grouped_edits::read(application, s));
         match result {
             Ok(review) => {
-                self.open_run_details(Page::GroupedEdits, store);
+                self.open_run_details(Page::GroupedEdits, application);
                 if self.details.page != Some(Page::GroupedEdits)
                     || self.session().is_none_or(|s| {
                         s.id != review.session.id || s.active_branch != review.session.active_branch
@@ -269,17 +273,23 @@ impl App {
                 self.details.groups = Some(review);
                 self.details.group_index = 0;
                 self.details.groups_by_step = false;
-                self.refresh_run_details(store);
+                self.refresh_run_details(application);
                 self.notice="Read-only grouped snapshot; [ / ] select groups, t toggles step/attempt. Reopen to refresh.".into();
             }
             Err(error) => self.raise_diagnostic(format!("Grouped review unavailable: {error:#}")),
         }
     }
-    pub(super) fn open_conversation_dump(&mut self, store: &Store) {
-        self.open_run_details(Page::Conversation, store);
-        self.reload_conversation_dump(store);
+    pub(super) fn open_conversation_dump(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) {
+        self.open_run_details(Page::Conversation, application);
+        self.reload_conversation_dump(application);
     }
-    pub(super) fn reload_conversation_dump(&mut self, store: &Store) {
+    pub(super) fn reload_conversation_dump(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) {
         if self.details.page != Some(Page::Conversation) {
             return;
         }
@@ -287,7 +297,7 @@ impl App {
             return;
         };
         match Self::read_inspection(
-            &crate::application::LiveApplication::new(store),
+            application,
             &session,
             crate::application::Query::ConversationDump,
         )
@@ -317,7 +327,7 @@ impl App {
                 }
                 self.details.dump = Some(dump);
                 self.detail_scroll = 0;
-                self.refresh_run_details(store);
+                self.refresh_run_details(application);
             }
             Err(e) => {
                 self.details.dump = None;
@@ -346,10 +356,14 @@ impl App {
             Err(e) => self.notice = format!("Cannot save conversation dump: {e:#}"),
         }
     }
-    pub(super) fn open_run_details(&mut self, page: Page, store: &Store) {
+    pub(super) fn open_run_details(
+        &mut self,
+        page: Page,
+        application: &dyn crate::application::Application,
+    ) {
         self.remember_reading();
         if self.details.page.is_none() {
-            if let Err(error) = self.refresh(store) {
+            if let Err(error) = self.refresh(application) {
                 self.raise_diagnostic(format!("Run details unavailable: {error:#}"));
                 return;
             }
@@ -369,8 +383,7 @@ impl App {
                 .as_ref()
                 .is_some_and(|r| r.session == scope.0 && r.branch == scope.1)
             {
-                self.details.report =
-                    Self::read_usage(&crate::application::LiveApplication::new(store), &s).ok();
+                self.details.report = Self::read_usage(application, &s).ok();
             }
             self.details.scope = Some(scope);
         } else if let Some(previous) = self.details.page {
@@ -386,9 +399,9 @@ impl App {
         self.details.page = Some(page);
         self.detail_scroll = 0;
         self.shell.actions_focus = false;
-        self.refresh_run_details(store);
+        self.refresh_run_details(application);
     }
-    pub(super) fn back_run_details(&mut self, store: &Store) {
+    pub(super) fn back_run_details(&mut self, application: &dyn crate::application::Application) {
         if let Some((page, scroll, tab)) = self.details.back.pop() {
             self.location.tab = tab;
             self.details.page = Some(page);
@@ -398,7 +411,7 @@ impl App {
                 }
             }
             self.detail_scroll = scroll;
-            self.refresh_run_details(store);
+            self.refresh_run_details(application);
         } else {
             if self.details.page == Some(Page::Inbox) {
                 self.location.tab = self.view.into();
@@ -409,7 +422,11 @@ impl App {
         }
         self.shell.actions_focus = false;
     }
-    pub(super) fn move_usage_request(&mut self, delta: isize, store: &Store) {
+    pub(super) fn move_usage_request(
+        &mut self,
+        delta: isize,
+        application: &dyn crate::application::Application,
+    ) {
         if let Some(report) = &self.details.report {
             let index = report
                 .calls
@@ -420,9 +437,12 @@ impl App {
             self.details.selected = report.calls.get(index).map(|c| c.id.clone());
             self.detail_scroll = index.saturating_sub(1).min(u16::MAX as usize) as u16;
         }
-        self.refresh_run_details(store);
+        self.refresh_run_details(application);
     }
-    pub(super) fn refresh_run_details(&mut self, store: &Store) {
+    pub(super) fn refresh_run_details(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) {
         let Some(page) = self.details.page else {
             self.child_workspaces.pending = None;
             return;
@@ -438,7 +458,7 @@ impl App {
             return;
         }
         if page == Page::Inbox {
-            if let Err(error) = self.refresh_inbox(store, false) {
+            if let Err(error) = self.refresh_inbox(application, false) {
                 self.inbox.note = format!("Inbox unavailable: {error:#}");
             }
             return;
@@ -450,7 +470,7 @@ impl App {
                 self.child_workspaces = workspaces::Workspaces::default();
             }
             if self.child_workspaces.dirty {
-                if let Err(error) = self.reload_child_workspaces(store) {
+                if let Err(error) = self.reload_child_workspaces(application) {
                     self.child_workspaces.error =
                         Some(format!("Workspace refresh failed: {error:#}"));
                     self.child_workspaces.dirty = false;
@@ -490,7 +510,7 @@ impl App {
                     .context("Child snapshot unavailable")
                     .and_then(|snapshot| {
                         crate::tui::reviewers::transcript(
-                            &crate::application::LiveApplication::new(store),
+                            application,
                             &session,
                             snapshot,
                             self.details.reviewer_index,
@@ -505,10 +525,7 @@ impl App {
         }
         if matches!(page, Page::Reviewers | Page::ReviewerReport) {
             if page == Page::Reviewers {
-                let next = match crate::tui::reviewers::read(
-                    &crate::application::LiveApplication::new(store),
-                    &session,
-                ) {
+                let next = match crate::tui::reviewers::read(application, &session) {
                     Ok(snapshot) => snapshot,
                     Err(error) => {
                         if let Some(old) = &mut self.details.reviewers {
@@ -546,7 +563,7 @@ impl App {
         }
         let workspace = self.workspace.as_ref();
         let ownership = match Self::read_inspection(
-            &crate::application::LiveApplication::new(store),
+            application,
             &session,
             crate::application::Query::ExecutionState,
         )
@@ -605,7 +622,7 @@ impl App {
             Page::Technical => {
                 let mut text=format!("Technical details · selected session / active branch\n\nSession: {}\nBranch: {}\nState: {}\nStep: {}\nExecution: {ownership}\nState directory: {}\n\nConfigured model (current project configuration): {}\n",session.id,session.active_branch,session.status,session.current_step,self.details.state_directory.as_ref().map(|path|path.display().to_string()).unwrap_or_else(||"Unavailable".into()),self.details.configured_model.as_deref().unwrap_or("Unavailable"));
                 text.push_str(&format!("\nSandbox capabilities\n{}\n", self.details.sandbox_capabilities.as_deref().unwrap_or("Unavailable")));
-                let evidence = Self::read_inspection(&crate::application::LiveApplication::new(store), &session, crate::application::Query::TechnicalEvidence { attempt: workspace.and_then(|workspace| workspace.attempt.as_ref().map(|attempt| attempt.id.clone())) }).and_then(|value| match value { crate::application::Value::TechnicalEvidence(evidence) => Ok(evidence), _ => bail!("Unexpected technical evidence") });
+                let evidence = Self::read_inspection(application, &session, crate::application::Query::TechnicalEvidence { attempt: workspace.and_then(|workspace| workspace.attempt.as_ref().map(|attempt| attempt.id.clone())) }).and_then(|value| match value { crate::application::Value::TechnicalEvidence(evidence) => Ok(evidence), _ => bail!("Unexpected technical evidence") });
                 let call = evidence.as_ref().ok().and_then(|evidence| evidence.call.as_ref());
                 if let Some(c) = call { text.push_str(&format!("Latest request in recorded attempt: {}\nRequested model: {}\nReturned model: {}\n",c.id,c.model,c.response_model.as_deref().unwrap_or("Not recorded"))); }
                 else { text.push_str("Requested model for recorded attempt: Not recorded\nReturned model for recorded attempt: Not recorded\n"); }
@@ -644,7 +661,7 @@ impl App {
                 ))
             } else {
                 Self::read_inspection(
-                    &crate::application::LiveApplication::new(store),
+                    application,
                     &session,
                     crate::application::Query::ProviderEvidence { request },
                 )
@@ -673,7 +690,7 @@ impl App {
                 text.push_str(&format!(
                     "\n\n{}\n",
                     Self::read_inspection(
-                        &crate::application::LiveApplication::new(store),
+                        application,
                         &session,
                         crate::application::Query::BudgetStatus {
                             config: Box::new(config.clone())
@@ -1001,7 +1018,8 @@ mod tests {
             )
             .unwrap();
         let mut app = App::new(Some(&session.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         (root, store, session, app)
     }
     pub(super) fn call(store: &Store, s: &Session, model: &str, currency: Option<&str>) -> Call {
@@ -1071,8 +1089,12 @@ mod tests {
         let event = store.event(&session, None, "fixture.fork", "").unwrap();
         store.fork(&mut session, event, "investigate").unwrap();
         call(&store, &session, "euro", Some("EUR"));
-        app.refresh(&store).unwrap();
-        app.open_run_details(Page::Usage, &store);
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
+        app.open_run_details(
+            Page::Usage,
+            &crate::application::LiveApplication::new(&store),
+        );
         let text = &app.details.text;
         assert!(text.contains("3 recorded dispatch"));
         assert!(text.contains("2020 · mixed"));
@@ -1083,7 +1105,10 @@ mod tests {
         assert!(text.contains("billing may be uncertain"));
         assert_eq!(app.details.report.as_ref().unwrap().totals.requests, 3);
         app.details.selected = Some(usd.id.clone());
-        app.open_run_details(Page::Request, &store);
+        app.open_run_details(
+            Page::Request,
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app.details.text.contains(&usd.id));
         assert!(app.details.text.contains("fixture catalog"));
         assert!(app.details.text.contains("2026-11-01"));
@@ -1093,7 +1118,7 @@ mod tests {
         app.on_key(
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.details.page, Some(Page::Usage));
@@ -1102,10 +1127,20 @@ mod tests {
     fn request_identity_survives_refresh_and_missing_records_are_not_substituted() {
         let (root, store, session, mut app) = fixture();
         let first = call(&store, &session, "first", None);
-        app.refresh(&store).unwrap();
-        app.open_run_details(Page::Usage, &store);
-        app.open_run_details(Page::Requests, &store);
-        app.open_run_details(Page::Request, &store);
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
+        app.open_run_details(
+            Page::Usage,
+            &crate::application::LiveApplication::new(&store),
+        );
+        app.open_run_details(
+            Page::Requests,
+            &crate::application::LiveApplication::new(&store),
+        );
+        app.open_run_details(
+            Page::Request,
+            &crate::application::LiveApplication::new(&store),
+        );
         app.detail_scroll = 4;
         call(&store, &session, "second", None);
         store
@@ -1116,7 +1151,8 @@ mod tests {
                 "New recorded activity while reading",
             )
             .unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert_eq!(app.details.selected.as_deref(), Some(first.id.as_str()));
         assert_eq!(app.detail_scroll, 4);
         assert!(app.details.text.contains("Requested model: first"));
@@ -1124,18 +1160,19 @@ mod tests {
             .db
             .execute("DELETE FROM model_calls WHERE id=?1", [&first.id])
             .unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.details.text.contains("Selected request unavailable"));
         assert!(!app.details.text.contains("Requested model: second"));
         app.on_key(
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.details.page, Some(Page::Requests));
         assert!(!app.details.actions().contains(&shell::Action::OpenRequest));
-        app.move_usage_request(1, &store);
+        app.move_usage_request(1, &crate::application::LiveApplication::new(&store));
         assert_eq!(app.details.selected_call().unwrap().model, "second");
     }
     #[test]
@@ -1150,11 +1187,15 @@ mod tests {
         let mut original = call(&store, &session, "requested-model", None);
         original.response_model = Some("returned-model".into());
         store.finish_model_call(&session, &original).unwrap();
-        app.refresh(&store).unwrap();
-        app.open_run_details(Page::Run, &store);
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
+        app.open_run_details(Page::Run, &crate::application::LiveApplication::new(&store));
         assert!(app.details.text.contains("Investigate the café"));
         assert!(!app.details.text.contains(&session.id));
-        app.open_run_details(Page::Technical, &store);
+        app.open_run_details(
+            Page::Technical,
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app.details.text.contains(&attempt));
         assert!(app.details.text.contains("Original investigation"));
         assert!(app
@@ -1173,13 +1214,13 @@ mod tests {
         app.on_key(
             KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         app.on_key(
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.details.page, Some(Page::Technical));
@@ -1196,9 +1237,13 @@ mod tests {
         let event = store.event(&session, None, "fixture.fork", "").unwrap();
         store.fork(&mut session, event, "investigate").unwrap();
         call(&store, &parent_session, "later-parent-request", None);
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.details.page.is_none());
-        app.open_run_details(Page::Technical, &store);
+        app.open_run_details(
+            Page::Technical,
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app
             .details
             .text
@@ -1219,42 +1264,51 @@ mod tests {
                 "A long saved record",
             )
             .unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.follow_activity = false;
         app.focus = Focus::Detail;
         app.inspector_open = true;
         app.detail_scroll = 7;
-        app.open_run_details(Page::Run, &store);
-        app.open_run_details(Page::Technical, &store);
+        app.open_run_details(Page::Run, &crate::application::LiveApplication::new(&store));
+        app.open_run_details(
+            Page::Technical,
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app
             .details
             .text
             .contains("Attempt ID and exact definition: Not recorded"));
-        app.back_run_details(&store);
-        app.open_run_details(Page::Usage, &store);
+        app.back_run_details(&crate::application::LiveApplication::new(&store));
+        app.open_run_details(
+            Page::Usage,
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app.details.text.contains("No recorded requests"));
         assert!(!app.details.text.contains("Estimated cost: USD 0"));
         assert!(!app.details.actions().contains(&shell::Action::Requests));
-        app.back_run_details(&store);
-        app.back_run_details(&store);
+        app.back_run_details(&crate::application::LiveApplication::new(&store));
+        app.back_run_details(&crate::application::LiveApplication::new(&store));
         assert!(app.details.page.is_none());
         assert_eq!(app.detail_scroll, 7);
         assert_eq!(app.focus, Focus::Detail);
         let mut finished = session.clone();
         finished.status = "completed".into();
         store.save(&finished).unwrap();
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.detail_scroll = 3;
-        app.open_run_details(Page::Run, &store);
-        app.back_run_details(&store);
+        app.open_run_details(Page::Run, &crate::application::LiveApplication::new(&store));
+        app.back_run_details(&crate::application::LiveApplication::new(&store));
         assert_eq!(app.detail_scroll, 3);
         app.result_open = false;
         let other = store
             .create("fix-bug", "Another run", "investigate")
             .unwrap();
-        app.open_run_details(Page::Run, &store);
+        app.open_run_details(Page::Run, &crate::application::LiveApplication::new(&store));
         app.requested_session = Some(other.id);
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.details.page.is_none());
         assert!(app.runner.is_none());
         assert!(app.approval.is_none());
@@ -1266,8 +1320,12 @@ mod tests {
         use ratatui::{backend::TestBackend, Terminal};
         let (root, store, session, mut app) = fixture();
         let first = call(&store, &session, "first-request", None);
-        app.refresh(&store).unwrap();
-        app.open_run_details(Page::Requests, &store);
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
+        app.open_run_details(
+            Page::Requests,
+            &crate::application::LiveApplication::new(&store),
+        );
         app.viewport = (80, 24);
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|f| view::draw(f, &app)).unwrap();
@@ -1292,13 +1350,14 @@ mod tests {
                     modifiers: KeyModifiers::NONE,
                 }),
                 root.path(),
-                &store,
+                &crate::application::LiveApplication::new(&store),
             )
             .unwrap();
         };
         click(&mut app, MouseEventKind::Down(MouseButton::Left));
         let second = call(&store, &session, "second-request", None);
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         terminal.draw(|f| view::draw(f, &app)).unwrap();
         click(&mut app, MouseEventKind::Up(MouseButton::Left));
         assert_eq!(app.details.page, Some(Page::Requests));
@@ -1306,31 +1365,31 @@ mod tests {
         click(&mut app, MouseEventKind::Up(MouseButton::Left));
         assert_eq!(app.details.page, Some(Page::Request));
         assert_eq!(app.details.selected.as_deref(), Some(first.id.as_str()));
-        app.back_run_details(&store);
+        app.back_run_details(&crate::application::LiveApplication::new(&store));
         app.on_key(
             KeyEvent::new(KeyCode::End, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.details.selected.as_deref(), Some(second.id.as_str()));
         app.on_key(
             KeyEvent::new(KeyCode::Home, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.details.selected.as_deref(), Some(first.id.as_str()));
         app.on_key(
             KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         app.on_key(
             KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(
@@ -1340,7 +1399,7 @@ mod tests {
         app.on_key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.details.page, Some(Page::Request));
@@ -1353,7 +1412,7 @@ mod tests {
             .event(&session, Some("investigate"), "model.output", &raw)
             .unwrap();
         let before = store.history(&session).unwrap();
-        app.open_conversation_dump(&store);
+        app.open_conversation_dump(&crate::application::LiveApplication::new(&store));
         assert_eq!(app.details.page, Some(Page::Conversation));
         assert!(!app.details.text.contains("FULL_RESPONSE_END"));
         assert!(app.export_snapshot().unwrap().text.contains(&raw));
@@ -1378,13 +1437,14 @@ mod tests {
             )
             .unwrap();
         assert!(!app.details.text.contains("unknown action shell"));
-        app.reload_conversation_dump(&store);
+        app.reload_conversation_dump(&crate::application::LiveApplication::new(&store));
         assert!(app.details.text.contains("unknown action shell"));
         let other = store
             .create("fix-bug", "different session", "investigate")
             .unwrap();
         app.requested_session = Some(other.id.clone());
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.details.page.is_none());
         assert!(app.details.dump.is_none());
     }
@@ -1410,7 +1470,7 @@ mod tests {
             finished: std::sync::mpsc::channel().1,
             answers: std::sync::mpsc::channel().0,
         });
-        app.open_conversation_dump(&store);
+        app.open_conversation_dump(&crate::application::LiveApplication::new(&store));
         let dump = app.details.dump.as_ref().unwrap();
         assert!(dump
             .live_preview
@@ -1430,8 +1490,9 @@ mod tests {
         );
         let other = store.create("fix-bug", "other", "investigate").unwrap();
         app.requested_session = Some(other.id);
-        app.refresh(&store).unwrap();
-        app.open_conversation_dump(&store);
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
+        app.open_conversation_dump(&crate::application::LiveApplication::new(&store));
         assert!(app.details.dump.as_ref().unwrap().live_preview.is_none());
         assert!(!app
             .export_snapshot()
@@ -1468,7 +1529,10 @@ mod tests {
         });
         app.details.provider = Some(crate::provider::ConnectionInfo::current(&cfg));
         let before = store.history(&session).unwrap();
-        app.open_run_details(Page::Provider, &store);
+        app.open_run_details(
+            Page::Provider,
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app.details.text.contains("active workflow worker"));
         assert!(app.details.text.contains("start…first"));
         assert!(app.details.text.contains("step-model"));
@@ -1485,7 +1549,7 @@ mod tests {
         assert_eq!(store.history(&session).unwrap(), before);
         app.runner = None;
         app.details.provider = Some(crate::provider::ConnectionInfo::current(&cfg));
-        app.refresh_run_details(&store);
+        app.refresh_run_details(&crate::application::LiveApplication::new(&store));
         assert!(app.details.text.contains("current viewer process"));
         assert!(app.details.text.contains("other…final"));
         std::env::remove_var(name);
@@ -1515,8 +1579,12 @@ mod diagnostic_tests {
         ));
         store.event(&session, Some("investigate"), "provider.failure", &serde_json::json!({"call_id":"original-call","purpose":"coding","failure":failure}).to_string()).unwrap();
         let mut app = App::new(Some(&session.id));
-        app.refresh(&store).unwrap();
-        app.open_run_details(Page::Provider, &store);
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
+        app.open_run_details(
+            Page::Provider,
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app.details.text.contains("Model busy"));
         assert!(app.details.text.contains("support-id-123"));
         assert!(app.details.text.contains("original-call"));
@@ -1557,12 +1625,19 @@ mod diagnostic_tests {
         };
         store.save_continuation(&s, &cp).unwrap();
         app.approval = None;
-        app.open_run_details(Page::Reviewers, &store);
+        app.open_run_details(
+            Page::Reviewers,
+            &crate::application::LiveApplication::new(&store),
+        );
         assert!(app
             .more_actions()
             .contains(&shell::Action::ChildConversation));
-        app.activate(shell::Action::ChildConversation, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::ChildConversation,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(app.details.page, Some(Page::ChildConversation));
         assert!(app.details.text.contains("FROZEN_READER_MARKER"));
         let frozen = app.details.text.clone();
@@ -1574,10 +1649,14 @@ mod diagnostic_tests {
                 &serde_json::json!({"job":"reader","error":"NEW_DIAGNOSTIC_MARKER"}).to_string(),
             )
             .unwrap();
-        app.refresh_run_details(&store);
+        app.refresh_run_details(&crate::application::LiveApplication::new(&store));
         assert_eq!(app.details.text, frozen);
-        app.activate(shell::Action::RefreshChildConversation, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::RefreshChildConversation,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert!(app.details.text.contains("NEW_DIAGNOSTIC_MARKER"));
         assert_eq!(app.export_snapshot().unwrap().text, app.details.text);
         let old = app.details.text.clone();
@@ -1592,8 +1671,12 @@ mod diagnostic_tests {
                 vec![serde_json::json!({"role":"assistant","content":"NEW_ATTEMPT_BODY"})];
         }
         store.save_continuation(&s, &cp).unwrap();
-        app.activate(shell::Action::RefreshChildConversation, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::RefreshChildConversation,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         assert_eq!(app.details.text, old);
         assert!(!app.details.reviewers.as_ref().unwrap().current);
         assert!(app.notice.contains("group changed"));
@@ -1666,6 +1749,7 @@ mod application_project_tests {
             manager_enabled: true,
         };
         let state = ProjectState {
+            writes: Ok(()),
             mcp_pending: true,
             ownership: Ok(Some(crate::project_execution::ProjectConflict {
                 interrupted: false,

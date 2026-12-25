@@ -2,16 +2,21 @@
 use super::*;
 
 impl App {
-    pub(super) fn on_key(&mut self, key: KeyEvent, root: &Path, store: &Store) -> Result<bool> {
+    pub(super) fn on_key(
+        &mut self,
+        key: KeyEvent,
+        root: &Path,
+        application: &dyn crate::application::Application,
+    ) -> Result<bool> {
         // A key drawn for an expired prompt must not act on its successor/workspace.
         if self.approval.as_ref().is_some_and(|p| !p.live.is_pending()) {
-            self.tick();
+            self.tick(application);
             return Ok(false);
         }
         self.remember_reading();
         let overlay = self.reading_overlay();
         self.reading.modal = overlay;
-        let result = self.route_key(key, root, store);
+        let result = self.route_key(key, root, application);
         if key.code == KeyCode::Esc
             && self.location.tab == location::Tab::Inbox
             && self.details.page.is_none()
@@ -22,7 +27,7 @@ impl App {
             && !self.help
             && !self.shell.more
         {
-            self.open_run_details(details::Page::Inbox, store);
+            self.open_run_details(details::Page::Inbox, application);
         }
         self.reading.modal = false;
         if overlay && !self.reading_overlay() {
@@ -33,17 +38,20 @@ impl App {
             && self.view == View::Conversation
             && !self.reading_overlay()
         {
-            if let Err(error) =
-                self.load_selected_event(&crate::application::LiveApplication::new(store))
-            {
+            if let Err(error) = self.load_selected_event(application) {
                 self.raise_diagnostic(format!("Exact event unavailable: {error:#}"));
             }
         }
-        self.load_selected_artifact(store);
+        self.load_selected_artifact(application);
         self.remember_reading();
         result
     }
-    fn route_key(&mut self, key: KeyEvent, root: &Path, store: &Store) -> Result<bool> {
+    fn route_key(
+        &mut self,
+        key: KeyEvent,
+        root: &Path,
+        application: &dyn crate::application::Application,
+    ) -> Result<bool> {
         if !matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) {
             return Ok(false);
         }
@@ -56,8 +64,10 @@ impl App {
         // Help owns input above every decision; no keys fall through to a prompt.
         if self.decision_layer() == actions::DecisionLayer::Help {
             match key.code {
-                KeyCode::Esc | KeyCode::Char('h' | '?') => self.close_surface(store)?,
-                KeyCode::Char('M') => return self.activate(shell::Action::Mouse, root, store),
+                KeyCode::Esc | KeyCode::Char('h' | '?') => self.close_surface(application)?,
+                KeyCode::Char('M') => {
+                    return self.activate(shell::Action::Mouse, root, application)
+                }
                 KeyCode::Char('C') => self.start_copy(),
                 KeyCode::Tab | KeyCode::BackTab => {
                     if self.shell.help_actions {
@@ -93,7 +103,7 @@ impl App {
         // Esc only hides the layer: no answer is sent to the waiting worker.
         if self.decision_layer() == actions::DecisionLayer::Permission {
             match key.code {
-                KeyCode::Esc => self.close_surface(store)?,
+                KeyCode::Esc => self.close_surface(application)?,
                 KeyCode::Char(choice)
                     if key.kind == KeyEventKind::Press
                         && !self.too_small()
@@ -105,10 +115,7 @@ impl App {
                             .as_ref()
                             .is_some_and(|p| p.mode.accepts(choice.to_ascii_lowercase())) =>
                 {
-                    self.deliver_checked_approval(
-                        choice.to_ascii_lowercase(),
-                        &crate::application::LiveApplication::new(store),
-                    )?;
+                    self.deliver_checked_approval(choice.to_ascii_lowercase(), application)?;
                 }
                 KeyCode::Down | KeyCode::PageDown => {
                     self.scroll_detail(if key.code == KeyCode::PageDown { 8 } else { 1 })
@@ -163,7 +170,7 @@ impl App {
                 _ => None,
             };
             if let Some(action) = action {
-                return self.activate(action, root, store);
+                return self.activate(action, root, application);
             }
             return Ok(false);
         }
@@ -173,7 +180,7 @@ impl App {
             && !self.shell.more
         {
             if key.code == KeyCode::Esc {
-                return self.activate(shell::Action::WorkspaceBack, root, store);
+                return self.activate(shell::Action::WorkspaceBack, root, application);
             }
             if matches!(key.code, KeyCode::Char(_))
                 && key.kind == KeyEventKind::Press
@@ -185,7 +192,7 @@ impl App {
                     key.code,
                     &self.child_workspaces.actions(self.runner.is_some()),
                 ) {
-                    return self.activate(action, root, store);
+                    return self.activate(action, root, application);
                 }
             }
 
@@ -193,7 +200,7 @@ impl App {
                 && self.child_workspaces.reader.is_some()
                 && key.code == KeyCode::Enter
             {
-                return self.activate(shell::Action::WorkspaceBack, root, store);
+                return self.activate(shell::Action::WorkspaceBack, root, application);
             }
             if !self.shell.actions_focus && self.child_workspaces.reader.is_none() {
                 match key.code {
@@ -210,7 +217,7 @@ impl App {
                         return Ok(false);
                     }
                     KeyCode::Enter => {
-                        return self.activate(shell::Action::OpenWorkspace, root, store)
+                        return self.activate(shell::Action::OpenWorkspace, root, application)
                     }
                     _ => {}
                 }
@@ -236,7 +243,7 @@ impl App {
         if self.compose.code.is_some() && self.decision_layer() == actions::DecisionLayer::Workspace
         {
             match key.code {
-                KeyCode::Esc => return self.activate(shell::Action::CloseCode, root, store),
+                KeyCode::Esc => return self.activate(shell::Action::CloseCode, root, application),
                 KeyCode::Up | KeyCode::Down if !self.shell.actions_focus => {
                     let picker = self.compose.code.as_mut().unwrap();
                     picker.index = move_index(
@@ -248,9 +255,11 @@ impl App {
                     return Ok(false);
                 }
                 KeyCode::Enter if !self.shell.actions_focus => {
-                    return self.activate(shell::Action::CopySelectedCode, root, store)
+                    return self.activate(shell::Action::CopySelectedCode, root, application)
                 }
-                KeyCode::Char('h' | '?') => return self.activate(shell::Action::Help, root, store),
+                KeyCode::Char('h' | '?') => {
+                    return self.activate(shell::Action::Help, root, application)
+                }
                 KeyCode::Tab | KeyCode::BackTab => {}
                 _ if !self.shell.actions_focus => return Ok(false),
                 _ => {}
@@ -276,7 +285,7 @@ impl App {
                     shell::Action::Inbox
                 },
                 root,
-                store,
+                application,
             );
         }
         if self.grouped_activity()
@@ -303,7 +312,7 @@ impl App {
             && !self.shell.actions_focus
             && key.code == KeyCode::Char(' ')
         {
-            return self.activate(shell::Action::ExpandProgress, root, store);
+            return self.activate(shell::Action::ExpandProgress, root, application);
         }
         if self.details.page == Some(details::Page::Inbox)
             && self.context_detail.is_none()
@@ -321,13 +330,17 @@ impl App {
                     self.inbox.selected = self.inbox.rows.get(index).map(|r| r.id.clone());
                     return Ok(false);
                 }
-                KeyCode::Enter => return self.activate(shell::Action::InboxOpen, root, store),
-                KeyCode::Char('p') => return self.activate(shell::Action::InboxScope, root, store),
+                KeyCode::Enter => {
+                    return self.activate(shell::Action::InboxOpen, root, application)
+                }
+                KeyCode::Char('p') => {
+                    return self.activate(shell::Action::InboxScope, root, application)
+                }
                 KeyCode::Char('e') => {
-                    return self.activate(shell::Action::InboxEvidence, root, store)
+                    return self.activate(shell::Action::InboxEvidence, root, application)
                 }
                 KeyCode::Char('R') => {
-                    return self.activate(shell::Action::RefreshInbox, root, store)
+                    return self.activate(shell::Action::RefreshInbox, root, application)
                 }
                 _ => {}
             }
@@ -338,7 +351,7 @@ impl App {
             && self.focus == Focus::Detail
             && self.conversation_detail_target().is_some()
         {
-            return self.activate(shell::Action::ConversationDetails, root, store);
+            return self.activate(shell::Action::ConversationDetails, root, application);
         }
         let typing = self.composer_active()
             || self.searching
@@ -352,7 +365,7 @@ impl App {
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
             && self.decision_layer() == actions::DecisionLayer::Workspace
         {
-            return self.activate(shell::Action::Stop, root, store);
+            return self.activate(shell::Action::Stop, root, application);
         }
         if (self.searching
             || self.activity_filtering
@@ -376,7 +389,7 @@ impl App {
                 }
                 KeyCode::Esc if self.conversing_with_child() => {
                     self.shell.actions_focus = false;
-                    self.close_surface(store)?;
+                    self.close_surface(application)?;
                 }
                 KeyCode::Esc => {
                     self.shell.actions_focus = false;
@@ -386,13 +399,13 @@ impl App {
                 }
                 KeyCode::Char(_) if self.shell.actions_focus && self.conversing_with_child() => {
                     if let Some(action) = shell::Action::for_key(key.code, &actions) {
-                        return self.activate(action, root, store);
+                        return self.activate(action, root, application);
                     }
                 }
                 KeyCode::Enter => {
                     if let Some(action) = actions.get(self.shell.action_index).copied() {
                         self.shell.actions_focus = false;
-                        return self.activate(action, root, store);
+                        return self.activate(action, root, application);
                     }
                 }
                 _ => {}
@@ -406,7 +419,7 @@ impl App {
             && self.decision_layer() == actions::DecisionLayer::Workspace
             && key.code == KeyCode::Char('z')
         {
-            return self.activate(shell::Action::RawEvidence, root, store);
+            return self.activate(shell::Action::RawEvidence, root, application);
         }
         if !typing
             && !self.shell.more
@@ -426,7 +439,7 @@ impl App {
                 active.push(shell::Action::Workspaces);
             }
             if let Some(action) = shell::Action::for_key(key.code, &active) {
-                return self.activate(action, root, store);
+                return self.activate(action, root, application);
             }
         }
         if !typing && shell::Action::Help.matches_key(key.code) {
@@ -443,10 +456,10 @@ impl App {
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
             if key.code == KeyCode::Char('T') && self.saved_manager_request {
-                return self.activate(shell::Action::RetrySavedManager, root, store);
+                return self.activate(shell::Action::RetrySavedManager, root, application);
             }
             if key.code == KeyCode::Char('t') && self.saved_workflow_request {
-                return self.activate(shell::Action::RetrySaved, root, store);
+                return self.activate(shell::Action::RetrySaved, root, application);
             }
         }
         if self.shell.more && self.details.page.is_none() && self.diagnostic.is_none() {
@@ -457,7 +470,7 @@ impl App {
                 _ => None,
             };
             if let Some(action) = action {
-                return self.activate(action, root, store);
+                return self.activate(action, root, application);
             }
         }
         if self.shell.more {
@@ -469,7 +482,7 @@ impl App {
                 && matches!(key.code, KeyCode::Char(_))
             {
                 if let Some(action) = shell::Action::for_key(key.code, &actions) {
-                    return self.activate(action, root, store);
+                    return self.activate(action, root, application);
                 }
             }
             match key.code {
@@ -484,7 +497,7 @@ impl App {
                 KeyCode::Enter => {
                     let action = actions[self.shell.menu_index.min(actions.len() - 1)];
                     self.shell.more = false;
-                    return self.activate(action, root, store);
+                    return self.activate(action, root, application);
                 }
                 _ => {}
             }
@@ -515,7 +528,7 @@ impl App {
                 }
                 KeyCode::Enter if self.shell.actions_focus => {
                     if let Some(action) = actions.get(self.shell.action_index).copied() {
-                        return self.activate(action, root, store);
+                        return self.activate(action, root, application);
                     }
                 }
                 KeyCode::Left | KeyCode::Right if self.shell.actions_focus => {
@@ -535,7 +548,7 @@ impl App {
                     self.notice =
                         "Worker or manager is active; stop or wait before exiting.".into();
                 }
-                KeyCode::Enter => self.open_candidate(store)?,
+                KeyCode::Enter => self.open_candidate(application)?,
                 KeyCode::PageDown => self.navigation.select(5),
                 KeyCode::PageUp => self.navigation.select(-5),
                 KeyCode::Left if !self.searching => self.close_navigator(),
@@ -552,12 +565,12 @@ impl App {
                     self.session_editor.reset();
                 }
                 KeyCode::Char('n') if !self.searching => {
-                    return self.activate(shell::Action::New, root, store);
+                    return self.activate(shell::Action::New, root, application);
                 }
                 _ if self.searching => {
                     self.session_editor
                         .key(&mut self.session_query, key, false, 256);
-                    self.refresh(store)?;
+                    self.refresh(application)?;
                 }
                 _ => {}
             }
@@ -577,7 +590,7 @@ impl App {
                     shell::Action::FullDiff,
                 ],
             ) {
-                return self.activate(action, root, store);
+                return self.activate(action, root, application);
             }
         }
         if !typing
@@ -662,12 +675,12 @@ impl App {
                             self.shell_actions().get(self.shell.action_index).copied()
                         {
                             self.shell.actions_focus = false;
-                            return self.activate(action, root, store);
+                            return self.activate(action, root, application);
                         }
                     }
                     KeyCode::Char(_) => {
                         self.shell.actions_focus = false;
-                        return self.route_key(key, root, store);
+                        return self.route_key(key, root, application);
                     }
                     _ => {}
                 }
@@ -677,9 +690,7 @@ impl App {
 
         if self.decision_layer() == actions::DecisionLayer::HumanEvidence {
             match key.code {
-                KeyCode::Esc => {
-                    self.checkpoint_back(&crate::application::LiveApplication::new(store))
-                }
+                KeyCode::Esc => self.checkpoint_back(application),
                 KeyCode::Char('C') => self.start_copy(),
                 KeyCode::Down => self.scroll_detail(1),
                 KeyCode::Up => self.scroll_detail(-1),
@@ -693,10 +704,7 @@ impl App {
         }
         if self.too_small() {
             if key.code == KeyCode::Esc && self.approval_visible() {
-                self.deliver_checked_approval(
-                    'n',
-                    &crate::application::LiveApplication::new(store),
-                )?;
+                self.deliver_checked_approval('n', application)?;
             }
             if key.code == KeyCode::Esc && self.edits.pending.is_some() {
                 self.edits.pending = None;
@@ -726,7 +734,7 @@ impl App {
                         return Ok(false);
                     }
                     KeyCode::Enter | KeyCode::Char('e') => {
-                        self.checkpoint_open(&crate::application::LiveApplication::new(store));
+                        self.checkpoint_open(application);
                         return Ok(false);
                     }
                     _ => {}
@@ -739,15 +747,9 @@ impl App {
                         .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
                         && mode.accepts(choice.to_ascii_lowercase()) =>
                 {
-                    self.deliver_checked_approval(
-                        choice.to_ascii_lowercase(),
-                        &crate::application::LiveApplication::new(store),
-                    )?;
+                    self.deliver_checked_approval(choice.to_ascii_lowercase(), application)?;
                 }
-                KeyCode::Esc => self.deliver_checked_approval(
-                    'n',
-                    &crate::application::LiveApplication::new(store),
-                )?,
+                KeyCode::Esc => self.deliver_checked_approval('n', application)?,
                 // Enter is intentionally inert. Approval must be an explicit
                 // choice, never an accidental confirmation of a default.
                 KeyCode::Enter => {}
@@ -789,8 +791,10 @@ impl App {
             && self.new_session.is_none()
         {
             match key.code {
-                KeyCode::Char('C') => return self.activate(shell::Action::Copy, root, store),
-                KeyCode::Char('E') => return self.activate(shell::Action::Editor, root, store),
+                KeyCode::Char('C') => return self.activate(shell::Action::Copy, root, application),
+                KeyCode::Char('E') => {
+                    return self.activate(shell::Action::Editor, root, application)
+                }
                 _ => {}
             }
         }
@@ -802,7 +806,7 @@ impl App {
                             .modifiers
                             .intersects(KeyModifiers::ALT | KeyModifiers::CONTROL) =>
                 {
-                    self.confirm_revert(&crate::application::LiveApplication::new(store))
+                    self.confirm_revert(application)
                 }
                 KeyCode::Char('n') | KeyCode::Esc if key.kind == KeyEventKind::Press => {
                     self.edits.pending = None;
@@ -832,14 +836,14 @@ impl App {
                     shell::Action::ArtifactComments,
                 ],
             ) {
-                return self.activate(action, root, store);
+                return self.activate(action, root, application);
             }
         }
         if self.artifact_browser.is_some()
             && key.code == KeyCode::Char('s')
             && self.session().is_some_and(|s| s.status == "completed")
         {
-            return self.activate(shell::Action::Overview, root, store);
+            return self.activate(shell::Action::Overview, root, application);
         }
         if self.artifact_browser.is_some() {
             if key.kind != KeyEventKind::Press
@@ -871,25 +875,25 @@ impl App {
                 }
                 KeyCode::Char('d') => {
                     browser.mode = crate::tui::artifact_browser::Mode::Diff;
-                    browser.load(&crate::application::LiveApplication::new(store), &session);
+                    browser.load(application, &session);
                     browser.reading = true;
                     self.detail_scroll = 0;
                 }
                 KeyCode::Char('p') => {
                     browser.mode = crate::tui::artifact_browser::Mode::Provenance;
-                    browser.load(&crate::application::LiveApplication::new(store), &session);
+                    browser.load(application, &session);
                     browser.reading = true;
                     self.detail_scroll = 0;
                 }
                 KeyCode::Char('m') => {
                     browser.mode = crate::tui::artifact_browser::Mode::Content;
                     self.render_markdown = !self.render_markdown;
-                    browser.load(&crate::application::LiveApplication::new(store), &session);
+                    browser.load(application, &session);
                     self.detail_scroll = 0;
                 }
                 KeyCode::Char('o') => {
                     browser.mode = crate::tui::artifact_browser::Mode::Content;
-                    browser.load(&crate::application::LiveApplication::new(store), &session);
+                    browser.load(application, &session);
                     browser.reading = true;
                     self.detail_scroll = 0;
                 }
@@ -901,12 +905,12 @@ impl App {
                 KeyCode::End if browser.reading => self.detail_scroll = u16::MAX,
                 KeyCode::Down => {
                     browser.index = move_index(browser.index, 1, browser.versions.len());
-                    browser.load(&crate::application::LiveApplication::new(store), &session);
+                    browser.load(application, &session);
                     self.detail_scroll = 0;
                 }
                 KeyCode::Up => {
                     browser.index = move_index(browser.index, -1, browser.versions.len());
-                    browser.load(&crate::application::LiveApplication::new(store), &session);
+                    browser.load(application, &session);
                     self.detail_scroll = 0;
                 }
                 _ => {}
@@ -920,17 +924,17 @@ impl App {
                 Some(details::Page::ReviewerReport | details::Page::ChildConversation)
             ) && key.code == KeyCode::Char('r')
             {
-                return self.activate(shell::Action::ReplyChild, root, store);
+                return self.activate(shell::Action::ReplyChild, root, application);
             }
             if self.details.page == Some(details::Page::ChildConversation)
                 && key.code == KeyCode::Char('R')
             {
-                return self.activate(shell::Action::RefreshChildConversation, root, store);
+                return self.activate(shell::Action::RefreshChildConversation, root, application);
             }
             if self.details.page == Some(details::Page::ReviewerReport)
                 && key.code == KeyCode::Char('v')
             {
-                return self.activate(shell::Action::ChildConversation, root, store);
+                return self.activate(shell::Action::ChildConversation, root, application);
             }
             if self.details.page == Some(details::Page::Reviewers) {
                 match key.code {
@@ -942,33 +946,35 @@ impl App {
                             self.details.reviewer_index =
                                 self.details.reviewer_index.saturating_add(1);
                         }
-                        self.refresh_run_details(store);
+                        self.refresh_run_details(application);
                         return Ok(false);
                     }
-                    KeyCode::Right => return self.activate(shell::Action::DrillAgent, root, store),
+                    KeyCode::Right => {
+                        return self.activate(shell::Action::DrillAgent, root, application)
+                    }
                     KeyCode::Char('e') => {
-                        return self.activate(shell::Action::InspectAgent, root, store)
+                        return self.activate(shell::Action::InspectAgent, root, application)
                     }
                     KeyCode::Enter => {
-                        return self.activate(shell::Action::OpenReviewer, root, store);
+                        return self.activate(shell::Action::OpenReviewer, root, application);
                     }
                     KeyCode::Char('R') => {
-                        return self.activate(shell::Action::RefreshReviewers, root, store);
+                        return self.activate(shell::Action::RefreshReviewers, root, application);
                     }
                     KeyCode::Char('x') => {
-                        return self.activate(shell::Action::StopReviewer, root, store);
+                        return self.activate(shell::Action::StopReviewer, root, application);
                     }
                     KeyCode::Char('v') => {
-                        return self.activate(shell::Action::ChildConversation, root, store)
+                        return self.activate(shell::Action::ChildConversation, root, application)
                     }
                     KeyCode::Char('r') => {
-                        return self.activate(shell::Action::ReplyChild, root, store)
+                        return self.activate(shell::Action::ReplyChild, root, application)
                     }
                     KeyCode::Char('g') => {
-                        return self.activate(shell::Action::GuideReviewer, root, store)
+                        return self.activate(shell::Action::GuideReviewer, root, application)
                     }
                     KeyCode::Char('t') => {
-                        return self.activate(shell::Action::RetryReviewer, root, store);
+                        return self.activate(shell::Action::RetryReviewer, root, application);
                     }
                     _ => {}
                 }
@@ -976,39 +982,39 @@ impl App {
             if self.details.page == Some(details::Page::ReviewerReport)
                 && key.code == KeyCode::Enter
             {
-                return self.activate(shell::Action::OpenReviewer, root, store);
+                return self.activate(shell::Action::OpenReviewer, root, application);
             }
             match key.code {
-                KeyCode::Esc => self.back_run_details(store),
+                KeyCode::Esc => self.back_run_details(application),
                 KeyCode::Char('R') if self.details.page == Some(details::Page::Conversation) => {
-                    self.reload_conversation_dump(store)
+                    self.reload_conversation_dump(application)
                 }
                 KeyCode::Char('w') if self.details.page == Some(details::Page::Conversation) => {
-                    self.save_conversation_dump(&crate::application::LiveApplication::new(store))
+                    self.save_conversation_dump(application)
                 }
                 KeyCode::Char('C') => self.start_copy(),
                 KeyCode::Char('E') => self.request_editor(),
                 KeyCode::Down if self.details.page == Some(details::Page::Requests) => {
-                    self.move_usage_request(1, store)
+                    self.move_usage_request(1, application)
                 }
                 KeyCode::Up if self.details.page == Some(details::Page::Requests) => {
-                    self.move_usage_request(-1, store)
+                    self.move_usage_request(-1, application)
                 }
                 KeyCode::PageDown if self.details.page == Some(details::Page::Requests) => {
-                    self.move_usage_request(8, store)
+                    self.move_usage_request(8, application)
                 }
                 KeyCode::PageUp if self.details.page == Some(details::Page::Requests) => {
-                    self.move_usage_request(-8, store)
+                    self.move_usage_request(-8, application)
                 }
                 KeyCode::Home if self.details.page == Some(details::Page::Requests) => {
-                    self.move_usage_request(isize::MIN, store)
+                    self.move_usage_request(isize::MIN, application)
                 }
                 KeyCode::End if self.details.page == Some(details::Page::Requests) => {
-                    self.move_usage_request(isize::MAX, store)
+                    self.move_usage_request(isize::MAX, application)
                 }
                 KeyCode::Enter if self.details.page == Some(details::Page::Requests) => {
                     if self.details.selected_call().is_some() {
-                        self.open_run_details(details::Page::Request, store);
+                        self.open_run_details(details::Page::Request, application);
                     }
                 }
                 KeyCode::Down => self.scroll_detail(1),
@@ -1041,7 +1047,7 @@ impl App {
                         .as_ref()
                         .is_some_and(|r| r.report.is_some()) =>
                 {
-                    return self.activate(shell::Action::Report, root, store)
+                    return self.activate(shell::Action::Report, root, application)
                 }
                 KeyCode::Char('e')
                     if self
@@ -1049,7 +1055,7 @@ impl App {
                         .as_ref()
                         .is_none_or(|r| r.report.is_none()) =>
                 {
-                    return self.activate(shell::Action::ResultEvidence, root, store)
+                    return self.activate(shell::Action::ResultEvidence, root, application)
                 }
                 KeyCode::Enter if self.focus != Focus::Sessions => {
                     self.result_open = false;
@@ -1147,7 +1153,7 @@ impl App {
                         .modifiers
                         .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
                 {
-                    self.submit_new_session(store)?;
+                    self.submit_new_session(application)?;
                 }
                 KeyCode::Down if self.new_session.as_ref().unwrap().goal.is_none() => {
                     let form = self.new_session.as_mut().unwrap();
@@ -1182,16 +1188,16 @@ impl App {
                     .session_editor
                     .key(&mut self.session_query, key, false, 256),
             }
-            self.refresh(store)?;
+            self.refresh(application)?;
             return Ok(false);
         }
 
         if self.diagnostic.is_some() || self.context_detail.is_some() {
             match key.code {
                 KeyCode::Char('Y') => {
-                    self.activate(shell::Action::McpOutcomes, root, store)?;
+                    self.activate(shell::Action::McpOutcomes, root, application)?;
                 }
-                KeyCode::Esc => self.close_surface(store)?,
+                KeyCode::Esc => self.close_surface(application)?,
                 KeyCode::Down => self.scroll_detail(1),
                 KeyCode::Up => self.scroll_detail(-1),
                 KeyCode::Char('q') if self.runner.is_none() && self.manager_job.is_none() => {
@@ -1204,7 +1210,7 @@ impl App {
 
         if self.restart_review.is_some() {
             match key.code {
-                KeyCode::Char('y') => self.confirm_restart(store),
+                KeyCode::Char('y') => self.confirm_restart(application),
                 KeyCode::Esc | KeyCode::Char('n') => {
                     self.restart_review = None;
                     self.restart_choices.clear();
@@ -1231,7 +1237,7 @@ impl App {
                     self.restart_cursor =
                         move_index(self.restart_cursor, -1, self.restart_choices.len());
                 }
-                KeyCode::Enter => self.prepare_restart(store),
+                KeyCode::Enter => self.prepare_restart(application),
                 _ => {}
             }
             return Ok(false);
@@ -1246,14 +1252,14 @@ impl App {
                 }
                 KeyCode::Esc => {
                     self.focus = self.focus_before_compose;
-                    self.return_from_agent_chat(store);
+                    self.return_from_agent_chat(application);
                 }
                 KeyCode::Enter
                     if !key
                         .modifiers
                         .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT) =>
                 {
-                    self.send_message(root, store)
+                    self.send_message(root, application)
                 }
                 _ => {
                     let limit = self.message_limit();
@@ -1272,7 +1278,7 @@ impl App {
                     shell::Action::RefreshProject,
                 ],
             ) {
-                return self.activate(action, root, store);
+                return self.activate(action, root, application);
             }
         }
         if !self.reading_overlay() {
@@ -1290,7 +1296,7 @@ impl App {
                 })
                 .collect::<Vec<_>>();
             if let Some(action) = shell::Action::for_key(key.code, &route_actions) {
-                return self.activate(action, root, store);
+                return self.activate(action, root, application);
             }
         }
         let workspace_actions = [
@@ -1316,12 +1322,12 @@ impl App {
         if let Some(action) = shell::Action::for_key(key.code, &workspace_actions)
             .filter(|action| *action != shell::Action::Filter || self.view == View::Conversation)
         {
-            return self.activate(action, root, store);
+            return self.activate(action, root, application);
         }
         match key.code {
             KeyCode::Char('?') => self.open_help(),
             KeyCode::Char('o') if self.view == View::Conversation => {
-                self.open_card_artifact(store)?
+                self.open_card_artifact(application)?
             }
             KeyCode::Char('e') if self.workspace.as_ref().is_some_and(|w| w.blocker.is_some()) => {
                 self.inspect_blocker()
@@ -1338,7 +1344,7 @@ impl App {
                 self.set_content_view(View::Conversation);
                 self.focus = Focus::Events;
             }
-            KeyCode::Char('r') => self.open_restart(store),
+            KeyCode::Char('r') => self.open_restart(application),
             KeyCode::Char('q') if self.runner.is_none() && self.manager_job.is_none() => {
                 return Ok(true)
             }
@@ -1356,10 +1362,10 @@ impl App {
             }
             KeyCode::Esc | KeyCode::Left => self.focus_left(),
             KeyCode::Char('u') if self.view == View::Edits => {
-                self.prepare_revert(&crate::application::LiveApplication::new(store), false)
+                self.prepare_revert(application, false)
             }
             KeyCode::Char('U') if self.view == View::Edits => {
-                self.prepare_revert(&crate::application::LiveApplication::new(store), true)
+                self.prepare_revert(application, true)
             }
             KeyCode::Char('m') if self.view == View::Artifacts => {
                 self.render_markdown = !self.render_markdown;
@@ -1415,7 +1421,7 @@ impl App {
                         .map(|e| e.data.clone())
                 });
                 if let (Some(session), Some(name)) = (self.session(), name) {
-                    match crate::tui::artifact_browser::Browser::open(&crate::application::LiveApplication::new(store), session, &name) {
+                    match crate::tui::artifact_browser::Browser::open(application, session, &name) {
                         Ok(browser) => {
                             self.artifact_browser = Some(browser);
                             self.detail_scroll = 0;
@@ -1429,7 +1435,7 @@ impl App {
                 }
             }
             KeyCode::Char('v') if self.view == View::Conversation => self.toggle_verbose(),
-            KeyCode::Char('d') if self.view == View::Conversation => self.toggle_diff(store)?,
+            KeyCode::Char('d') if self.view == View::Conversation => self.toggle_diff(application)?,
             _ => {}
         }
         Ok(false)

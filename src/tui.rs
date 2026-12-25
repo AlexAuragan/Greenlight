@@ -1,9 +1,11 @@
 //! Interactive session viewer: conversation, artifacts and human decisions.
-//! The engine and store remain the authorities for tool execution and history.
+//! The engine and application remain the authorities for tool execution and history.
+#[cfg(test)]
+use crate::store::Store;
 use crate::{
     approval_prompt::{ApprovalMode, ApprovalPrompt},
     changes,
-    store::{Artifact, Session, Store},
+    store::{Artifact, Session},
     tui_actions::{self, RestartCandidate, Runner},
 };
 use anyhow::{bail, Context, Result};
@@ -103,6 +105,7 @@ struct ActivityGeneration {
 }
 struct App {
     project: Option<crate::project_execution::ProjectConflict>,
+    project_writes: Option<String>,
     shell: shell::Shell,
     inspector_open: bool,
     edits: edits::Edits,
@@ -204,6 +207,7 @@ impl App {
         Self {
             shell: Default::default(),
             project: None,
+            project_writes: None,
             inspector_open: false,
             edits: Default::default(),
             compose: Default::default(),
@@ -346,7 +350,7 @@ impl App {
                 .is_some_and(|m| m.event_id == body.event_id)
         })
     }
-    fn load_selected_artifact(&mut self, store: &Store) {
+    fn load_selected_artifact(&mut self, application: &dyn crate::application::Application) {
         let selected = self.artifacts.get(self.artifact_index).cloned();
         let key = self
             .session()
@@ -360,7 +364,7 @@ impl App {
         self.artifact_error = None;
         if let Some((meta, session)) = selected.zip(self.session()) {
             match artifact_browser::artifact(
-                &crate::application::LiveApplication::new(store),
+                application,
                 session,
                 &meta.name,
                 meta.event_id,
@@ -497,6 +501,7 @@ impl App {
         application: &dyn crate::application::Application,
     ) -> Result<()> {
         let state = application.project()?;
+        self.project_writes = state.writes.err();
         self.shell.mcp_pending = state.mcp_pending;
         self.project = match state.ownership {
             Ok(project) => project,
@@ -529,8 +534,8 @@ impl App {
             .is_some_and(|config| config.manager_enabled);
         Ok(())
     }
-    fn refresh(&mut self, store: &Store) -> Result<()> {
-        self.load_project_state(&crate::application::LiveApplication::new(store))?;
+    fn refresh(&mut self, application: &dyn crate::application::Application) -> Result<()> {
+        self.load_project_state(application)?;
         self.saved_workflow_request = false;
         self.saved_manager_request = false;
         self.remember_reading();
@@ -539,7 +544,7 @@ impl App {
         let old_artifact = self.artifact().map(|a| a.name.clone());
         let following_tail = self.follow_activity;
 
-        self.load_session_catalog(&crate::application::LiveApplication::new(store));
+        self.load_session_catalog(application);
         self.navigation.load_error = None;
         self.session_total = self.sessions.len();
         crate::session_picker::filter_and_sort(&mut self.sessions, "", &self.session_activity);
@@ -575,8 +580,7 @@ impl App {
             if self.details.configured_model.is_none() {
                 self.navigation.setup = Some("Project configuration unavailable. Run greenlight init or inspect the project configuration before starting.".into());
             } else {
-                use crate::application::Application;
-                self.navigation.setup = match crate::application::LiveApplication::new(store).workflows() {
+                self.navigation.setup = match application.workflows() {
                     Ok(form) if form.is_empty() => Some("No workflows available. Run greenlight init or add a workflow before starting.".into()),
                     Ok(form) if form.iter().all(|workflow| workflow.error.is_some()) => Some("No valid workflows available. Inspect workflow definitions before starting.".into()),
                     Err(error) => Some(format!("Workflow discovery unavailable: {error:#}")),
@@ -612,27 +616,18 @@ impl App {
             let preview_generation = (
                 session.id.clone(),
                 session.active_branch.clone(),
-                crate::application::Application::generation(
-                    &crate::application::LiveApplication::new(store),
-                )?,
+                crate::application::Application::generation(application)?,
             );
             // Capture before loading history or derived views. A commit during
             // this refresh must invalidate the next one, not tag old rows as new.
             let revision = preview_generation.2;
-            self.refresh_question_notifications(
-                &crate::application::LiveApplication::new(store),
-                &session,
-                preview_generation.clone(),
-            );
+            self.refresh_question_notifications(application, &session, preview_generation.clone());
             if self.partial_history && self.preview_generation.as_ref() == Some(&preview_generation)
             {
-                self.load_selected_artifact(store);
+                self.load_selected_artifact(application);
                 return Ok(());
             }
-            let history = match Self::read_history(
-                &crate::application::LiveApplication::new(store),
-                &session,
-            ) {
+            let history = match Self::read_history(application, &session) {
                 Ok(crate::application::HistoryView::Complete(history)) => history,
                 Ok(crate::application::HistoryView::Preview { events, reason }) => {
                     self.exact_event = None;
@@ -663,15 +658,11 @@ impl App {
                         .collect();
                     self.filter_activity();
                     self.event_index = self.event_index.min(self.events.len().saturating_sub(1));
-                    self.artifacts = artifact_browser::metadata(
-                        &crate::application::LiveApplication::new(store),
-                        &session,
-                        "session",
-                    )?;
+                    self.artifacts = artifact_browser::metadata(application, &session, "session")?;
                     self.artifact_index = self
                         .artifact_index
                         .min(self.artifacts.len().saturating_sub(1));
-                    self.load_selected_artifact(store);
+                    self.load_selected_artifact(application);
                     self.usage_line = "Full history exceeds budget · recent previews only".into();
                     self.details.report = None;
                     self.edits = edits::Edits::default();
@@ -727,7 +718,7 @@ impl App {
                 .runner
                 .as_ref()
                 .is_some_and(|r| r.session_id.as_deref() == Some(session.id.as_str()));
-            match Self::read_workspace(&crate::application::LiveApplication::new(store), &session) {
+            match Self::read_workspace(application, &session) {
                 Ok(workspace) => {
                     let new_blocker = workspace.blocker.as_ref().map(|b| b.event_id);
                     if session_changed
@@ -761,7 +752,7 @@ impl App {
             let usage = if unchanged && self.details.report.is_some() {
                 Ok(self.details.report.take().unwrap())
             } else {
-                Self::read_usage(&crate::application::LiveApplication::new(store), &session)
+                Self::read_usage(application, &session)
             };
             self.attention = self.workspace.as_ref().and_then(|workspace| {
                 attention::project(
@@ -807,11 +798,7 @@ impl App {
                         || g.revision != revision
                         || g.history_cutoff != history.last().map(|e| e.0)
                 }) {
-                    self.result_text = result::summary(
-                        &crate::application::LiveApplication::new(store),
-                        &session,
-                        &history,
-                    );
+                    self.result_text = result::summary(application, &session, &history);
                     self.result_overview = Some(result::overview(&session, &history));
                 }
             } else {
@@ -828,11 +815,7 @@ impl App {
                 show_all: self.show_all,
             };
             if self.activity_generation.as_ref() != Some(&generation) {
-                self.load_progress(
-                    &crate::application::LiveApplication::new(store),
-                    &session,
-                    &history,
-                )?;
+                self.load_progress(application, &session, &history)?;
                 self.activity_cards = crate::activity_cards::Projection::build(&history);
                 self.activity_generation = Some(generation);
                 self.activity_rows = history
@@ -941,11 +924,8 @@ impl App {
             }
             let artifact_generation = (session.id.clone(), session.active_branch.clone(), revision);
             if self.artifact_generation.as_ref() != Some(&artifact_generation) {
-                self.artifacts = match artifact_browser::metadata(
-                    &crate::application::LiveApplication::new(store),
-                    &session,
-                    "session",
-                ) {
+                self.artifacts = match artifact_browser::metadata(application, &session, "session")
+                {
                     Ok(artifacts) => artifacts,
                     Err(error) => {
                         let message = format!("Artifact loading failed: {error:#}\nHistory remains available. Inspect the state directory before retrying.");
@@ -980,16 +960,16 @@ impl App {
             self.blocker_card = false;
             self.context_detail = None;
         }
-        self.refresh_revert(&crate::application::LiveApplication::new(store));
-        self.refresh_checkpoint(&crate::application::LiveApplication::new(store));
-        self.refresh_run_details(store);
+        self.refresh_revert(application);
+        self.refresh_checkpoint(application);
+        self.refresh_run_details(application);
         if (self.view == View::Edits
             || self
                 .session()
                 .is_some_and(|s| matches!(s.status.as_str(), "blocked" | "interrupted")))
             && self.edits.pending.is_none()
         {
-            self.refresh_edits(&crate::application::LiveApplication::new(store));
+            self.refresh_edits(application);
         }
         if self.session().is_none() {
             self.result_open = false;
@@ -1035,7 +1015,7 @@ impl App {
                 }
             }
         }
-        self.load_selected_artifact(store);
+        self.load_selected_artifact(application);
         let event_changed = old_event != self.event().map(|e| e.id);
         if (changed_session || event_changed)
             && self.view == View::Conversation
@@ -1052,8 +1032,7 @@ impl App {
         if let Some(mut browser) = self.artifact_browser.take() {
             if let Some(session) = self.session() {
                 if browser.session == session.id && browser.branch == session.active_branch {
-                    match browser.refresh(&crate::application::LiveApplication::new(store), session)
-                    {
+                    match browser.refresh(application, session) {
                         Ok(()) => self.artifact_browser = Some(browser),
                         Err(error) => self.notice = format!("Version browser closed: {error:#}"),
                     }
@@ -1077,8 +1056,8 @@ impl App {
         {
             self.detail_scroll = 0;
         }
-        self.load_selected_artifact(store);
-        if let Err(error) = self.refresh_inbox(store, false) {
+        self.load_selected_artifact(application);
+        if let Err(error) = self.refresh_inbox(application, false) {
             self.inbox.note = format!("Inbox availability unknown: {error:#}");
         }
         if let Some(message) = self.questions.announcement.take() {
@@ -1087,10 +1066,10 @@ impl App {
         Ok(())
     }
 
-    fn tick(&mut self) {
+    fn tick(&mut self, application: &dyn crate::application::Application) {
         self.remember_reading();
         self.poll_copy();
-        self.poll_manager();
+        self.poll_manager(application);
         let Some(runner) = &self.runner else { return };
         if self.approval.as_ref().is_some_and(|p| !p.live.is_pending()) {
             self.approval = None;
@@ -1231,18 +1210,14 @@ impl App {
         }
     }
 
-    fn submit(&mut self, _root: &Path, store: &Store) {
+    fn submit(&mut self, _root: &Path, application: &dyn crate::application::Application) {
         let original = self.composer.clone();
         let instruction = self.composer.trim().to_string();
         if instruction.is_empty() {
             return;
         }
         if let Some(text) = original.strip_prefix("/ask ") {
-            self.start_manager(
-                &crate::application::LiveApplication::new(store),
-                text.to_owned(),
-                false,
-            );
+            self.start_manager(application, text.to_owned(), false);
             return;
         }
         if instruction == "/ask" {
@@ -1267,7 +1242,7 @@ impl App {
         if instruction == "/manager-context" {
             if let Some(session) = self.session() {
                 match Self::read_inspection(
-                    &crate::application::LiveApplication::new(store),
+                    application,
                     session,
                     crate::application::Query::ManagerContext,
                 )
@@ -1292,7 +1267,7 @@ impl App {
         }
         if instruction == "/restart" {
             self.composer.clear();
-            self.open_restart(store);
+            self.open_restart(application);
             return;
         }
         if instruction == "/events" {
@@ -1306,12 +1281,12 @@ impl App {
             return;
         }
         if instruction == "/dump" {
-            self.open_conversation_dump(store);
+            self.open_conversation_dump(application);
             self.composer.clear();
             return;
         }
         if instruction == "/usage" {
-            self.open_run_details(details::Page::Usage, store);
+            self.open_run_details(details::Page::Usage, application);
             self.composer.clear();
             return;
         }
@@ -1337,7 +1312,7 @@ impl App {
             return;
         }
         if instruction == "/mcp" {
-            self.open_mcp_recovery(&crate::application::LiveApplication::new(store));
+            self.open_mcp_recovery(application);
             return;
         }
         if let Some(command) = original
@@ -1347,11 +1322,7 @@ impl App {
             let (id, note) = command
                 .split_once(char::is_whitespace)
                 .unwrap_or((command, ""));
-            self.acknowledge_mcp_recovery(
-                &crate::application::LiveApplication::new(store),
-                id,
-                note.trim(),
-            );
+            self.acknowledge_mcp_recovery(application, id, note.trim());
             return;
         }
         if instruction == "/recover" {
@@ -1359,9 +1330,7 @@ impl App {
                 self.notice = "Cannot recover while this TUI's worker is active.".into();
                 return;
             }
-            self.notice = match self
-                .recover_selected_owner(&crate::application::LiveApplication::new(store))
-            {
+            self.notice = match self.recover_selected_owner(application) {
                 Ok(message) => message,
                 Err(error) => format!("Recovery refused: {error:#}"),
             };
@@ -1376,11 +1345,7 @@ impl App {
             return;
         }
         if instruction != "/resume" && self.manager_enabled {
-            self.start_manager(
-                &crate::application::LiveApplication::new(store),
-                original,
-                true,
-            );
+            self.start_manager(application, original, true);
             return;
         }
         let input = if instruction == "/resume" {
@@ -1388,7 +1353,7 @@ impl App {
         } else {
             instruction
         };
-        self.resume_instruction(store, input);
+        self.resume_instruction(application, input);
     }
 }
 
@@ -1434,26 +1399,41 @@ fn draw_scrolled(
     frame.render_widget(paragraph.scroll((offset, 0)), area);
 }
 
-pub fn run(root: &Path, initial_session: Option<&str>) -> Result<()> {
+pub fn check_terminal() -> Result<()> {
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         bail!("the TUI requires an interactive terminal (TTY)");
     }
-    let root: PathBuf = root.canonicalize()?;
-    let store = Store::open(&root)?;
-    if let Some(id) = initial_session {
-        store
-            .session(id)
-            .with_context(|| format!("unknown session {id}"))?;
+    Ok(())
+}
+impl App {
+    fn initialize(
+        root: &Path,
+        application: &dyn crate::application::Application,
+        initial_session: Option<&str>,
+    ) -> Result<Self> {
+        if let Some(id) = initial_session {
+            application
+                .lookup_session(id)
+                .with_context(|| format!("unknown session {id}"))?;
+        }
+        let mut app = App::new(initial_session);
+        app.shell.project = root
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "project".into());
+        app.refresh(application)?;
+        if let Some(error) = &app.project_writes {
+            app.notice = format!("Recovery required: {error}");
+        }
+        Ok(app)
     }
-    let mut app = App::new(initial_session);
-    app.shell.project = root
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "project".into());
-    app.refresh(&store)?;
-    if let Err(error) = store.ensure_no_pending_writes() {
-        app.notice = format!("Recovery required: {error:#}");
-    }
+}
+pub fn run(
+    root: &Path,
+    application: &dyn crate::application::Application,
+    initial_session: Option<&str>,
+) -> Result<()> {
+    let mut app = App::initialize(root, application, initial_session)?;
     let result = ratatui::run(|terminal| -> Result<()> {
         crossterm::execute!(io::stdout(), crossterm::cursor::SetCursorStyle::BlinkingBar)?;
         let _capture = shell::CaptureGuard::start()?;
@@ -1462,7 +1442,7 @@ pub fn run(root: &Path, initial_session: Option<&str>) -> Result<()> {
         loop {
             let size = terminal.size()?;
             app.viewport = (size.width, size.height);
-            app.tick();
+            app.tick(application);
             if captured_mouse != app.shell.mouse {
                 shell::set_mouse(app.shell.mouse)?;
                 captured_mouse = app.shell.mouse;
@@ -1478,7 +1458,7 @@ pub fn run(root: &Path, initial_session: Option<&str>) -> Result<()> {
                 shell::set_mouse(app.shell.mouse)?;
                 captured_mouse = app.shell.mouse;
                 terminal.clear()?;
-                app.finish_artifact_review(&store, job, edited);
+                app.finish_artifact_review(application, job, edited);
             }
             if let Some(snapshot) = app.pending_editor.take() {
                 crossterm::execute!(
@@ -1502,14 +1482,14 @@ pub fn run(root: &Path, initial_session: Option<&str>) -> Result<()> {
                 || app.composer_session.as_deref() != app.session().map(|s| s.id.as_str())
                 || last_refresh.elapsed() >= Duration::from_millis(600)
             {
-                app.refresh(&store)?;
+                app.refresh(application)?;
                 last_refresh = Instant::now();
             }
             terminal.draw(|frame| draw(frame, &app))?;
             if event::poll(Duration::from_millis(150))? {
                 {
                     let event = event::read()?;
-                    match app.on_event(event, &root, &store) {
+                    match app.on_event(event, root, application) {
                         Ok(true) => return Ok(()),
                         Ok(false) => {}
                         Err(error) => app.raise_diagnostic(format!("Action error: {error:#}")),

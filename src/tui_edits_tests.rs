@@ -3,7 +3,11 @@ use crate::restore::RestorePlan;
 use std::fs;
 fn key(app: &mut App, root: &Path, store: &Store, code: KeyCode) {
     assert!(!app
-        .on_key(KeyEvent::new(code, KeyModifiers::NONE), root, store)
+        .on_key(
+            KeyEvent::new(code, KeyModifiers::NONE),
+            root,
+            &crate::application::LiveApplication::new(store)
+        )
         .unwrap());
 }
 fn setup() -> (tempfile::TempDir, Store, Session, App) {
@@ -14,7 +18,8 @@ fn setup() -> (tempfile::TempDir, Store, Session, App) {
         .create("optimize-performance", "Make the bar faster", "evaluate")
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     (root, store, session, app)
 }
 fn edit(
@@ -71,7 +76,8 @@ fn result_opens_with_reported_failure_and_no_checks_not_a_claim_of_improvement()
         .unwrap();
     session.status = "completed".into();
     store.save(&session).unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.result_open);
     assert!(app.result_text.contains("measurement_failure"));
     assert!(app.result_text.contains("no checks required"));
@@ -85,11 +91,13 @@ fn result_opens_with_reported_failure_and_no_checks_not_a_claim_of_improvement()
             "LATER REPLACEMENT SUCCESS",
         )
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(!app.result_text.contains("LATER REPLACEMENT SUCCESS"));
     key(&mut app, root.path(), &store, KeyCode::Esc);
     assert!(!app.result_open);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(!app.result_open);
     key(&mut app, root.path(), &store, KeyCode::Char('s'));
     assert!(app.result_open);
@@ -137,7 +145,12 @@ fn file_then_all_revert_preserves_initial_manual_work_and_records_restores() {
     );
     let repeat =
         KeyEvent::new_with_kind(KeyCode::Char('y'), KeyModifiers::NONE, KeyEventKind::Repeat);
-    app.on_key(repeat, root.path(), &store).unwrap();
+    app.on_key(
+        repeat,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(app.edits.pending.is_some());
     key(&mut app, root.path(), &store, KeyCode::Esc);
     assert!(app.edits.pending.is_none());
@@ -288,7 +301,8 @@ fn manual_edits_after_preview_are_not_overwritten_and_other_branches_are_out_of_
         Some("child original"),
         "child edit",
     );
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut app, root.path(), &store, KeyCode::Char('3'));
     assert_eq!(app.edits.files.len(), 1);
     assert_eq!(app.edits.files[0].path, "child.txt");
@@ -418,7 +432,9 @@ fn keep_is_persistent_revision_review_without_source_git_or_permission_changes()
         .iter()
         .any(|e| e.2 == "human.approved" || e.2 == "permission.decision"));
     let mut reopened = App::new(Some(&session.id));
-    reopened.refresh(&store).unwrap();
+    reopened
+        .refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut reopened, root.path(), &store, KeyCode::Char('3'));
     assert!(reopened.edits.files[0].kept);
     edit(
@@ -429,7 +445,9 @@ fn keep_is_persistent_revision_review_without_source_git_or_permission_changes()
         Some("candidate"),
         "candidate",
     );
-    reopened.refresh(&store).unwrap();
+    reopened
+        .refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(!reopened.edits.files[0].kept);
     reopened.keep_edits(&crate::application::LiveApplication::new(&store), false);
     assert!(reopened.edits.files[0].kept);
@@ -509,7 +527,8 @@ fn keep_scope_and_revision_checks_reject_gaps_live_owners_and_stale_views() {
     store.finish_execution(&session.id, &owner, None).unwrap();
     drop(owner);
     app.clear_diagnostic();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     // A newly persisted event must be refreshed before the displayed revision can be kept.
     store
         .event(&session, None, "user.note", "new history")
@@ -517,13 +536,15 @@ fn keep_scope_and_revision_checks_reject_gaps_live_owners_and_stale_views() {
     app.keep_edits(&crate::application::LiveApplication::new(&store), true);
     assert!(app.diagnostic.as_ref().unwrap().contains("changed"));
     app.clear_diagnostic();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.keep_edits(&crate::application::LiveApplication::new(&store), true);
     assert!(app.edits.files[0].kept);
     let cutoff = store.history(&session).unwrap().last().unwrap().0;
     session = store.session(&session.id).unwrap();
     store.fork(&mut session, cutoff, "evaluate").unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(!app.edits.files[0].kept);
     edit(
         root.path(),
@@ -533,7 +554,8 @@ fn keep_scope_and_revision_checks_reject_gaps_live_owners_and_stale_views() {
         Some("out of band baseline"),
         "later candidate",
     );
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.edits.files[0].gap);
     app.keep_edits(&crate::application::LiveApplication::new(&store), true);
     assert!(app.diagnostic.as_ref().unwrap().contains("History gap"));
@@ -561,13 +583,15 @@ fn edits_cycle_and_action_focus_are_separate_and_confirmations_capture_tab() {
         Some("old a"),
         "new a",
     );
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     // Refresh preserves an explicitly selected All-files view; cycling opens the file.
     key(&mut app, root.path(), &store, KeyCode::Tab);
     assert!(!app.edits.overview);
     assert_eq!(app.edits.index, 0);
     edit(root.path(), &store, &session, "b.txt", None, "new b");
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut app, root.path(), &store, KeyCode::Tab);
     assert_eq!(app.edits.index, 1);
     key(&mut app, root.path(), &store, KeyCode::Tab);
@@ -656,7 +680,8 @@ fn hunk_controls_select_one_block_preserve_full_export_and_reset_on_file_switch(
         Some("old\n"),
         "new\n",
     );
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut app, root.path(), &store, KeyCode::Char('3'));
     app.edits.overview = false;
     app.edits.index = app
@@ -725,7 +750,8 @@ fn verification_export_action_writes_private_json_without_mutating_history() {
     store
         .event(&session, Some("evaluate"), "verification.passed", "")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let history = store.history(&session).unwrap();
     key(&mut app, root.path(), &store, KeyCode::Char('V'));
     assert!(app
@@ -774,7 +800,8 @@ fn grouped_reader_is_opt_in_navigable_exportable_and_stable_until_reopened() {
         .begin_attempt(&session, "optimize", "definition", "fixture")
         .unwrap();
     edit(root.path(), &store, &session, "c.txt", None, "new c\n");
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut app, root.path(), &store, KeyCode::Char('3'));
     assert!(app.details.groups.is_none());
     assert!(app.more_actions().contains(&shell::Action::GroupedReview));
@@ -808,14 +835,16 @@ fn grouped_reader_is_opt_in_navigable_exportable_and_stable_until_reopened() {
     assert!(app.details.text.contains("File: a.txt") && app.details.text.contains("File: c.txt"));
     let snapshot = app.details.text.clone();
     let revision = app.details.revision;
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(
         app.details.revision, revision,
         "idle refresh must not regenerate combined diffs"
     );
     assert_eq!(store.history(&session).unwrap(), before);
     edit(root.path(), &store, &session, "later.txt", None, "later\n");
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.details.text, snapshot);
     key(&mut app, root.path(), &store, KeyCode::Esc);
     assert!(app.details.groups.is_none());
@@ -829,7 +858,8 @@ fn grouped_reader_closes_on_branch_change_and_approval_layers_keep_input() {
     let (root, store, mut session, mut app) = setup();
     edit(root.path(), &store, &session, "a.txt", None, "ancestor\n");
     let cutoff = store.history(&session).unwrap().last().unwrap().0;
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut app, root.path(), &store, KeyCode::Char('3'));
     key(&mut app, root.path(), &store, KeyCode::Char('g'));
     app.approval = Some(crate::approval_prompt::ApprovalPrompt {
@@ -847,7 +877,8 @@ fn grouped_reader_closes_on_branch_change_and_approval_layers_keep_input() {
     assert!(!app.details.groups_by_step);
     app.approval = None;
     store.fork(&mut session, cutoff, "evaluate").unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.details.groups.is_none());
     assert_ne!(app.details.page, Some(details::Page::GroupedEdits));
 }

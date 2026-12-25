@@ -3,7 +3,11 @@ use super::*;
 use ratatui::{backend::TestBackend, Terminal};
 fn key(app: &mut App, root: &Path, store: &Store, code: KeyCode) {
     assert!(!app
-        .on_key(KeyEvent::new(code, KeyModifiers::NONE), root, store)
+        .on_key(
+            KeyEvent::new(code, KeyModifiers::NONE),
+            root,
+            &crate::application::LiveApplication::new(store)
+        )
         .unwrap());
 }
 fn screen(app: &App) -> String {
@@ -38,11 +42,13 @@ fn search_handles_unicode_no_matches_clear_and_selection_stability() {
     let a = store.create("demo", "Écrire parser", "work").unwrap();
     let b = store.create("demo", "Other work", "work").unwrap();
     let mut app = App::new(Some(&a.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     store
         .event(&b, None, "user.message", "new activity")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.session().unwrap().id, a.id);
     key(&mut app, root.path(), &store, KeyCode::Char('f'));
     for c in "ÉCRIRE".chars() {
@@ -59,8 +65,12 @@ fn search_handles_unicode_no_matches_clear_and_selection_stability() {
     assert!(!app.searching);
     assert_eq!(app.session_query, "ÉCRIRE");
     key(&mut app, root.path(), &store, KeyCode::Char('f'));
-    app.activate(shell::Action::ClearSearch, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::ClearSearch,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     key(&mut app, root.path(), &store, KeyCode::Esc);
     assert!(app.session_query.is_empty());
     assert_eq!(app.navigation.candidates.len(), 2);
@@ -81,7 +91,8 @@ fn new_session_form_starts_worker_without_draft_loss_and_keeps_approvals() {
     .unwrap();
     let store = Store::open(root.path()).unwrap();
     let mut app = App::new(None);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.composer = "Saved instructions".into();
     key(&mut app, root.path(), &store, KeyCode::Char('n'));
     assert!(screen(&app).contains("Choose workflow"));
@@ -109,8 +120,9 @@ fn new_session_form_starts_worker_without_draft_loss_and_keeps_approvals() {
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.approval.is_none() {
         assert!(Instant::now() < deadline, "{}", app.notice);
-        app.tick();
-        app.refresh(&store).unwrap();
+        app.tick(&crate::application::LiveApplication::new(&store));
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(screen(&app).contains("Review before execution"));
@@ -123,8 +135,9 @@ fn new_session_form_starts_worker_without_draft_loss_and_keeps_approvals() {
     key(&mut app, root.path(), &store, KeyCode::Char('y'));
     while app.runner.is_some() {
         assert!(Instant::now() < deadline, "{}", app.notice);
-        app.tick();
-        app.refresh(&store).unwrap();
+        app.tick(&crate::application::LiveApplication::new(&store));
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(app.session().unwrap().status, "completed");
@@ -137,7 +150,8 @@ fn new_session_form_explains_empty_workflow_directory() {
     let root = tempfile::tempdir().unwrap();
     let store = Store::open(root.path()).unwrap();
     let mut app = App::new(None);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut app, root.path(), &store, KeyCode::Char('n'));
     assert!(screen(&app).contains("No workflows found"));
     key(&mut app, root.path(), &store, KeyCode::Enter);
@@ -153,7 +167,8 @@ fn pending_approval_clears_filter_that_hides_its_owner() {
     let other = store.create("demo", "Other goal", "work").unwrap();
     let mut app = App::new(Some(&other.id));
     app.session_query = "Other".into();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.navigation.candidates.len(), 1);
     let (sender, prompts) = mpsc::channel();
     let (answers, _received) = mpsc::channel();
@@ -180,13 +195,14 @@ fn pending_approval_clears_filter_that_hides_its_owner() {
             mode: ApprovalMode::Human,
         })
         .unwrap();
-    app.tick();
+    app.tick(&crate::application::LiveApplication::new(&store));
     assert!(app.session_query.is_empty());
     assert!(!app.searching);
     assert!(!app.shell.sessions);
     assert_eq!(app.focus, app.main_focus());
     assert!(app.requested_session.is_some());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.session().unwrap().id, owner.id);
     assert!(screen(&app).contains("Owner goal"));
     assert!(screen(&app).contains("Owner permission"));
@@ -257,7 +273,8 @@ fn new_goal_starts_real_http_stream_before_action_execution_and_records_usage() 
     .unwrap();
     let store = Store::open(root.path()).unwrap();
     let mut app = App::new(None);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut app, root.path(), &store, KeyCode::Char('n'));
     key(&mut app, root.path(), &store, KeyCode::Enter);
     for c in "Local streamed goal".chars() {
@@ -266,8 +283,9 @@ fn new_goal_starts_real_http_stream_before_action_execution_and_records_usage() 
     key(&mut app, root.path(), &store, KeyCode::Enter);
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
-        app.tick();
-        app.refresh(&store).unwrap();
+        app.tick(&crate::application::LiveApplication::new(&store));
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         let text = app
             .runner
             .as_ref()
@@ -291,8 +309,9 @@ fn new_goal_starts_real_http_stream_before_action_execution_and_records_usage() 
     release.send(()).unwrap();
     while app.runner.is_some() {
         assert!(Instant::now() < deadline, "{}", app.notice);
-        app.tick();
-        app.refresh(&store).unwrap();
+        app.tick(&crate::application::LiveApplication::new(&store));
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(app.session().unwrap().status, "completed");
@@ -317,7 +336,8 @@ fn candidate_browsing_filtering_and_cancel_preserve_open_workspace_and_drafts() 
         .event(&a, None, "user.message", "Alpha recorded evidence")
         .unwrap();
     let mut app = App::new(Some(&a.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.composer = "Alpha draft".into();
     let event = app.event().unwrap().id;
     let before = store.history(&a).unwrap().len();
@@ -331,7 +351,8 @@ fn candidate_browsing_filtering_and_cancel_preserve_open_workspace_and_drafts() 
     store
         .event(&a, None, "user.message", "Background reorder")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.navigation.candidate().unwrap().id, b.id);
     assert_eq!(app.session().unwrap().id, a.id);
     app.searching = true;
@@ -349,7 +370,8 @@ fn candidate_browsing_filtering_and_cancel_preserve_open_workspace_and_drafts() 
     app.navigation.selected = Some(b.id.clone());
     app.navigation
         .refresh(&app.sessions, &app.session_query, &app.session_activity);
-    app.open_candidate(&store).unwrap();
+    app.open_candidate(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.session().unwrap().id, b.id);
     assert!(app.composer.is_empty());
     app.composer = "Beta draft".into();
@@ -357,7 +379,8 @@ fn candidate_browsing_filtering_and_cancel_preserve_open_workspace_and_drafts() 
     app.navigation.selected = Some(a.id.clone());
     app.navigation
         .refresh(&app.sessions, &app.session_query, &app.session_activity);
-    app.open_candidate(&store).unwrap();
+    app.open_candidate(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.composer, "Alpha draft");
     assert_eq!(store.history(&a).unwrap().len(), before + 1);
     assert!(app.runner.is_none());
@@ -370,7 +393,8 @@ fn missing_active_and_candidate_sessions_never_substitute_a_different_run() {
     let a = store.create("demo", "Alpha", "work").unwrap();
     let b = store.create("demo", "Beta", "work").unwrap();
     let mut app = App::new(Some(&a.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.open_navigator(false);
     app.navigation.selected = Some(b.id.clone());
     app.navigation
@@ -387,9 +411,11 @@ fn missing_active_and_candidate_sessions_never_substitute_a_different_run() {
         .db
         .execute("DELETE FROM sessions WHERE id=?1", [&b.id])
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.navigation.candidate().is_none());
-    app.open_candidate(&store).unwrap();
+    app.open_candidate(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.session().unwrap().id, a.id);
     app.close_navigator();
     store
@@ -405,14 +431,16 @@ fn missing_active_and_candidate_sessions_never_substitute_a_different_run() {
         .execute("DELETE FROM sessions WHERE id=?1", [&a.id])
         .unwrap();
     let c = store.create("demo", "Third run", "work").unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.session().is_none());
     assert!(app.navigation.missing.is_some());
     assert_eq!(app.navigation.opened.as_deref(), Some(a.id.as_str()));
     assert!(screen(&app).contains("Opened session unavailable"));
     app.open_navigator(false);
     app.navigation.select(1);
-    app.open_candidate(&store).unwrap();
+    app.open_candidate(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.session().unwrap().id, c.id);
 }
 #[test]
@@ -424,12 +452,14 @@ fn discovery_and_history_errors_are_distinct_from_empty_and_retry_is_read_only()
         .create("fix-bug", "Existing run", "investigate")
         .unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     store
         .db
         .execute("ALTER TABLE sessions RENAME TO hidden_sessions", [])
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.navigation.error.is_some());
     assert!(screen(&app).contains("Session discovery unavailable"));
     assert!(!screen(&app).contains("No sessions in this project"));
@@ -452,7 +482,8 @@ fn discovery_and_history_errors_are_distinct_from_empty_and_retry_is_read_only()
             [&s.active_branch],
         )
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.navigation.load_error.is_some());
     assert!(screen(&app).contains("Opened session data unavailable"));
     store
@@ -462,7 +493,8 @@ fn discovery_and_history_errors_are_distinct_from_empty_and_retry_is_read_only()
             [&s.active_branch],
         )
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.navigation.load_error.is_none());
     assert_eq!(store.history(&s).unwrap().len(), 1);
     assert!(app.runner.is_none());
@@ -476,7 +508,8 @@ fn mouse_candidate_selection_is_not_open_and_stale_row_release_is_ignored() {
     let a = store.create("demo", "Alpha session", "work").unwrap();
     let b = store.create("demo", "Beta session", "work").unwrap();
     let mut app = App::new(Some(&a.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.open_navigator(false);
     app.viewport = (120, 36);
     let mut terminal = Terminal::new(TestBackend::new(120, 36)).unwrap();
@@ -502,7 +535,7 @@ fn mouse_candidate_selection_is_not_open_and_stale_row_release_is_ignored() {
                 modifiers: KeyModifiers::NONE,
             }),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
     };
@@ -510,7 +543,8 @@ fn mouse_candidate_selection_is_not_open_and_stale_row_release_is_ignored() {
     store
         .event(&a, None, "user.message", "Reorder the candidates")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     terminal.draw(|f| view::draw(f, &app)).unwrap();
     mouse(&mut app, MouseEventKind::Up(MouseButton::Left));
     assert_eq!(app.session().unwrap().id, a.id);
@@ -540,18 +574,26 @@ fn mouse_candidate_selection_is_not_open_and_stale_row_release_is_ignored() {
                 modifiers: KeyModifiers::NONE,
             }),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
     }
     assert_eq!(app.session().unwrap().id, a.id);
     assert_eq!(app.navigation.candidate().unwrap().id, b.id);
-    app.activate(shell::Action::OpenCandidate, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::OpenCandidate,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert_eq!(app.session().unwrap().id, b.id);
     app.open_navigator(true);
-    app.on_event(Event::Paste("hjn /resume".into()), root.path(), &store)
-        .unwrap();
+    app.on_event(
+        Event::Paste("hjn /resume".into()),
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert_eq!(app.session_query, "hjn /resume");
     assert_eq!(app.session().unwrap().id, b.id);
     assert!(app.runner.is_none());

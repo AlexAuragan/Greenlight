@@ -70,7 +70,11 @@ impl App {
             }
         }
     }
-    pub(super) fn open_pending_question(&mut self, root: &Path, store: &Store) -> Result<bool> {
+    pub(super) fn open_pending_question(
+        &mut self,
+        root: &Path,
+        application: &dyn crate::application::Application,
+    ) -> Result<bool> {
         if let Some(error) = &self.questions.error {
             bail!("{error}");
         }
@@ -87,11 +91,8 @@ impl App {
             self.notice = "No unanswered child questions in this session.".into();
             return Ok(false);
         };
-        let snapshot = crate::tui::reviewers::read(
-            &crate::application::LiveApplication::new(store),
-            &session,
-        )?
-        .context("Child group no longer available")?;
+        let snapshot = crate::tui::reviewers::read(application, &session)?
+            .context("Child group no longer available")?;
         let index = snapshot
             .jobs()
             .iter()
@@ -122,6 +123,6 @@ impl App {
         self.context_detail = None;
         self.details.reviewers = Some(snapshot);
         self.details.reviewer_index = index;
-        self.activate(shell::Action::ReplyChild, root, store)
+        self.activate(shell::Action::ReplyChild, root, application)
     }
 }

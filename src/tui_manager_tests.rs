@@ -9,7 +9,11 @@ use std::{
 
 fn key(app: &mut App, root: &Path, store: &Store, code: KeyCode) {
     assert!(!app
-        .on_key(KeyEvent::new(code, KeyModifiers::NONE), root, store)
+        .on_key(
+            KeyEvent::new(code, KeyModifiers::NONE),
+            root,
+            &crate::application::LiveApplication::new(store)
+        )
         .unwrap());
 }
 #[test]
@@ -84,7 +88,8 @@ fn manager_job_runs_beside_owner_preserves_text_and_cannot_answer_approvals() {
         .unwrap();
     });
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.manager_enabled);
     let (_prompts_tx, prompts) = mpsc::channel();
     let (answers, answers_rx) = mpsc::channel();
@@ -102,7 +107,10 @@ fn manager_job_runs_beside_owner_preserves_text_and_cannot_answer_approvals() {
     let original = "  Where are we on TODO? 漢字\n preserve trailing spaces  \n";
     app.composer = original.into();
     app.focus = Focus::Compose;
-    app.submit(root.path(), &store);
+    app.submit(
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    );
     assert!(app.manager_job.is_some());
     assert!(app.composer.is_empty());
     let input = request.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -134,12 +142,13 @@ fn manager_job_runs_beside_owner_preserves_text_and_cannot_answer_approvals() {
     release.send(()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     while app.manager_job.is_some() {
-        app.tick();
+        app.tick(&crate::application::LiveApplication::new(&store));
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(5));
     }
     worker.join().unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(store.session(&s.id).unwrap().status, "running");
     let report = store
         .usage_report(&s, crate::usage::Scope::Session)
@@ -148,7 +157,10 @@ fn manager_job_runs_beside_owner_preserves_text_and_cannot_answer_approvals() {
     assert_eq!(report.totals.cached_input.reported, 40);
     assert_eq!(report.calls[0].purpose, "manager");
     app.composer = "/manager".into();
-    app.submit(root.path(), &store);
+    app.submit(
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    );
     assert!(app.events.iter().all(|e| e.kind.starts_with("manager.")));
     app.event_index = app
         .events
@@ -166,7 +178,10 @@ fn manager_job_runs_beside_owner_preserves_text_and_cannot_answer_approvals() {
     }
     let count = store.history(&s).unwrap().len();
     app.composer = "/manager-context".into();
-    app.submit(root.path(), &store);
+    app.submit(
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    );
     assert!(app
         .context_detail
         .as_ref()
@@ -183,22 +198,31 @@ fn manager_job_runs_beside_owner_preserves_text_and_cannot_answer_approvals() {
     let event = store
         .event(&s, None, "manager.result", &reply.to_string())
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.event_index = app.events.iter().position(|e| e.id == event).unwrap();
     app.view = View::Conversation;
     assert!(app
         .footer_actions()
         .contains(&shell::Action::ReplyClarification));
-    app.activate(shell::Action::ReplyClarification, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::ReplyClarification,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert_eq!(app.compose.mode, compose::Mode::Conversation);
     assert_eq!(
         app.compose.clarification.get(&app.compose.scope),
         Some(&event)
     );
     assert_eq!(app.focus, Focus::Compose);
-    app.activate(shell::Action::AskManager, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::AskManager,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(!app.compose.clarification.contains_key(&app.compose.scope));
     store.finish_execution(&s.id, &owner, None).unwrap();
     std::env::remove_var(env_name);

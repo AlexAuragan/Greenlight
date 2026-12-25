@@ -28,7 +28,10 @@ impl App {
         self.diff = None;
         self.detail_scroll = 0;
     }
-    pub(super) fn toggle_diff(&mut self, store: &Store) -> Result<()> {
+    pub(super) fn toggle_diff(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         if self.diff.is_some() {
             self.diff = None;
             self.detail_scroll = 0;
@@ -41,11 +44,14 @@ impl App {
             _ => return Ok(()),
         };
         let session = self.session().context("no selected session")?;
-        let edit = store
-            .workspace_edits(session)?
-            .into_iter()
-            .find(|entry| entry.event_id == event.id)
-            .context("edit snapshots missing for selected event")?;
+        let crate::application::Value::NativeEdit(edit) = Self::read_inspection(
+            application,
+            session,
+            crate::application::Query::NativeEdit { event: event.id },
+        )?
+        else {
+            bail!("Unexpected recorded edit response");
+        };
         let mut output = changes::unified(
             &edit.path,
             edit.before.as_deref(),
@@ -61,23 +67,23 @@ impl App {
         self.detail_scroll = 0;
         Ok(())
     }
-    pub(super) fn open_card_artifact(&mut self, store: &Store) -> Result<()> {
+    pub(super) fn open_card_artifact(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         let Some(event) = self.event().filter(|e| e.kind == "artifact.created") else {
             return Ok(());
         };
         let session = self.session().context("No session selected")?;
-        let mut browser = crate::tui::artifact_browser::Browser::open(
-            &crate::application::LiveApplication::new(store),
-            session,
-            &event.data,
-        )?;
+        let mut browser =
+            crate::tui::artifact_browser::Browser::open(application, session, &event.data)?;
         browser.index = browser
             .versions
             .iter()
             .position(|v| v.event_id == event.id)
             .context("artifact creation event is no longer branch-visible")?;
         browser.reading = true;
-        browser.load(&crate::application::LiveApplication::new(store), session);
+        browser.load(application, session);
         self.artifact_browser = Some(browser);
         self.follow_activity = false;
         self.detail_scroll = 0;

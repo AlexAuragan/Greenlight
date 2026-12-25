@@ -1,5 +1,11 @@
 # Validation
 
+## GL-038 R7 — injected frontend call graph
+
+**1005 ordinary tests pass**: 999 unit and six real-CLI integrations; nineteen opt-in cases remain ignored. New Store-free initialization/render and manager-poll fixtures use the same production entry/control methods with a fake adapter and channels. They preserve missing-session refusal, backend write feedback, captured summary scope, cross-session results and literal drafts without starting workers. A CLI regression verifies TUI TTY refusal before backend storage initialization. Existing manager/cancellation, approvals, ownership, recovery, native edits, exports and editor tests now explicitly compose live adapters and retain their behavior.
+
+Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass. Production source inspection finds no Store/Engine construction or live-adapter construction in presentation handlers. Exact recorded edit/progress reads use scoped port queries. [R8 remains](69-chat-first-ui-boundary.md#remaining-gl-038-delivery): shared-label separation, automated import/boundary enforcement and comprehensive fake-backed acceptance. No inference or manual checks are required for this slice.
+
 ## GL-038 R6 — export and Git-checkpoint commands
 
 **1002 ordinary tests pass**: 997 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. New real/fake regressions cover literal UTF-8/whitespace and non-execution, frozen text after branch progress, stale scoped exports/checkpoints, live-owner refusal, unchanged Git HEAD/index and source files, current byte limits, symlink publication refusal and no partial outputs. Project-bound stored-text saves also work without a selected session. Queries/exports create no model requests, and text/export operations preserve history. Native checkpoint observation retains its explicit recorded event.

@@ -451,7 +451,11 @@ impl App {
             self.focus = Focus::Events;
         }
     }
-    pub(super) fn open_progress_selection(&mut self, root: &Path, store: &Store) -> Result<()> {
+    pub(super) fn open_progress_selection(
+        &mut self,
+        root: &Path,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         let Some((group, event)) = self.progress.selected() else {
             return Ok(());
         };
@@ -463,26 +467,26 @@ impl App {
         if chat {
             if let Some((child, attempt)) = target {
                 let session = self.session().context("No session")?;
-                if let Some(snapshot) = crate::tui::reviewers::read(
-                    &crate::application::LiveApplication::new(store),
-                    session,
-                )? {
+                if let Some(snapshot) = crate::tui::reviewers::read(application, session)? {
                     if snapshot.current && snapshot.checkpoint.attempt.as_ref() == Some(&attempt) {
                         if let Some(index) = snapshot.jobs().iter().position(|j| j.id == child) {
                             self.details.reviewers = Some(snapshot);
                             self.details.reviewer_index = index;
                             self.location.chat_return =
                                 Some((self.location.tab, None, Some(child)));
-                            self.activate(shell::Action::OpenReviewer, root, store)?;
+                            self.activate(shell::Action::OpenReviewer, root, application)?;
                             return Ok(());
                         }
                     }
                 }
             }
         }
-        self.progress_open(store)
+        self.progress_open(application)
     }
-    pub(super) fn progress_open(&mut self, store: &Store) -> Result<()> {
+    pub(super) fn progress_open(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         let Some((_, event)) = self.progress.selected() else {
             return Ok(());
         };
@@ -494,7 +498,14 @@ impl App {
                 .get(&id)
                 .context("Record not in loaded stage")?;
             let session = self.session().context("No selected session")?;
-            let data = store.event_body(session, id)?;
+            let crate::application::Value::EventBody(data) = Self::read_inspection(
+                application,
+                session,
+                crate::application::Query::EventBody { event: id },
+            )?
+            else {
+                bail!("Unexpected exact event response");
+            };
             self.exact_event = Some(std::sync::Arc::new(EventRow {
                 id,
                 step: record.step.clone(),
@@ -803,7 +814,8 @@ mod tests {
         }
         let before = store.history(&session).unwrap();
         let mut app = App::new(Some(&session.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(app.grouped_activity());
         assert_eq!(
             app.progress
@@ -850,7 +862,8 @@ mod tests {
             .iter()
             .position(|(i, event)| app.progress.groups[*i].id == group && event.is_some())
             .unwrap();
-        app.progress_open(&store).unwrap();
+        app.progress_open(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         assert!(!app.progress.inspect_group);
         assert_eq!(app.event().unwrap().kind, "parallel.child-started");
         assert_eq!(store.history(&session).unwrap(), before);

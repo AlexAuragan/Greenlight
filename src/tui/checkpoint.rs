@@ -342,7 +342,8 @@ pub(super) mod tests {
         let (answers, received) = mpsc::channel();
         let (_finished, finished) = mpsc::channel();
         let mut app = App::new(Some(&s.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.runner = Some(Runner {
             workspace_outcome: None,
             tool_rerun: false,
@@ -377,8 +378,12 @@ pub(super) mod tests {
         (root, store, s, app, received, owner)
     }
     fn key(app: &mut App, root: &Path, store: &Store, code: KeyCode) {
-        app.on_key(KeyEvent::new(code, KeyModifiers::NONE), root, store)
-            .unwrap();
+        app.on_key(
+            KeyEvent::new(code, KeyModifiers::NONE),
+            root,
+            &crate::application::LiveApplication::new(store),
+        )
+        .unwrap();
     }
     #[test]
     fn evidence_and_help_capture_decisions_and_return_to_same_request() {
@@ -537,7 +542,7 @@ pub(super) mod tests {
                     modifiers: KeyModifiers::NONE,
                 }),
                 root.path(),
-                &store,
+                &crate::application::LiveApplication::new(&store),
             )
             .unwrap();
         };

@@ -5,7 +5,11 @@ use std::sync::mpsc;
 
 fn key(app: &mut App, store: &Store, root: &Path, code: KeyCode) {
     assert!(!app
-        .on_key(KeyEvent::new(code, KeyModifiers::NONE), root, store)
+        .on_key(
+            KeyEvent::new(code, KeyModifiers::NONE),
+            root,
+            &crate::application::LiveApplication::new(store)
+        )
         .unwrap());
 }
 fn screen(app: &mut App, width: u16, height: u16) -> String {
@@ -44,7 +48,8 @@ fn enter_returns_from_readers_without_composing_sending_or_losing_selection() {
     let count = store.history(&s).unwrap().len();
     for size in [(100, 28), (40, 14)] {
         let mut app = App::new(Some(&s.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         app.viewport = size;
         app.composer = "unsent draft".into();
         for (view, list) in [
@@ -63,7 +68,7 @@ fn enter_returns_from_readers_without_composing_sending_or_losing_selection() {
             app.on_key(
                 KeyEvent::new_with_kind(KeyCode::Enter, KeyModifiers::NONE, KeyEventKind::Repeat),
                 root.path(),
-                &store,
+                &crate::application::LiveApplication::new(&store),
             )
             .unwrap();
             assert_eq!(app.focus, Focus::Detail);
@@ -101,31 +106,38 @@ fn drafts_follow_session_ids_through_filtering_and_reordering() {
     let a = store.create("demo", "Alpha", "work").unwrap();
     let b = store.create("demo", "Beta", "work").unwrap();
     let mut app = App::new(Some(&a.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.composer = "Alpha instructions\n第二行".into();
     app.requested_session = Some(b.id.clone());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.composer.is_empty());
     app.composer = "Beta draft".into();
     store
         .event(&a, None, "user.message", "background activity")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.composer, "Beta draft");
     app.requested_session = Some(a.id.clone());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.composer, "Alpha instructions\n第二行");
     app.session_query = "no matches".into();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.session().unwrap().id, a.id);
     assert_eq!(app.composer, "Alpha instructions\n第二行");
     assert!(app.navigation.candidates.is_empty());
     app.session_query.clear();
     app.requested_session = Some(a.id);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.composer, "Alpha instructions\n第二行");
     app.requested_session = Some(b.id);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.composer, "Beta draft");
 }
 #[test]
@@ -137,19 +149,22 @@ fn paused_evidence_survives_polling_and_new_activity_until_explicit_follow() {
         .event(&s, None, "user.message", &"evidence\n".repeat(30))
         .unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.progress.raw = true; // Exercise individual event evidence explicitly.
 
     key(&mut app, &store, root.path(), KeyCode::Enter);
     assert_eq!(app.focus, Focus::Detail);
     assert!(!app.follow_activity);
     app.detail_scroll = 4;
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.detail_scroll, 4);
     let newest = store
         .event(&s, None, "user.message", "new activity")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.event().unwrap().id, first);
     assert_eq!(app.detail_scroll, 4);
     key(&mut app, &store, root.path(), KeyCode::Left);
@@ -159,11 +174,13 @@ fn paused_evidence_survives_polling_and_new_activity_until_explicit_follow() {
     let last = store
         .event(&s, None, "user.message", "follow this")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.event().unwrap().id, last);
     key(&mut app, &store, root.path(), KeyCode::Up);
     assert!(!app.follow_activity);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.event().unwrap().id, newest);
 }
 #[test]
@@ -175,14 +192,16 @@ fn artifact_scroll_survives_background_events() {
         .add_artifact(&s, "work", "report.md", &"long report\n".repeat(40))
         .unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.switch_view(View::Artifacts);
     app.focus = Focus::Detail;
     app.detail_scroll = 8;
     store
         .event(&s, None, "user.message", "new activity")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.detail_scroll, 8);
     assert!(screen(&mut app, 80, 24).contains("long report"));
 }
@@ -215,7 +234,8 @@ fn resize_clamps_scroll_and_preserves_draft_selection_and_reading_position() {
     let store = Store::open(root.path()).unwrap();
     let s = store.create("demo", "Goal", "work").unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.focus = Focus::Detail;
     app.composer = "draft survives resize".into();
     app.context_detail = Some(format!(
@@ -304,10 +324,12 @@ fn approval_owner_switch_preserves_both_session_drafts() {
     let owner = store.create("demo", "Owner", "work").unwrap();
     let other = store.create("demo", "Other", "work").unwrap();
     let mut app = App::new(Some(&owner.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.composer = "Owner draft".into();
     app.requested_session = Some(other.id.clone());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.composer = "Other draft".into();
     let (pt, prompts) = mpsc::channel();
     let (answers, _rx) = mpsc::channel();
@@ -332,13 +354,15 @@ fn approval_owner_switch_preserves_both_session_drafts() {
         mode: ApprovalMode::Human,
     })
     .unwrap();
-    app.tick();
-    app.refresh(&store).unwrap();
+    app.tick(&crate::application::LiveApplication::new(&store));
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.session().unwrap().id, owner.id);
     assert_eq!(app.composer, "Owner draft");
     key(&mut app, &store, root.path(), KeyCode::Esc);
     app.requested_session = Some(other.id);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.composer, "Other draft");
 }
 #[test]
@@ -350,7 +374,8 @@ fn compact_layout_shows_picker_then_activity_and_handles_zero_size() {
         .event(&s, None, "user.message", "Activity evidence")
         .unwrap();
     let mut app = App::new(None);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.shell_actions().contains(&shell::Action::Sessions));
     key(&mut app, &store, root.path(), KeyCode::Char('f'));
     key(&mut app, &store, root.path(), KeyCode::Enter);
@@ -374,7 +399,8 @@ fn artifact_modes_escape_controls_and_keep_the_original_stored_source() {
         .add_artifact(&session, "work", "report.md", original)
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.switch_view(View::Artifacts);
     app.focus = Focus::Detail;
     for markdown in [true, false] {
@@ -393,7 +419,8 @@ fn artifact_modes_escape_controls_and_keep_the_original_stored_source() {
     store
         .add_artifact(&session, "work", "report.md", &large)
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     for markdown in [true, false] {
         app.render_markdown = markdown;
         app.detail_scroll = u16::MAX;
@@ -419,7 +446,8 @@ fn artifact_history_navigation_provenance_diff_and_refresh_are_read_only() {
         .unwrap();
     let current = store.artifacts(&s, "session").unwrap()[0].event_id;
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.composer = "Keep this draft".into();
     app.switch_view(View::Artifacts);
     key(&mut app, &store, root.path(), KeyCode::Char('v'));
@@ -456,7 +484,8 @@ fn artifact_history_navigation_provenance_diff_and_refresh_are_read_only() {
         .add_artifact(&s, "work", "report.md", "latest line\n")
         .unwrap();
     let history_count = store.history(&s).unwrap().len();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let browser = app.artifact_browser.as_ref().unwrap();
     assert_eq!(browser.versions[browser.index].event_id, current);
     assert!(browser.text.contains("+new line"));
@@ -482,11 +511,13 @@ fn artifact_history_closes_after_branch_switch_and_approvals_take_priority() {
         .unwrap();
     let cutoff = store.artifacts(&s, "session").unwrap()[0].event_id;
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.switch_view(View::Artifacts);
     key(&mut app, &store, root.path(), KeyCode::Char('v'));
     store.fork(&mut s, cutoff, "work").unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.artifact_browser.is_none());
     key(&mut app, &store, root.path(), KeyCode::Char('v'));
     let (pt, prompts) = mpsc::channel();
@@ -512,7 +543,7 @@ fn artifact_history_closes_after_branch_switch_and_approvals_take_priority() {
         mode: ApprovalMode::Human,
     })
     .unwrap();
-    app.tick();
+    app.tick(&crate::application::LiveApplication::new(&store));
     assert!(app.artifact_browser.is_none());
     assert!(app.approval.is_some());
     key(&mut app, &store, root.path(), KeyCode::Char('v'));
@@ -586,7 +617,8 @@ fn activity_cards_expand_exact_tool_request_and_output_and_keep_raw_audit_mode()
         )
         .unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.progress.raw = true; // Exercise individual event evidence explicitly.
 
     assert_eq!(app.events.len(), 2);
@@ -601,12 +633,14 @@ fn activity_cards_expand_exact_tool_request_and_output_and_keep_raw_audit_mode()
     store
         .event(&s, Some("work"), "artifact.created", "later.md")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.event().unwrap().id, output);
     assert!(!app.follow_activity);
     key(&mut app, &store, root.path(), KeyCode::Left);
     key(&mut app, &store, root.path(), KeyCode::Char('v'));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.events.iter().any(|e| e.kind == "tool.finished"));
     assert!(app.events.iter().any(|e| e.id == request));
     assert!(!app.detail().contains("Recorded request"));
@@ -630,7 +664,8 @@ fn artifact_card_opens_its_exact_version_and_file_card_uses_journal_diff() {
         .unwrap();
     let count = store.history(&s).unwrap().len();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.event_index = app.events.iter().position(|e| e.id == old).unwrap();
     app.follow_activity = false;
     key(&mut app, &store, root.path(), KeyCode::Char('o'));
@@ -658,7 +693,8 @@ fn invalid_card_correlations_remain_inspectable_in_concise_history() {
         )
         .unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.progress.raw = true; // Exercise individual event evidence explicitly.
 
     assert!(app.diagnostic.as_ref().unwrap().contains("branch-visible"));
@@ -688,7 +724,8 @@ fn model_intent_cards_are_labelled_searchable_and_expand_original_response() {
         )
         .unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.progress.raw = true; // Exercise individual event evidence explicitly.
 
     assert!(!app.events.iter().any(|e| e.id == source));
@@ -714,7 +751,8 @@ fn model_intent_cards_are_labelled_searchable_and_expand_original_response() {
     key(&mut app, &store, root.path(), KeyCode::Char('F'));
     key(&mut app, &store, root.path(), KeyCode::Esc);
     key(&mut app, &store, root.path(), KeyCode::Char('v'));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.events.iter().any(|e| e.id == source));
     app.event_index = app.events.iter().position(|e| e.id == title).unwrap();
     assert!(app.detail().contains("\"model_event\""));
@@ -735,7 +773,8 @@ fn malformed_intent_annotation_stays_visible_as_diagnostic() {
         )
         .unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.progress.raw = true; // Exercise individual event evidence explicitly.
 
     assert!(app.diagnostic.as_ref().unwrap().contains("branch-visible"));
@@ -774,7 +813,8 @@ fn workspace_audit_card_expands_classification_and_scan_metrics_without_mutation
         .unwrap();
     let count = store.history(&s).unwrap().len();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.progress.raw = true; // Exercise individual event evidence explicitly.
 
     assert_eq!(app.event().unwrap().id, id);
@@ -805,7 +845,8 @@ fn arrows_navigate_but_letters_do_not_and_stop_is_discoverable() {
         .event(&session, Some("step"), "step.blocked", "two")
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.focus = Focus::Events;
     let index = app.event_index;
     for letter in ['j', 'k', 'l'] {
@@ -856,7 +897,8 @@ fn rerun_button_executes_selected_call_and_reports_stopped_workflow() {
         )
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.focus = Focus::Events;
     app.event_index = app.events.iter().position(|e| e.id == original).unwrap();
     assert!(app.footer_actions().contains(&shell::Action::RerunTool));
@@ -865,13 +907,14 @@ fn rerun_button_executes_selected_call_and_reports_stopped_workflow() {
     assert!(app.runner.as_ref().unwrap().tool_rerun);
     let deadline = Instant::now() + Duration::from_secs(3);
     while app.runner.is_some() && Instant::now() < deadline {
-        app.tick();
+        app.tick(&crate::application::LiveApplication::new(&store));
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(app.runner.is_none());
     assert!(app.approval.is_none());
     assert!(app.notice.contains("Tool rerun recorded"), "{}", app.notice);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.event().unwrap().kind, "tool.result");
     assert!(app.inspector_open);
     assert_eq!(app.event().unwrap().data, "fixed by user");
@@ -911,7 +954,8 @@ fn saved_provider_request_is_visible_after_reopen_and_help_cannot_retry_it() {
         .unwrap();
     let store = Store::open(root.path()).unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.saved_workflow_request);
     assert!(app.footer_actions().contains(&shell::Action::RetrySaved));
     assert!(screen(&mut app, 120, 36).contains("[t] Continue saved work"));
@@ -921,8 +965,12 @@ fn saved_provider_request_is_visible_after_reopen_and_help_cannot_retry_it() {
     assert_eq!(script.lock().unwrap().requests.len(), 1);
     key(&mut app, &store, root.path(), KeyCode::Esc);
     let owner = store.claim_execution(&session.id, None).unwrap();
-    app.activate(shell::Action::RetrySaved, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::RetrySaved,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(app.runner.is_none());
     assert!(app.notice.contains("Project busy"));
     store.finish_execution(&session.id, &owner, None).unwrap();
@@ -937,11 +985,13 @@ fn malformed_checkpoint_metadata_preserves_the_tui_and_raw_history() {
         .event(&session, Some("step"), "continuation.state", "not-json")
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.notice.contains("metadata unreadable"));
     assert!(!app.saved_workflow_request && !app.saved_manager_request);
     app.show_all = true;
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app
         .events
         .iter()
@@ -960,18 +1010,34 @@ fn checkpoint_and_native_patch_controls_are_explicit_and_preserve_live_files() {
         .unwrap();
     std::fs::write(root.path().join("a.txt"), "manual contents remain\n").unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
-    app.open_run_details(details::Page::Technical, &store);
-    app.activate(shell::Action::More, root.path(), &store)
+    app.refresh(&crate::application::LiveApplication::new(&store))
         .unwrap();
+    app.open_run_details(
+        details::Page::Technical,
+        &crate::application::LiveApplication::new(&store),
+    );
+    app.activate(
+        shell::Action::More,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     let shown = screen(&mut app, 140, 50);
     assert!(shown.contains("Record checkpoint"));
     assert!(shown.contains("Export native patch"));
-    app.activate(shell::Action::RecordCheckpoint, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::RecordCheckpoint,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(app.notice.contains("no Git commit or rollback"));
-    app.activate(shell::Action::ExportNativePatch, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::ExportNativePatch,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(app.notice.contains("nothing staged or applied"));
     assert_eq!(
         std::fs::read_to_string(root.path().join("a.txt")).unwrap(),
@@ -1033,7 +1099,8 @@ async fn reviewer_panel_preserves_selection_and_does_not_retarget_a_new_attempt(
     let s = engine.store.create("demo", "goal", "review").unwrap();
     engine.run(&s.id, None, None).await.unwrap();
     let mut app = App::new(Some(&s.id));
-    app.refresh(&engine.store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&engine.store))
+        .unwrap();
     key(&mut app, &engine.store, root.path(), KeyCode::Esc);
     key(&mut app, &engine.store, root.path(), KeyCode::Char('B'));
     assert_eq!(app.details.page, Some(details::Page::Reviewers));
@@ -1044,8 +1111,12 @@ async fn reviewer_panel_preserves_selection_and_does_not_retarget_a_new_attempt(
     assert!(app.details.text.contains("full diagnostic B"));
     assert_eq!(script.lock().unwrap().requests.len(), 2);
     key(&mut app, &engine.store, root.path(), KeyCode::Esc);
-    app.activate(shell::Action::Reviewer(0), root.path(), &engine.store)
-        .unwrap();
+    app.activate(
+        shell::Action::Reviewer(0),
+        root.path(),
+        &crate::application::LiveApplication::new(&engine.store),
+    )
+    .unwrap();
     assert!(app.conversing_with_child());
     assert!(app.compose.chat.as_ref().unwrap().1.contains("error A"));
     key(&mut app, &engine.store, root.path(), KeyCode::Esc);
@@ -1059,15 +1130,21 @@ async fn reviewer_panel_preserves_selection_and_does_not_retarget_a_new_attempt(
         .resume_saved_reviewer(&s.id, &snapshot.checkpoint.id, "correctness")
         .await
         .unwrap();
-    app.refresh(&engine.store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&engine.store))
+        .unwrap();
     assert!(app.details.text.contains("Report retained"));
     assert_eq!(app.details.reviewer_index, 1);
     engine.run(&s.id, None, None).await.unwrap();
-    app.refresh(&engine.store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&engine.store))
+        .unwrap();
     assert!(!app.details.reviewers.as_ref().unwrap().current);
     assert!(!app.footer_actions().contains(&shell::Action::RetryReviewer));
-    app.activate(shell::Action::RetryReviewer, root.path(), &engine.store)
-        .unwrap();
+    app.activate(
+        shell::Action::RetryReviewer,
+        root.path(),
+        &crate::application::LiveApplication::new(&engine.store),
+    )
+    .unwrap();
     assert!(app.runner.is_none());
     key(&mut app, &engine.store, root.path(), KeyCode::Esc);
     // Closing a new attention diagnostic also closes its underlying reader.
@@ -1083,8 +1160,12 @@ async fn reviewer_panel_preserves_selection_and_does_not_retarget_a_new_attempt(
     assert_eq!(app.focus, Focus::Compose);
     assert!(screen(&mut app, 120, 36).contains("correctness"));
     app.composer = "UI_REVIEWER_GUIDANCE".into();
-    app.activate(shell::Action::SendReviewer, root.path(), &engine.store)
-        .unwrap();
+    app.activate(
+        shell::Action::SendReviewer,
+        root.path(),
+        &crate::application::LiveApplication::new(&engine.store),
+    )
+    .unwrap();
     assert!(app.composer.is_empty());
     assert!(app.notice.contains("guidance queued"));
     assert_eq!(script.lock().unwrap().requests.len(), 5);

@@ -156,3 +156,21 @@ fn invalid_host_grants_do_not_fall_back_to_checkout_grants() {
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("invalid approvals file"));
 }
+
+#[test]
+fn noninteractive_tui_refuses_before_backend_storage_initialization() {
+    let root = tempfile::tempdir().unwrap();
+    project(root.path());
+    let output = Command::new(env!("CARGO_BIN_EXE_greenlight"))
+        .arg("--root")
+        .arg(root.path())
+        .arg("tui")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("TUI requires an interactive terminal")
+    );
+    assert!(!root.path().join(".greenlight/state").exists());
+}

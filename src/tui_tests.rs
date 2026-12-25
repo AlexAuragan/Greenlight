@@ -28,7 +28,7 @@ fn disconnected_worker_expires_approval_and_does_not_replay_it() {
     });
     drop(prompt_tx);
     drop(finished_tx); // A worker panic disconnects without a completion message.
-    app.tick();
+    app.tick(&crate::application::fixture::FakeApplication::default());
     assert!(app.runner.is_none());
     assert!(app.approval.is_none());
     assert!(app.notice.contains("pending approval expired"));
@@ -56,7 +56,8 @@ fn enter_toggles_evidence_and_i_opens_editable_composer() {
     let store = Store::open(root.path()).unwrap();
     let session = store.create("example", "goal", "plan").unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(
         app.focus,
         Focus::Events,
@@ -65,47 +66,47 @@ fn enter_toggles_evidence_and_i_opens_editable_composer() {
     app.on_key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.focus, Focus::Detail);
     app.on_key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.focus, Focus::Events);
     app.on_key(
         KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.focus, Focus::Compose);
     app.on_key(
         KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.composer, "x");
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.focus, Focus::Events);
@@ -120,20 +121,21 @@ fn focus_moves_across_panes_and_arrows_scroll_detail() {
         .add_artifact(&session, "plan", "plan.md", "# Heading\n\nLong artifact")
         .unwrap();
     let mut app = App::new(None);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.focus, Focus::Events);
     assert_eq!(app.focus, Focus::Events);
     app.on_key(
         KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.focus, Focus::Artifacts);
     app.on_key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.focus, Focus::Detail);
@@ -141,20 +143,20 @@ fn focus_moves_across_panes_and_arrows_scroll_detail() {
     app.on_key(
         KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.detail_scroll, 2);
     app.on_key(
         KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(
@@ -165,35 +167,35 @@ fn focus_moves_across_panes_and_arrows_scroll_detail() {
     app.on_key(
         KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.detail_scroll, 9);
     app.on_key(
         KeyEvent::new(KeyCode::Left, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.focus, Focus::Artifacts);
     app.on_key(
         KeyEvent::new(KeyCode::Left, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.focus, Focus::Sessions);
     app.on_key(
         KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.focus, Focus::Compose);
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.focus, Focus::Artifacts);
@@ -224,14 +226,15 @@ fn restart_confirmation_restores_and_creates_fork() {
     store.save(&session).unwrap();
     let previous_branch = session.active_branch.clone();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.restart_choices = vec![RestartCandidate {
         step: "implement".into(),
         prior_event: checkpoint,
     }];
-    app.prepare_restart(&store);
+    app.prepare_restart(&crate::application::LiveApplication::new(&store));
     assert!(app.restart_review.is_some(), "{}", app.notice);
-    app.confirm_restart(&store);
+    app.confirm_restart(&crate::application::LiveApplication::new(&store));
     assert_eq!(
         std::fs::read_to_string(root.path().join("file.txt")).unwrap(),
         "before\n"
@@ -274,7 +277,7 @@ fn approval_shortcuts_submit_immediately_but_enter_does_not() {
     app.on_key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(answer_rx.try_recv().is_err());
@@ -282,21 +285,21 @@ fn approval_shortcuts_submit_immediately_but_enter_does_not() {
     app.on_key(
         KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.detail_scroll, 1);
     app.on_key(
         KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.detail_scroll, 9);
     app.on_key(
         KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(answer_rx.try_recv().unwrap().answer, "g");
@@ -334,7 +337,7 @@ fn human_approval_rejects_global_scope_and_escape_denies() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(answer_rx.try_recv().is_err());
@@ -342,7 +345,7 @@ fn human_approval_rejects_global_scope_and_escape_denies() {
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(answer_rx.try_recv().unwrap().answer, "n");
@@ -358,7 +361,7 @@ fn human_approval_rejects_global_scope_and_escape_denies() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(answer_rx.try_recv().unwrap().answer, "y");
@@ -380,11 +383,12 @@ fn artifact_tab_displays_latest_branch_artifacts() {
         .unwrap();
 
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.view, View::Artifacts);
@@ -396,12 +400,13 @@ fn artifact_tab_displays_latest_branch_artifacts() {
         .position(|a| a.name == "plan.md")
         .unwrap();
     app.artifact_index = plan_index;
-    app.load_selected_artifact(&store);
+    app.load_selected_artifact(&crate::application::LiveApplication::new(&store));
     assert_eq!(app.artifact().unwrap().content, "revised version");
     store
         .add_artifact(&session, "plan", "plan.md", "third version")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.artifact().unwrap().name, "plan.md");
     assert_eq!(app.artifact().unwrap().content, "third version");
     assert!(app.render_markdown);
@@ -409,7 +414,7 @@ fn artifact_tab_displays_latest_branch_artifacts() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(!app.render_markdown);
@@ -417,7 +422,7 @@ fn artifact_tab_displays_latest_branch_artifacts() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.render_markdown);
@@ -427,7 +432,7 @@ fn artifact_tab_displays_latest_branch_artifacts() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.view, View::Conversation);
@@ -440,7 +445,8 @@ fn artifact_tab_handles_no_saved_artifacts() {
     let store = Store::open(root.path()).unwrap();
     store.create("example", "goal", "plan").unwrap();
     let mut app = App::new(None);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.switch_view(View::Artifacts);
     let backend = ratatui::backend::TestBackend::new(100, 26);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
@@ -482,14 +488,16 @@ fn concise_history_filters_protocol_chatter() {
         .event(&session, Some("explore"), "human.approved", "")
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.events.iter().any(|e| e.kind == "protocol.error"));
     assert!(app.events.iter().all(|e| e.kind != "model.output"));
     assert!(app.events.iter().all(|e| e.kind != "permission.decision"));
     assert!(app.events.iter().any(|e| e.kind == "tool.error"));
     assert!(app.events.iter().any(|e| e.kind == "human.approved"));
     app.toggle_verbose();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.events.iter().any(|e| e.kind == "model.output"));
     assert!(app.events.iter().any(|e| e.kind == "permission.decision"));
 }
@@ -503,14 +511,16 @@ fn session_refresh_preserves_selected_event() {
         .event(&session, Some("explore"), "step.started", "start")
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.focus = Focus::Events;
     app.navigate(-1);
     let selected = app.event().unwrap().id;
     store
         .event(&session, Some("explore"), "step.completed", "done")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.event().unwrap().id, selected);
 }
 
@@ -520,7 +530,8 @@ fn renders_dashboard_with_test_backend() {
     let store = Store::open(temp.path()).unwrap();
     store.create("add-feature", "test", "explore").unwrap();
     let mut app = App::new(None);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let backend = ratatui::backend::TestBackend::new(100, 30);
     let mut terminal = ratatui::Terminal::new(backend).unwrap();
     terminal.draw(|frame| draw(frame, &app)).unwrap();
@@ -535,12 +546,15 @@ fn diff_reads_original_journal_snapshots() {
         .add_change(&session, "implement", "file.txt", Some("old\n"), "new\n")
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
-    app.toggle_diff(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
+    app.toggle_diff(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let detail = app.detail();
     assert!(detail.contains("-old"));
     assert!(detail.contains("+new"));
-    app.toggle_diff(&store).unwrap();
+    app.toggle_diff(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(!app.detail().contains("--- a/file.txt"));
 }
 
@@ -556,12 +570,14 @@ fn idle_refresh_shares_activity_rows_and_reads_no_unchanged_artifact_bodies() {
         .add_artifact(&session, "step", "b.md", "second")
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let rows = app.activity_rows.clone();
     let reads = store.blob_reads.get();
     assert_eq!(reads, 1);
     for _ in 0..10 {
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
     }
     assert_eq!(store.blob_reads.get(), reads);
     assert!(rows
@@ -571,13 +587,13 @@ fn idle_refresh_shares_activity_rows_and_reads_no_unchanged_artifact_bodies() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.artifact().unwrap().content, "second");
@@ -594,7 +610,8 @@ fn oversized_history_is_labelled_and_only_selected_exact_body_is_materialized() 
         .unwrap();
     store.limits.materialized_bytes = 1024;
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.partial_history);
     assert!(app.workspace.is_none());
     app.event_index = app.events.iter().position(|e| e.id == id).unwrap();
@@ -603,7 +620,8 @@ fn oversized_history_is_labelled_and_only_selected_exact_body_is_materialized() 
     app.load_selected_event(&crate::application::LiveApplication::new(&store))
         .unwrap();
     assert_eq!(app.event().unwrap().data, "evidence".repeat(200));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.event().unwrap().data, "evidence".repeat(200));
     assert!(app
         .activity_rows
@@ -644,12 +662,14 @@ fn profile_large_history_refresh_and_diff() {
     }
     let mut app = App::new(Some(&session.id));
     let start = std::time::Instant::now();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let cold = start.elapsed();
     let reads = store.blob_reads.get();
     let start = std::time::Instant::now();
     for _ in 0..100 {
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
     }
     let idle = start.elapsed() / 100;
     assert_eq!(store.blob_reads.get(), reads);
@@ -729,4 +749,148 @@ fn fixture_inspection_reads_keep_exact_event_and_reject_replacement_session_scop
         "branch"
     );
     assert!(fake.commands.borrow().is_empty());
+}
+
+#[test]
+fn injected_bootstrap_renders_without_storage_and_reports_backend_write_observations() {
+    use crate::application::{fixture::FakeApplication, ProjectState, SessionCatalog};
+    let fake = FakeApplication::default();
+    fake.looked_up
+        .borrow_mut()
+        .push_back(Err("missing fixture session".into()));
+    assert!(App::initialize(
+        Path::new("/no-filesystem-needed/project"),
+        &fake,
+        Some("missing")
+    )
+    .is_err());
+    assert_eq!(fake.lookups.borrow().as_slice(), &["missing"]);
+    assert_eq!(fake.project_reads.get(), 0);
+    fake.projects.borrow_mut().push_back(Ok(ProjectState {
+        writes: Err("retained write requires inspection".into()),
+        mcp_pending: false,
+        ownership: Ok(None),
+        configuration: None,
+        state_directory: "/no-filesystem-needed/project/.greenlight/state".into(),
+        sandbox_capabilities: "fixture capabilities".into(),
+    }));
+    fake.catalogs.borrow_mut().push_back(Ok(SessionCatalog {
+        sessions: vec![],
+        activity: Default::default(),
+    }));
+    let mut app = App::initialize(Path::new("/no-filesystem-needed/project"), &fake, None).unwrap();
+    assert!(app.notice.contains("Recovery required: retained write"));
+    assert_eq!(app.shell.project, "project");
+    for (width, height) in [(48, 18), (120, 32)] {
+        app.viewport = (width, height);
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| draw(frame, &app)).unwrap();
+        let text = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("Greenlight"));
+    }
+    assert_eq!(fake.project_reads.get(), 1);
+    assert!(fake.commands.borrow().is_empty());
+    assert!(fake.workers.borrow().is_empty());
+}
+
+#[test]
+fn injected_manager_polling_uses_captured_scope_without_reopening_storage_or_stealing_drafts() {
+    use crate::application::{fixture::FakeApplication, Query, Snapshot, Target, Value};
+    let fake = FakeApplication::default();
+    let session = Session {
+        id: "session".into(),
+        active_branch: "branch".into(),
+        workflow: "demo".into(),
+        goal: "Goal".into(),
+        current_step: "work".into(),
+        status: "ready".into(),
+    };
+    let target = Target::from(&session);
+    let mut app = App::new(Some(&session.id));
+    app.sessions = vec![session.clone()];
+    app.composer = "unsent literal draft".into();
+    let snapshot = crate::manager::Snapshot {
+        snapshot_id: "snapshot".into(),
+        message_id: "message".into(),
+        session: session.clone(),
+        captured_at: "fixture".into(),
+        event_cutoff: 17,
+        control_fingerprint: "fixture".into(),
+        prompt_sha256: "fixture".into(),
+        provider: "fixture".into(),
+        model: "fixture-model".into(),
+        owner_observation: "No active owner".into(),
+        live_delivery_supported: false,
+        route_execution_supported: false,
+        valid_steps: Default::default(),
+        sources: vec![],
+        omissions: vec![],
+    };
+    fake.responses.borrow_mut().push_back(Ok(Snapshot {
+        target: target.clone(),
+        revision: (0, 17),
+        value: Value::SummaryResult(Box::new(crate::summarizer::SavedSummary {
+            snapshot,
+            summary: crate::summarizer::Summary {
+                text: "Captured summary".into(),
+                citations: vec![],
+            },
+        })),
+    }));
+    let (sent, finished) = std::sync::mpsc::channel();
+    sent.send(Ok(17)).unwrap();
+    app.manager_job = Some(tui_actions::ManagerJob {
+        session: session.id.clone(),
+        branch: session.active_branch.clone(),
+        finished,
+        automatic: false,
+        summary: true,
+        cancel: Default::default(),
+    });
+    app.tick(&fake);
+    assert!(app
+        .context_detail
+        .as_ref()
+        .unwrap()
+        .contains("Captured summary"));
+    assert_eq!(app.composer, "unsent literal draft");
+    assert!(
+        matches!(&fake.queries.borrow()[0], (scope, Query::SummaryResult { event: 17 }) if scope == &target)
+    );
+    let (sent, finished) = std::sync::mpsc::channel();
+    sent.send(Ok(18)).unwrap();
+    app.manager_job = Some(tui_actions::ManagerJob {
+        session: "other-session".into(),
+        branch: "other-branch".into(),
+        finished,
+        automatic: true,
+        summary: false,
+        cancel: Default::default(),
+    });
+    app.tick(&fake);
+    assert!(app.notice.contains("original session/branch"));
+    assert_eq!(fake.queries.borrow().len(), 1);
+    let (sent, finished) = std::sync::mpsc::channel();
+    sent.send(Err("provider unavailable".into())).unwrap();
+    app.manager_job = Some(tui_actions::ManagerJob {
+        session: session.id,
+        branch: session.active_branch,
+        finished,
+        automatic: true,
+        summary: false,
+        cancel: Default::default(),
+    });
+    app.tick(&fake);
+    assert!(app.notice.contains("provider unavailable"));
+    assert_eq!(app.composer, "unsent literal draft");
+    assert!(app.manager_job.is_none() && app.runner.is_none());
+    assert!(fake.commands.borrow().is_empty());
+    assert_eq!(fake.project_reads.get(), 0);
 }

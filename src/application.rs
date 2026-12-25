@@ -31,6 +31,7 @@ pub struct ViewerConfiguration {
 /// Project-bound observation, not an atomic configuration revision or execution grant.
 #[derive(Clone, Debug)]
 pub struct ProjectState {
+    pub writes: std::result::Result<(), String>,
     pub mcp_pending: bool,
     pub ownership: std::result::Result<Option<crate::project_execution::ProjectConflict>, String>,
     pub configuration: Option<ViewerConfiguration>,
@@ -126,6 +127,9 @@ pub enum ArtifactChange {
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Query {
+    NativeEdit {
+        event: i64,
+    },
     Session,
     EventBody {
         event: i64,
@@ -227,6 +231,7 @@ pub enum Query {
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    NativeEdit(crate::store::WorkspaceEdit),
     Session(Session),
     EventBody(String),
     TechnicalEvidence(Box<TechnicalEvidence>),
@@ -462,6 +467,7 @@ impl Submission {
     }
 }
 pub trait Application {
+    fn lookup_session(&self, id: &str) -> Result<Session>;
     fn save_text(&self, kind: TextExport, text: &str) -> Result<std::path::PathBuf>;
     fn mcp_report(&self) -> Result<String>;
     fn acknowledge_mcp(&self, intent: &str, note: &str) -> Result<()>;
@@ -490,6 +496,9 @@ impl<'a> LiveApplication<'a> {
     }
 }
 impl Application for LiveApplication<'_> {
+    fn lookup_session(&self, id: &str) -> Result<Session> {
+        self.store.session(id)
+    }
     fn save_text(&self, kind: TextExport, text: &str) -> Result<std::path::PathBuf> {
         exports::save_text(self.store, kind, text)
     }
@@ -542,6 +551,10 @@ impl Application for LiveApplication<'_> {
                     manager_enabled: config.manager.enabled,
                 });
         Ok(ProjectState {
+            writes: self
+                .store
+                .ensure_no_pending_writes()
+                .map_err(|error| format!("{error:#}")),
             mcp_pending,
             ownership,
             configuration,
@@ -564,6 +577,13 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::NativeEdit { event } => Value::NativeEdit(
+                self.store
+                    .workspace_edits(&session)?
+                    .into_iter()
+                    .find(|edit| edit.event_id == event)
+                    .context("Edit snapshots missing for selected event")?,
+            ),
             Query::Session => Value::Session(session.clone()),
             Query::EventBody { event } => Value::EventBody(self.store.event_body(&session, event)?),
             Query::TechnicalEvidence { attempt } => Value::TechnicalEvidence(Box::new(

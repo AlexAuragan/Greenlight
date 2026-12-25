@@ -587,15 +587,20 @@ mod code_tests {
         let store = Store::open(root.path()).unwrap();
         let session = store.create("demo", "Goal", "work").unwrap();
         let mut app = App::new(Some(&session.id));
-        app.refresh(&store).unwrap();
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
         let body = "printf should-not-execute\n";
         app.compose.code = Some(compose::CodePicker {
             blocks: vec![body.into()],
             index: 0,
         });
         let before = store.history(&session).unwrap();
-        app.activate(shell::Action::SaveText, root.path(), &store)
-            .unwrap();
+        app.activate(
+            shell::Action::SaveText,
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
         let saved = std::fs::read_dir(store.directory.join("blobs"))
             .unwrap()
             .filter_map(Result::ok)

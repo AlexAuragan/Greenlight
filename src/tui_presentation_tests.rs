@@ -55,7 +55,8 @@ fn fixture() -> (tempfile::TempDir, Store, Session, App, i64) {
     store.save(&session).unwrap();
     let mut app = App::new(Some(&session.id));
     app.shell.project = "bar-project".into();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     (root, store, session, app, report)
 }
 pub(super) fn screen(app: &mut App, w: u16, h: u16, name: &str) -> Buffer {
@@ -152,7 +153,8 @@ fn result_overview_is_scoped_compact_and_opens_exact_report() {
             "NEWER UNRELATED REPORT",
         )
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     for (w, h) in [(80, 24), (120, 36), (40, 14)] {
         let buffer = screen(&mut app, w, h, "result");
         let screen = text(&buffer);
@@ -177,8 +179,12 @@ fn result_overview_is_scoped_compact_and_opens_exact_report() {
             assert!(buffer.content.iter().any(|cell| cell.bg == theme::PANEL));
         }
     }
-    app.activate(shell::Action::Report, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::Report,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     let browser = app.artifact_browser.as_ref().unwrap();
     assert_eq!(browser.versions[browser.index].event_id, report);
     assert!(browser.text.contains("DO NOT DUMP"));
@@ -206,8 +212,12 @@ fn artifacts_are_single_rows_with_contextual_actions_and_explicit_reading() {
             );
         }
     }
-    app.activate(shell::Action::Open, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::Open,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert_eq!(app.focus, Focus::Detail);
     assert!(text(&screen(&mut app, 80, 24, "artifact-reader")).contains("Saved evidence"));
 }
@@ -228,7 +238,7 @@ fn context_actions_and_header_actions_remain_keyboard_reachable() {
     app.on_key(
         KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(
@@ -238,20 +248,20 @@ fn context_actions_and_header_actions_remain_keyboard_reachable() {
     app.on_key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.artifact_browser.is_some());
     app.on_key(
         KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(!app.artifact_browser.as_ref().unwrap().reading);
@@ -262,7 +272,8 @@ fn historical_results_and_unknown_verdicts_do_not_claim_success() {
     store
         .event(&session, None, "workspace.restored", "source.rs")
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let output = text(&screen(&mut app, 80, 24, "result-restored"));
     assert!(output.contains("Historical result"));
     assert!(output.contains("earlier workspace"));
@@ -286,7 +297,7 @@ fn every_tab_stop_has_one_visible_focus_marker_and_fill() {
             app.on_key(
                 KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
                 root.path(),
-                &store,
+                &crate::application::LiveApplication::new(&store),
             )
             .unwrap();
             assert_eq!(app.shell_actions()[app.shell.action_index], *action);
@@ -333,21 +344,21 @@ fn every_tab_stop_has_one_visible_focus_marker_and_fill() {
         app.on_key(
             KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.shell.action_index, 0, "forward wrap");
         app.on_key(
             KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.shell.action_index, actions.len() - 1, "reverse wrap");
         app.on_key(
             KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert!(!screen(&mut app, w, h, "result")
@@ -380,7 +391,8 @@ fn creation_and_recipient_editors_render_real_context_and_actions() {
     let store = Store::open(root.path()).unwrap();
     let mut app = App::new(None);
     app.shell.project = "bar-project".into();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.new_form(&crate::application::LiveApplication::new(&store))
         .unwrap();
     app.new_session.as_mut().unwrap().cursor = app
@@ -396,8 +408,12 @@ fn creation_and_recipient_editors_render_real_context_and_actions() {
         assert!(output.contains("Choose workflow"));
         assert!(output.contains("Continue") || w == 40);
     }
-    app.activate(shell::Action::Continue, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::Continue,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     app.new_session.as_mut().unwrap().goal = Some(
         "Investigate the bar's startup delay.\nI can supply host logs and rerun measurements."
             .into(),
@@ -428,7 +444,8 @@ fn creation_and_recipient_editors_render_real_context_and_actions() {
     }
     session.status = "blocked".into();
     store.save(&session).unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.set_message_mode(compose::Mode::Step);
     app.focus_composer();
     app.composer = "Here are the host logs I measured manually.\nStartup took 30.1 seconds.".into();
@@ -468,7 +485,8 @@ fn attention_states_render_causes_and_recovery_effects_without_raw_ids() {
     store.save(&session).unwrap();
     let mut app = App::new(Some(&session.id));
     app.shell.project = "bar-project".into();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     for (w, h) in [(80, 24), (120, 36), (40, 14)] {
         let output = text(&screen(&mut app, w, h, "attention-blocked"));
         assert!(output.contains("Needs attention"));
@@ -492,7 +510,8 @@ fn attention_states_render_causes_and_recovery_effects_without_raw_ids() {
             "Model request failed.",
         )
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     for (w, h) in [(80, 24), (120, 36), (40, 14)] {
         let output = text(&screen(&mut app, w, h, "attention-provider"));
         assert!(!output.contains("fixture-secret"));
@@ -505,22 +524,31 @@ fn attention_states_render_causes_and_recovery_effects_without_raw_ids() {
                 .contains("HTTP 401"));
         }
     }
-    app.activate(shell::Action::InspectAttention, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::InspectAttention,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert_eq!(app.focus, Focus::Detail);
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.attention_visible());
-    app.activate(shell::Action::FullDiagnostic, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::FullDiagnostic,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     screen(&mut app, 80, 24, "attention-evidence");
     app.attention_history();
     let owner = store.claim_execution(&session.id, None).unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(
         app.attention.as_ref().unwrap().kind,
         attention::Kind::Observing
@@ -529,7 +557,8 @@ fn attention_states_render_causes_and_recovery_effects_without_raw_ids() {
     assert!(output.contains("Observing another process"));
     assert!(!app.footer_actions().contains(&shell::Action::RecoverOwner));
     drop(owner);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     for (w, h) in [(80, 24), (120, 36), (40, 14)] {
         let output = text(&screen(&mut app, w, h, "attention-owner"));
         if w >= 80 {
@@ -541,8 +570,12 @@ fn attention_states_render_causes_and_recovery_effects_without_raw_ids() {
                 .contains("No work is resumed"));
         }
     }
-    app.activate(shell::Action::RecoverOwner, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::RecoverOwner,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     screen(&mut app, 80, 24, "attention-recovered");
     assert!(app.runner.is_none());
     assert_eq!(store.session(&session.id).unwrap().status, "blocked");
@@ -623,8 +656,12 @@ fn run_details_and_usage_render_scoped_summaries_and_exact_request_evidence() {
     let before = store.history(&session).unwrap().len();
     let mut app = App::new(Some(&session.id));
     app.shell.project = "bar-project".into();
-    app.refresh(&store).unwrap();
-    app.open_run_details(details::Page::Run, &store);
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
+    app.open_run_details(
+        details::Page::Run,
+        &crate::application::LiveApplication::new(&store),
+    );
     for (w, h) in [(80, 24), (120, 36), (40, 14)] {
         let output = text(&screen(&mut app, w, h, "run-details"));
         assert!(output.contains("Run details"));
@@ -637,16 +674,28 @@ fn run_details_and_usage_render_scoped_summaries_and_exact_request_evidence() {
         }
     }
     assert_eq!(app.details.text.matches("baseline (").count(), 1);
-    app.activate(shell::Action::Technical, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::Technical,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     screen(&mut app, 80, 24, "run-technical");
     assert!(app.details.text.contains("fixture-requested"));
     assert!(app.details.text.contains("fixture-returned"));
     assert!(app.details.text.contains("Exact recorded definition"));
-    app.activate(shell::Action::DetailsBack, root.path(), &store)
-        .unwrap();
-    app.activate(shell::Action::Usage, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::DetailsBack,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
+    app.activate(
+        shell::Action::Usage,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     for (w, h) in [(80, 24), (120, 36), (40, 14)] {
         let output = text(&screen(&mut app, w, h, "usage-summary"));
         assert!(output.contains("Usage · this session"));
@@ -659,13 +708,17 @@ fn run_details_and_usage_render_scoped_summaries_and_exact_request_evidence() {
         }
         assert!(!output.contains(&call.id));
     }
-    app.activate(shell::Action::Requests, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::Requests,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     screen(&mut app, 80, 24, "usage-requests");
     app.on_key(
         KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.details.page, Some(details::Page::Request));
@@ -688,8 +741,12 @@ fn run_details_and_usage_render_scoped_summaries_and_exact_request_evidence() {
         .create("fix-bug", "Investigate another issue", "investigate")
         .unwrap();
     app.requested_session = Some(other.id);
-    app.refresh(&store).unwrap();
-    app.open_run_details(details::Page::Usage, &store);
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
+    app.open_run_details(
+        details::Page::Usage,
+        &crate::application::LiveApplication::new(&store),
+    );
     screen(&mut app, 80, 24, "usage-empty");
     assert!(app.details.text.contains("No recorded requests"));
 }
@@ -718,7 +775,7 @@ fn human_checkpoint_and_step_result_have_distinct_review_surfaces() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(received.try_recv().is_err());
@@ -730,7 +787,7 @@ fn human_checkpoint_and_step_result_have_distinct_review_surfaces() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(received.try_recv().is_err());
@@ -787,7 +844,8 @@ fn edits_review_renders_all_file_keep_and_guarded_revert_states() {
     }
     let mut app = App::new(Some(&session.id));
     app.shell.project = "bar-project".into();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.switch_view(View::Edits);
     app.refresh_edits(&crate::application::LiveApplication::new(&store));
     for (w, h) in [(80, 24), (120, 36), (40, 14)] {
@@ -886,7 +944,8 @@ fn session_navigation_renders_candidates_without_switching_the_open_workspace() 
         .unwrap();
     let mut app = App::new(Some(&a.id));
     app.shell.project = "sample-project".into();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.composer = "Unsent Alpha instructions".into();
     app.open_navigator(false);
     app.navigation.selected = Some(b.id.clone());
@@ -904,19 +963,26 @@ fn session_navigation_renders_candidates_without_switching_the_open_workspace() 
     }
     app.searching = true;
     app.session_query = "does not match".into();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     for (w, h) in [(80, 24), (40, 14)] {
         let output = text(&screen(&mut app, w, h, "sessions-no-matches"));
         assert!(output.contains("No sessions match"));
         assert!(output.contains("Clear search"));
         assert_eq!(app.session().unwrap().id, a.id);
     }
-    app.activate(shell::Action::ClearSearch, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::ClearSearch,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     app.session_query = "Beta".into();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     screen(&mut app, 80, 24, "sessions-search");
-    app.open_candidate(&store).unwrap();
+    app.open_candidate(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.session().unwrap().id, b.id);
     assert!(app.composer.is_empty());
     assert!(app.runner.is_none());
@@ -936,7 +1002,8 @@ fn empty_missing_and_discovery_failure_have_distinct_home_surfaces() {
     let store = Store::open(root.path()).unwrap();
     let mut app = App::new(None);
     app.shell.project = "sample-project".into();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     for (w, h) in [(80, 24), (40, 14)] {
         let output = text(&screen(&mut app, w, h, "home-empty"));
         assert!(output.contains("No sessions in this project"));
@@ -944,7 +1011,8 @@ fn empty_missing_and_discovery_failure_have_distinct_home_surfaces() {
         assert!(!output.contains("[1] Activity"));
     }
     app.requested_session = Some("missing-session".into());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let output = text(&screen(&mut app, 80, 24, "session-missing"));
     assert!(output.contains("Opened session unavailable"));
     assert!(!output.contains("No sessions in this project"));
@@ -952,7 +1020,8 @@ fn empty_missing_and_discovery_failure_have_distinct_home_surfaces() {
         .db
         .execute("ALTER TABLE sessions RENAME TO hidden_sessions", [])
         .unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let output = text(&screen(&mut app, 80, 24, "sessions-error"));
     assert!(output.contains("Session discovery unavailable"));
     assert!(output.contains("Retry discovery"));
@@ -965,7 +1034,8 @@ fn empty_missing_and_discovery_failure_have_distinct_home_surfaces() {
     let no_setup = tempfile::tempdir().unwrap();
     let unconfigured = Store::open(no_setup.path()).unwrap();
     let mut app = App::new(None);
-    app.refresh(&unconfigured).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&unconfigured))
+        .unwrap();
     let output = text(&screen(&mut app, 80, 24, "home-setup"));
     assert!(output.contains("Project setup needs attention"));
     assert!(output.contains("configuration unavailable"));
@@ -978,8 +1048,12 @@ fn completed_activity_visibly_reopens_overview_after_navigating_away() {
     let before = store.history(&session).unwrap().len();
     for (w, h) in [(120, 36), (80, 24), (40, 14)] {
         for code in [KeyCode::Char('2'), KeyCode::Char('1')] {
-            app.on_key(KeyEvent::new(code, KeyModifiers::NONE), root.path(), &store)
-                .unwrap();
+            app.on_key(
+                KeyEvent::new(code, KeyModifiers::NONE),
+                root.path(),
+                &crate::application::LiveApplication::new(&store),
+            )
+            .unwrap();
         }
         assert!(!app.result_open);
         let output = text(&screen(&mut app, w, h, "activity-overview-link"));
@@ -992,7 +1066,7 @@ fn completed_activity_visibly_reopens_overview_after_navigating_away() {
             app.on_key(
                 KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
                 root.path(),
-                &store,
+                &crate::application::LiveApplication::new(&store),
             )
             .unwrap();
             if app.shell_actions()[app.shell.action_index] == shell::Action::Overview {
@@ -1006,7 +1080,7 @@ fn completed_activity_visibly_reopens_overview_after_navigating_away() {
         app.on_key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert!(app.result_open);
@@ -1052,21 +1126,25 @@ fn completed_activity_visibly_reopens_overview_after_navigating_away() {
                 modifiers: KeyModifiers::NONE,
             }),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
     }
     assert!(app.result_open);
     app.switch_view(View::Artifacts);
     assert!(app.more_actions().contains(&shell::Action::Overview));
-    app.activate(shell::Action::Versions, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::Versions,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(app.more_actions().contains(&shell::Action::Overview));
     assert!(app.footer_actions().contains(&shell::Action::Overview));
     app.on_key(
         KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.result_open);
@@ -1114,20 +1192,20 @@ fn footer_shortcuts_work_and_active_overview_is_distinct_from_keyboard_focus() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.shell.more);
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.artifact_browser.is_some());
@@ -1138,13 +1216,17 @@ fn footer_shortcuts_work_and_active_overview_is_distinct_from_keyboard_focus() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.result_open);
     for code in [KeyCode::Char('3'), KeyCode::Char('1')] {
-        app.on_key(KeyEvent::new(code, KeyModifiers::NONE), root.path(), &store)
-            .unwrap();
+        app.on_key(
+            KeyEvent::new(code, KeyModifiers::NONE),
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
     }
     let output = text(&screen(&mut app, 80, 24, "activity-shortcuts"));
     for label in [
@@ -1158,19 +1240,19 @@ fn footer_shortcuts_work_and_active_overview_is_distinct_from_keyboard_focus() {
     app.on_key(
         KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Char('.'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(app.composer, ".");
@@ -1202,8 +1284,12 @@ fn conversation_dump_has_visible_refresh_and_full_export_controls_at_both_widths
     assert!(app
         .more_actions()
         .contains(&shell::Action::ConversationDump));
-    app.activate(shell::Action::ConversationDump, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::ConversationDump,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     for (w, h) in [(80, 24), (120, 35)] {
         let mut output = String::new();
         for _ in 0..100 {
@@ -1222,28 +1308,28 @@ fn conversation_dump_has_visible_refresh_and_full_export_controls_at_both_widths
     app.on_key(
         KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.help);
     app.on_key(
         KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(!store.directory.parent().unwrap().join("exports").exists());
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(!app.help);
     app.on_key(
         KeyEvent::new(KeyCode::Char('w'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.notice.starts_with("Saved full conversation dump:"));
@@ -1286,7 +1372,7 @@ fn permission_popup_is_modal_dismissible_and_keeps_the_worker_waiting() {
                     modifiers: KeyModifiers::NONE,
                 }),
                 root.path(),
-                &store,
+                &crate::application::LiveApplication::new(&store),
             )
             .unwrap();
         }
@@ -1300,15 +1386,19 @@ fn permission_popup_is_modal_dismissible_and_keeps_the_worker_waiting() {
         KeyCode::Char('i'),
         KeyCode::Enter,
     ] {
-        app.on_key(KeyEvent::new(code, KeyModifiers::NONE), root.path(), &store)
-            .unwrap();
+        app.on_key(
+            KeyEvent::new(code, KeyModifiers::NONE),
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
     }
     assert!(!app.help && app.view == View::Conversation && app.approval_visible());
     let before = store.history(&session).unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(received.try_recv().is_err());
@@ -1322,22 +1412,26 @@ fn permission_popup_is_modal_dismissible_and_keeps_the_worker_waiting() {
         KeyCode::Char('g'),
         KeyCode::Esc,
     ] {
-        app.on_key(KeyEvent::new(code, KeyModifiers::NONE), root.path(), &store)
-            .unwrap();
+        app.on_key(
+            KeyEvent::new(code, KeyModifiers::NONE),
+            root.path(),
+            &crate::application::LiveApplication::new(&store),
+        )
+        .unwrap();
     }
     assert!(received.try_recv().is_err());
     assert!(app.approval.is_some());
     app.on_key(
         KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.permission_popup_visible());
     app.on_key(
         KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(received.try_recv().unwrap().answer, "y");
@@ -1382,7 +1476,7 @@ fn provider_retry_popup_explains_the_next_action_without_tool_grant_choices() {
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     let output = text(&screen(&mut app, 80, 24, "provider-retry-pending"));
@@ -1391,7 +1485,7 @@ fn provider_retry_popup_explains_the_next_action_without_tool_grant_choices() {
         app.on_key(
             KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
     }
@@ -1399,13 +1493,13 @@ fn provider_retry_popup_explains_the_next_action_without_tool_grant_choices() {
     app.on_key(
         KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     app.on_key(
         KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert_eq!(received.try_recv().unwrap().answer, "n");
@@ -1471,7 +1565,8 @@ fn running_output_fixture() -> (
         answers,
         finished,
     });
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.result_open = false;
     app.blocker_card = false;
     app.focus = Focus::Events;
@@ -1507,8 +1602,12 @@ fn running_output_uses_two_thirds_and_activity_rows_keep_step_inline() {
         .unwrap();
     let x = unicode_width::UnicodeWidthStr::width(&body[..body.find("MODEL_OUTPUT_00").unwrap()]);
     assert!((40..=42).contains(&x), "output starts at {x}");
-    app.activate(shell::Action::ExpandProgress, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::ExpandProgress,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     let expanded = text(&screen(&mut app, 120, 36, "running-progress-expanded"));
     let lines: Vec<_> = expanded.lines().collect();
     let y = lines
@@ -1527,7 +1626,7 @@ fn running_output_uses_two_thirds_and_activity_rows_keep_step_inline() {
                 modifiers: KeyModifiers::NONE,
             }),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
     }
@@ -1537,8 +1636,12 @@ fn running_output_uses_two_thirds_and_activity_rows_keep_step_inline() {
     assert!(selected.contains("Tool output") && selected.contains("Live output"));
     assert!(!selected.contains("MODEL_OUTPUT_00"));
     assert!(app.footer_actions().contains(&shell::Action::ReturnLive));
-    app.activate(shell::Action::ReturnLive, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::ReturnLive,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(text(&screen(&mut app, 120, 36, "running-output-return")).contains("MODEL_OUTPUT_00"));
     assert_eq!(store.history(&session).unwrap(), before);
 }
@@ -1580,7 +1683,8 @@ fn running_output_never_displays_another_sessions_stream() {
         .create("fix-bug", "Different session", "investigate")
         .unwrap();
     app.requested_session = Some(other.id);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.workflow_live_output().is_none());
     assert!(
         !text(&screen(&mut app, 120, 36, "running-output-other-session")).contains("MODEL_OUTPUT_")
@@ -1597,16 +1701,25 @@ fn typed_rejection_hides_protocol_payload_but_keeps_exact_raw_evidence() {
         .event(&session, Some("review"), "parallel.child-turn", &body)
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.progress.raw = true;
-    app.open_selection(root.path(), &store).unwrap();
+    app.open_selection(
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(app.detail().contains("unknown action read"));
     assert!(!app.detail().contains("SYSTEM PROMPT MUST STAY IN RAW"));
     for (w, h) in [(80, 24), (120, 40), (40, 14)] {
         screen(&mut app, w, h, "typed-response-error");
     }
-    app.activate(shell::Action::RawEvidence, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::RawEvidence,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(app
         .context_detail
         .as_ref()
@@ -1631,7 +1744,8 @@ fn attention_initial_focus_is_real_and_escape_dismisses_in_one_press() {
     session.status = "blocked".into();
     store.save(&session).unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.shell.actions_focus);
     assert_eq!(
         app.shell_actions()[app.shell.action_index],
@@ -1648,7 +1762,7 @@ fn attention_initial_focus_is_real_and_escape_dismisses_in_one_press() {
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(app.diagnostic.is_none());

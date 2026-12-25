@@ -1,3 +1,7 @@
+## GL-038 R7 frontend injection
+
+The CLI constructs one bound live adapter, and the complete presentation call graph uses the application trait, including startup and manager timer polling. No production UI handler opens Store/Engine or constructs a live adapter. Initial-session lookup and pending-write observations come from the backend; request/command authority remains native. Manager transport roots were removed, preventing presentation from reopening a separate backend. Exact diff/progress reads found during trait-only compilation now use scoped queries. Legacy native fixtures explicitly compose adapters; new startup/render/poll fixtures use only plain models/channels. Formal import enforcement, remaining shared labels and full fake-backed acceptance remain R8.
+
 ## GL-038 R6 explicit export commands
 
 The TUI no longer chooses export filenames/directories or calls native export/Git operations directly. Session-scoped commands retain captured branches and delegate to native patch/verification/checkpoint implementations. Project-bound stored-text publication preserves sessionless help/diagnostic exports, applies current byte limits and uses anchored atomic non-overwriting publication. Frozen conversations are rendered from their captured snapshot and are not refreshed during saving. Clipboard/editor handling stays in presentation. Tests preserve literal selections, refusal feedback, Git identity and no-execution/no-inference semantics.

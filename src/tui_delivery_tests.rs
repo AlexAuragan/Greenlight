@@ -60,7 +60,8 @@ fn explicit_idle_route_controls_preserve_help_priority_and_show_queue_withdrawal
         )
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.event_index = app.events.iter().position(|e| e.id == event).unwrap();
     app.follow_activity = false;
     assert!(app.footer_actions().contains(&shell::Action::DeliverRoute));
@@ -78,35 +79,48 @@ fn explicit_idle_route_controls_preserve_help_priority_and_show_queue_withdrawal
     app.on_key(
         KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
     assert!(store.manager_routes(&session).unwrap().is_empty());
     app.on_key(
         KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
         root.path(),
-        &store,
+        &crate::application::LiveApplication::new(&store),
     )
     .unwrap();
-    app.activate(shell::Action::DeliverRoute, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::DeliverRoute,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(app.runner.is_none());
     assert_eq!(store.manager_routes(&session).unwrap()[0].state, "queued");
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.event_index = app
         .events
         .iter()
         .rposition(|e| e.kind == "manager.delivery")
         .unwrap();
     assert!(app.footer_actions().contains(&shell::Action::WithdrawRoute));
-    app.activate(shell::Action::WithdrawRoute, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::WithdrawRoute,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert_eq!(
         store.manager_routes(&session).unwrap()[0].state,
         "withdrawn"
     );
-    app.activate(shell::Action::RouteStatus, root.path(), &store)
-        .unwrap();
+    app.activate(
+        shell::Action::RouteStatus,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(app.context_detail.as_ref().unwrap().contains("withdrawn"));
     assert!(app.runner.is_none());
     assert!(store

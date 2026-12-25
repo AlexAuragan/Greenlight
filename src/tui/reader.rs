@@ -387,13 +387,13 @@ mod tests {
         app.on_key(
             KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         app.on_key(
             KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(app.composer, "x");
@@ -631,14 +631,14 @@ mod approval_priority_tests {
         app.on_key(
             KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert!(received.try_recv().is_err());
         app.on_key(
             KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE),
             root.path(),
-            &store,
+            &crate::application::LiveApplication::new(&store),
         )
         .unwrap();
         assert_eq!(received.try_recv().unwrap().answer, "y");

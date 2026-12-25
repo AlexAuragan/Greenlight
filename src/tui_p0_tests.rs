@@ -22,7 +22,11 @@ fn screen(app: &App) -> String {
 
 fn key(app: &mut App, store: &Store, root: &Path, code: KeyCode) {
     assert!(!app
-        .on_key(KeyEvent::new(code, KeyModifiers::NONE), root, store)
+        .on_key(
+            KeyEvent::new(code, KeyModifiers::NONE),
+            root,
+            &crate::application::LiveApplication::new(store)
+        )
         .unwrap());
 }
 
@@ -34,8 +38,9 @@ fn wait(app: &mut App, store: &Store, predicate: impl Fn(&App) -> bool) {
             "UI did not reach expected state: {}",
             app.notice
         );
-        app.tick();
-        app.refresh(store).unwrap();
+        app.tick(&crate::application::LiveApplication::new(store));
+        app.refresh(&crate::application::LiveApplication::new(store))
+            .unwrap();
         thread::sleep(Duration::from_millis(1));
     }
 }
@@ -102,7 +107,12 @@ fn confirmation_is_visible_at_80x24_and_rejects_enter_repeat_and_global_shortcut
     key(&mut app, &store, root.path(), KeyCode::Char('g'));
     let repeated =
         KeyEvent::new_with_kind(KeyCode::Char('y'), KeyModifiers::NONE, KeyEventKind::Repeat);
-    app.on_key(repeated, root.path(), &store).unwrap();
+    app.on_key(
+        repeated,
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    )
+    .unwrap();
     assert!(received.try_recv().is_err());
     key(&mut app, &store, root.path(), KeyCode::Esc);
     assert!(received.try_recv().is_err());
@@ -140,7 +150,8 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
     let store = Store::open(root.path()).unwrap();
     let session = store.create("demo", "fixture", "work").unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let write = "action: tool\ntool: write\npath: result.txt\ncontent: implemented";
     start(
         &mut app,
@@ -169,7 +180,7 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
         key(&mut app, &store, root.path(), code);
     }
     for _ in 0..10 {
-        app.tick();
+        app.tick(&crate::application::LiveApplication::new(&store));
         thread::sleep(Duration::from_millis(1));
     }
     let pending_history = store.history(&store.session(&session.id).unwrap()).unwrap();
@@ -214,7 +225,8 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
         .is_none());
     key(&mut app, &store, root.path(), KeyCode::Char('y'));
     wait(&mut app, &store, |a| a.runner.is_none());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(store.session(&session.id).unwrap().status, "blocked");
     assert_eq!(
         fs::read_to_string(root.path().join("result.txt")).unwrap(),
@@ -256,7 +268,8 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
         .contains("Verified report"));
     key(&mut app, &store, root.path(), KeyCode::Char('n'));
     wait(&mut app, &store, |a| a.runner.is_none());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(store.session(&session.id).unwrap().current_step, "gate");
     if app.diagnostic.is_some() {
         key(&mut app, &store, root.path(), KeyCode::Esc);
@@ -288,19 +301,23 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
         answers,
         finished,
     });
-    app.tick();
+    app.tick(&crate::application::LiveApplication::new(&store));
     assert!(app.approval.is_some());
     drop(owner);
     drop(pt);
     drop(ft);
-    app.tick();
+    app.tick(&crate::application::LiveApplication::new(&store));
     assert!(app.approval.is_none() && app.runner.is_none());
     assert!(screen(&app).contains("Needs attention"));
     assert!(old_answers.try_recv().is_err());
     key(&mut app, &store, root.path(), KeyCode::Esc);
     app.composer = "/recover".into();
-    app.submit(root.path(), &store);
-    app.refresh(&store).unwrap();
+    app.submit(
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    );
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(store.session(&session.id).unwrap().status, "blocked");
     if app.diagnostic.is_some() {
         key(&mut app, &store, root.path(), KeyCode::Esc);
@@ -315,7 +332,8 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
     wait(&mut app, &store, |a| a.approval.is_some());
     key(&mut app, &store, root.path(), KeyCode::Char('y'));
     wait(&mut app, &store, |a| a.runner.is_none());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(store.session(&session.id).unwrap().status, "completed");
     assert!(app.diagnostic.is_none());
     assert!(screen(&app).contains("Finished"));
@@ -337,11 +355,15 @@ fn workflow_at_80x24_covers_deny_inspect_instruct_verify_and_recover() {
     assert_eq!(usage.totals.input.reported, 0);
     assert!(usage.totals.input.estimated > 0);
     app.composer = "/usage".into();
-    app.submit(root.path(), &store);
+    app.submit(
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    );
     assert!(screen(&app).contains("Usage · this session"));
     assert!(app.details.text.contains("unknown") || app.details.text.contains("Unknown"));
     key(&mut app, &store, root.path(), KeyCode::Down);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.detail_scroll, 1);
     key(&mut app, &store, root.path(), KeyCode::Esc);
     assert!(app.details.page.is_none());
@@ -356,17 +378,20 @@ fn malformed_events_and_missing_artifacts_remain_inspectable() {
         .event(&session, Some("step"), "context.inputs", "{broken-json")
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(screen(&app).contains("Needs attention"));
     assert!(app
         .events
         .iter()
         .any(|e| e.kind == "event.invalid" && e.data.contains("{broken-json")));
     key(&mut app, &store, root.path(), KeyCode::Down);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.detail_scroll, 1);
     key(&mut app, &store, root.path(), KeyCode::Esc);
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app.diagnostic.is_none());
     store
         .add_artifact(&session, "step", "report.md", "contents")
@@ -378,7 +403,8 @@ fn malformed_events_and_missing_artifacts_remain_inspectable() {
         .unwrap()
         .path();
     fs::remove_file(blob).unwrap();
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(app
         .artifact_error
         .as_ref()
@@ -404,12 +430,13 @@ fn partial_restore_is_reported_and_does_not_fork_or_claim_success() {
     store.save(&session).unwrap();
     store.db.execute_batch("CREATE TRIGGER reject_second_restore BEFORE INSERT ON restore_changes WHEN NEW.path='b.txt' BEGIN SELECT RAISE(ABORT,'injected journal failure'); END;").unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.restart_choices = vec![RestartCandidate {
         step: "edit".into(),
         prior_event: checkpoint,
     }];
-    app.prepare_restart(&store);
+    app.prepare_restart(&crate::application::LiveApplication::new(&store));
     key(&mut app, &store, root.path(), KeyCode::Char('n'));
     assert_eq!(
         fs::read_to_string(root.path().join("a.txt")).unwrap(),
@@ -423,8 +450,8 @@ fn partial_restore_is_reported_and_does_not_fork_or_claim_success() {
         step: "edit".into(),
         prior_event: checkpoint,
     }];
-    app.prepare_restart(&store);
-    app.confirm_restart(&store);
+    app.prepare_restart(&crate::application::LiveApplication::new(&store));
+    app.confirm_restart(&crate::application::LiveApplication::new(&store));
     let message = app.diagnostic.as_ref().unwrap();
     assert!(message.contains("2 file(s) changed (1 journaled)"));
     assert!(screen(&app).contains("Needs attention"));
@@ -485,7 +512,8 @@ fn workspace_cards_expose_context_and_exact_blocker_at_80x24() {
     session.status = "blocked".into();
     store.save(&session).unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     key(&mut app, &store, root.path(), KeyCode::Esc);
     let rendered = screen(&app);
     assert!(!rendered.contains("Repair the parser"));
@@ -493,7 +521,8 @@ fn workspace_cards_expose_context_and_exact_blocker_at_80x24() {
     key(&mut app, &store, root.path(), KeyCode::Char('c'));
     assert!(app.details.text.contains("Repair the parser"));
     app.detail_scroll = 2;
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.detail_scroll, 2);
     key(&mut app, &store, root.path(), KeyCode::Esc);
     key(&mut app, &store, root.path(), KeyCode::Char('e'));
@@ -511,7 +540,8 @@ fn approval_prompt_returns_to_its_owning_session_after_sidebar_navigation() {
     let owner = store.create("demo", "Owner goal", "work").unwrap();
     let other = store.create("demo", "Other goal", "work").unwrap();
     let mut app = App::new(Some(&other.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let (sender, prompts) = mpsc::channel();
     let (answers, _received) = mpsc::channel();
     let (_finished, finished) = mpsc::channel();
@@ -536,10 +566,11 @@ fn approval_prompt_returns_to_its_owning_session_after_sidebar_navigation() {
             mode: ApprovalMode::Human,
         })
         .unwrap();
-    app.tick();
+    app.tick(&crate::application::LiveApplication::new(&store));
     assert_eq!(app.session().unwrap().id, owner.id);
     assert!(app.workspace.is_none());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.workspace.as_ref().unwrap().goal, "Owner goal");
     assert!(screen(&app).contains("Owner permission"));
     key(&mut app, &store, root.path(), KeyCode::Char('c'));
@@ -568,7 +599,8 @@ fn human_result_verification_transports_recorded_outputs_without_pinned_approval
         .create("review-result", "Review the generated result", "work")
         .unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     start(
         &mut app,
         root.path(),
@@ -624,7 +656,8 @@ fn provider_retry_keeps_exact_messages_attempt_and_branch_without_replaying_a_to
     let store = Store::open(root.path()).unwrap();
     let session = store.create("demo", "retry fixture", "work").unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     let response = |text: &str| {
         Completion::parse(
             200,
@@ -684,14 +717,15 @@ fn provider_retry_keeps_exact_messages_attempt_and_branch_without_replaying_a_to
     for c in ['y', 'p', 'g'] {
         key(&mut app, &store, root.path(), KeyCode::Char(c));
     }
-    app.tick();
+    app.tick(&crate::application::LiveApplication::new(&store));
     assert_eq!(script.lock().unwrap().requests.len(), 2);
     assert!(screen(&app).contains("Review retry"));
     key(&mut app, &store, root.path(), KeyCode::Char('a'));
     assert!(app.provider_retry_pending());
     key(&mut app, &store, root.path(), KeyCode::Char('y'));
     wait(&mut app, &store, |a| a.runner.is_none());
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(paused.elapsed() >= Duration::from_millis(850));
     let requests = &script.lock().unwrap().requests;
     assert_eq!(requests.len(), 3);
@@ -760,10 +794,10 @@ fn approval_fifo_keeps_the_current_prompt_and_skips_cancelled_requests() {
         pending.push(request);
         ids.push(id);
     }
-    app.tick();
+    app.tick(&crate::application::LiveApplication::new(&store));
     assert_eq!(app.approval.as_ref().unwrap().request_id, ids[0]);
     app.dismiss_permission();
-    app.tick();
+    app.tick(&crate::application::LiveApplication::new(&store));
     assert_eq!(app.approval.as_ref().unwrap().request_id, ids[0]);
     assert!(app.approval_hidden);
     drop(pending.remove(1)); // Cancel an item still queued in the foreground channel.
@@ -834,7 +868,7 @@ fn scoped_approval_labels_identify_the_child_and_expiry_blocks_decisions() {
             answers,
             finished,
         });
-        app.tick();
+        app.tick(&crate::application::LiveApplication::new(&store));
         assert!(screen(&app).contains("child security"));
         drop(child_guard);
         assert!(!app.approval_visible());
@@ -874,7 +908,8 @@ fn mcp_recovery_is_visible_and_acknowledgement_never_resumes_or_reruns() {
     };
     store.db.execute("INSERT INTO mcp_intents(id,session,branch,state,payload) VALUES (?1,?2,?3,'outcome_unknown',?4)",rusqlite::params![id,session.id,session.active_branch,serde_json::to_string(&intent).unwrap()]).unwrap();
     let mut app = App::new(Some(&session.id));
-    app.refresh(&store).unwrap();
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     app.raise_diagnostic("Remote request interrupted".into());
     assert!(app.footer_actions().contains(&shell::Action::McpOutcomes));
     key(&mut app, &store, root.path(), KeyCode::Char('Y'));
@@ -891,8 +926,12 @@ fn mcp_recovery_is_visible_and_acknowledgement_never_resumes_or_reruns() {
     key(&mut app, &store, root.path(), KeyCode::Esc);
     assert!(store.has_pending_mcp().unwrap());
     app.composer = format!("/mcp-ack {id} Checked service state; continue without replay");
-    app.submit(root.path(), &store);
-    app.refresh(&store).unwrap();
+    app.submit(
+        root.path(),
+        &crate::application::LiveApplication::new(&store),
+    );
+    app.refresh(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert!(!store.has_pending_mcp().unwrap());
     assert!(app.runner.is_none());
     assert!(!app.shell.mcp_pending);

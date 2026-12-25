@@ -36,12 +36,16 @@ impl App {
         self.detail_scroll = 0;
         Ok(())
     }
-    pub(super) fn prepare_manager_restart(&mut self, store: &Store, message: &str) -> Result<()> {
+    pub(super) fn prepare_manager_restart(
+        &mut self,
+        application: &dyn crate::application::Application,
+        message: &str,
+    ) -> Result<()> {
         if self.runner.is_some() {
             bail!("Stop the worker before reviewing a restart")
         }
         let value = self.restart_read(
-            &crate::application::LiveApplication::new(store),
+            application,
             crate::application::Query::ManagerRestartPreview {
                 message: message.into(),
             },
@@ -60,17 +64,14 @@ impl App {
                 .into();
         Ok(())
     }
-    pub(super) fn open_restart(&mut self, store: &Store) {
+    pub(super) fn open_restart(&mut self, application: &dyn crate::application::Application) {
         self.result_open = false;
         if self.runner.is_some() {
             self.notice = "Cannot restart while an agent is running.".into();
             return;
         }
         let current_step = self.session().map(|session| session.current_step.clone());
-        match self.restart_read(
-            &crate::application::LiveApplication::new(store),
-            crate::application::Query::RestartCandidates,
-        ) {
+        match self.restart_read(application, crate::application::Query::RestartCandidates) {
             Ok(crate::application::Value::RestartCandidates(choices)) if !choices.is_empty() => {
                 self.restart_cursor = choices
                     .iter()
@@ -87,8 +88,8 @@ impl App {
             Err(error) => self.notice = format!("Restart unavailable: {error:#}"),
         }
     }
-    pub(super) fn prepare_restart(&mut self, store: &Store) {
-        self.prepare_restart_with(&crate::application::LiveApplication::new(store));
+    pub(super) fn prepare_restart(&mut self, application: &dyn crate::application::Application) {
+        self.prepare_restart_with(application);
     }
     pub(super) fn prepare_restart_with(
         &mut self,
@@ -182,9 +183,9 @@ impl App {
             }
         }
     }
-    pub(super) fn confirm_restart(&mut self, store: &Store) {
-        if self.confirm_restart_with(&crate::application::LiveApplication::new(store)) {
-            if let Err(error) = self.refresh(store) {
+    pub(super) fn confirm_restart(&mut self, application: &dyn crate::application::Application) {
+        if self.confirm_restart_with(application) {
+            if let Err(error) = self.refresh(application) {
                 self.notice.push_str(&format!(
                     " View refresh failed: {error:#}; the restart was already confirmed."
                 ));
@@ -270,19 +271,20 @@ mod tests {
             .unwrap();
         std::fs::write(root.path().join("manual.txt"), "keep this").unwrap();
         let mut app = App::new(Some(&session.id));
-        app.refresh(&store).unwrap();
-        app.open_restart(&store);
+        app.refresh(&crate::application::LiveApplication::new(&store))
+            .unwrap();
+        app.open_restart(&crate::application::LiveApplication::new(&store));
         assert_eq!(app.restart_choices.len(), 2);
         assert_eq!(app.restart_cursor, 1);
         assert_eq!(app.restart_choices[1].prior_event, checkpoint);
-        app.prepare_restart(&store);
+        app.prepare_restart(&crate::application::LiveApplication::new(&store));
         assert!(app.restart_preview.contains("run 2"));
         assert!(app.restart_preview.contains("manual.txt"));
         assert_eq!(
             std::fs::read_to_string(root.path().join("code.txt")).unwrap(),
             "second"
         );
-        app.confirm_restart(&store);
+        app.confirm_restart(&crate::application::LiveApplication::new(&store));
         assert_eq!(
             std::fs::read_to_string(root.path().join("code.txt")).unwrap(),
             "first"
