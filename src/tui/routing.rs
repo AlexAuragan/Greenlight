@@ -33,7 +33,9 @@ impl App {
             && self.view == View::Conversation
             && !self.reading_overlay()
         {
-            if let Err(error) = self.load_selected_event(store) {
+            if let Err(error) =
+                self.load_selected_event(&crate::application::LiveApplication::new(store))
+            {
                 self.raise_diagnostic(format!("Exact event unavailable: {error:#}"));
             }
         }

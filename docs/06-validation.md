@@ -1,5 +1,13 @@
 # Validation
 
+## GL-038 R5 — remaining inspection queries
+
+**999 ordinary tests pass**: 994 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. New real/fake regressions cover exact event bodies, foreign response scopes, captured session values, fork cutoffs and excluded late-parent events, exact historical call errors, missing-call refusal, current attempt/definition identity and no additional model dispatch. Scripted child-request coverage now rechecks exact Inbox attempt/question identity through the backend. Inspection reads preserve recorded history; budget views retain their captured limits without rereading raw configuration or changing engine enforcement.
+
+Existing technical/provider, partial-history, summary/dump, branch comparison, navigation and workspace-copy/import/discard regressions remain intact. Workspace reads keep their original native inspection ownership and metadata guards. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+[R6–R8 remain](69-chat-first-ui-boundary.md#remaining-gl-038-delivery): exports/Git checkpoints, whole-frontend injection including bootstrap/poll wrappers, and shared-label/import-boundary cleanup with full fake-backed acceptance. No inference or manual checks are required for this slice.
+
 ## GL-038 R4 — captured edit decisions
 
 **997 ordinary tests pass**: 992 unit and five real-CLI integrations; nineteen opt-in cases remain ignored. New real/fake regressions cover exact recorded revision/body/cutoff capture, order-independent complete selection, backend-owned preview fingerprints, stale history/selection/stamp refusal, selected-file restoration with unrelated manual drift and refusal to replay confirmation. Read-only previews do not write history. Fake controls retain captured confirmation data, expire previews without mutation, preserve partial-restore diagnostics when refresh also fails and distinguish saved Keep intent from file operations.

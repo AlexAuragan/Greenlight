@@ -1,3 +1,7 @@
+## GL-038 R5 inspection queries
+
+Remaining exact-event, technical/provider historical evidence, summary/comparison/dump/context and workspace-copy reads now delegate to the application port. Historical failure lookup binds a verified session call ID to its recorded branch; missing calls and failed reads never select another request. Technical evidence checks the captured attempt against the current recorded projection. Workspace receipt/history reduction and child/question opening checks moved out of presentation. Scoped session rechecks preserve the captured branch before opening. Native metadata/inspection guards remain authoritative; bootstrap/poll adapter construction remains R7, and presentation labels remain R8.
+
 ## GL-038 R4 edit decisions
 
 Keep and revert controls now consume the application port. Native Keep owns revision/cutoff, idle-session/write-lock, selection and live-byte checks; captured review intent still invalidates on later recorded revisions/restores. The UI stores plain review facts rather than RestorePlan. Revert confirmation rebuilds and compares the backend plan before using the existing native ownership/drift/write-journal path, preserving partial-failure reporting and no-replay/no-fork semantics. Production call sites still construct live adapters pending R7.

@@ -10,7 +10,7 @@ use std::{
     path::Path,
 };
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Event {
     pub id: i64,
     pub branch: String,
@@ -19,7 +19,7 @@ pub struct Event {
     pub timestamp: String,
     pub data: String,
 }
-#[derive(Clone, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Dump {
     #[serde(skip)]
     output_limit: usize,

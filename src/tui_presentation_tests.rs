@@ -132,7 +132,11 @@ fn generated_check_diff_is_not_promoted_to_the_workflow_final_report() {
     let history = store.history(&session).unwrap();
     let overview = result::overview(&session, &history);
     assert_eq!(overview.report.unwrap().0, "report.md");
-    let text = result::summary(&store, &session, &history);
+    let text = result::summary(
+        &crate::application::LiveApplication::new(&store),
+        &session,
+        &history,
+    );
     assert!(text.contains("Final report · report.md"));
     assert!(!text.contains("Host-generated diff"));
 }

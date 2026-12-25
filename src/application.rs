@@ -1,6 +1,6 @@
 //! In-process application port. No widgets, focus state or competing worker.
 use crate::{
-    store::{AttemptInfo, EventLocation, Session, Store},
+    store::{AttemptInfo, Session, Store},
     tui_actions::{self, Runner, WorkspaceWork},
 };
 use anyhow::{bail, Context, Result};
@@ -124,8 +124,40 @@ pub enum ArtifactChange {
     Revision { latest: i64, content: String },
     Comment { text: String },
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Query {
+    Session,
+    EventBody {
+        event: i64,
+    },
+    TechnicalEvidence {
+        attempt: Option<String>,
+    },
+    ProviderEvidence {
+        request: Option<String>,
+    },
+    BudgetStatus {
+        config: Box<crate::model_budget::Config>,
+    },
+    LatestSummary,
+    CompareBranches,
+    ConversationDump,
+    ManagerContext,
+    InboxChild {
+        job: String,
+        attempt: Option<String>,
+        question: Option<String>,
+    },
+    WorkspaceCopies,
+    WorkspaceProposal {
+        workspace: String,
+    },
+    WorkspaceStatus {
+        workspace: String,
+    },
+    WorkspaceCopyStamp {
+        workspace: String,
+    },
     RevertPreview {
         selection: Box<crate::edit_review::Selection>,
     },
@@ -192,12 +224,23 @@ pub enum Query {
     Reviewers,
     ChildConversation(ConversationTarget),
     Attempts,
-    EventLocation {
-        event: i64,
-    },
 }
 #[derive(Clone, Debug)]
 pub enum Value {
+    Session(Session),
+    EventBody(String),
+    TechnicalEvidence(Box<TechnicalEvidence>),
+    ProviderEvidence(Option<Box<ProviderEvidence>>),
+    BudgetStatus(String),
+    LatestSummary(Option<Box<crate::summarizer::SavedSummary>>),
+    CompareBranches(String),
+    ConversationDump(Box<crate::conversation_dump::Dump>),
+    ManagerContext(Box<crate::manager::Snapshot>),
+    InboxChild(Box<InboxChild>),
+    WorkspaceCopies(Box<WorkspaceCopies>),
+    WorkspaceProposal(Box<crate::child_import::Review>),
+    WorkspaceStatus(String),
+    WorkspaceCopyStamp(String),
     RevertReview(Box<RevertReview>),
     RevertCurrent,
     HumanReviewValid,
@@ -226,7 +269,6 @@ pub enum Value {
     Reviewers(Option<Reviewers>),
     ChildConversation(Box<ChildConversation>),
     Attempts(Vec<AttemptInfo>),
-    EventLocation(EventLocation),
 }
 #[derive(Clone, Debug)]
 pub struct Snapshot {
@@ -501,6 +543,62 @@ impl Application for LiveApplication<'_> {
         let revision = self.store.data_revision()?;
         let session = self.resolve(target)?;
         let value = match query {
+            Query::Session => Value::Session(session.clone()),
+            Query::EventBody { event } => Value::EventBody(self.store.event_body(&session, event)?),
+            Query::TechnicalEvidence { attempt } => Value::TechnicalEvidence(Box::new(
+                self.technical_evidence(&session, attempt.as_deref())?,
+            )),
+            Query::ProviderEvidence { request } => Value::ProviderEvidence(
+                self.provider_evidence(&session, request.as_deref())?
+                    .map(Box::new),
+            ),
+            Query::BudgetStatus { config } => {
+                config.session.validate()?;
+                Value::BudgetStatus(self.store.model_budget_status(&session, &config)?)
+            }
+            Query::LatestSummary => {
+                Value::LatestSummary(self.store.latest_summary(&session)?.map(Box::new))
+            }
+            Query::CompareBranches => {
+                Value::CompareBranches(self.compare_recorded_branches(&session)?)
+            }
+            Query::ConversationDump => {
+                Value::ConversationDump(Box::new(crate::conversation_dump::Dump::load(
+                    self.store,
+                    &session.id,
+                    Some(&session.active_branch),
+                    false,
+                )?))
+            }
+            Query::ManagerContext => Value::ManagerContext(Box::new(crate::manager::capture(
+                self.inspection_root()?,
+                self.store,
+                &session.id,
+                "preview",
+                &[],
+            )?)),
+            Query::InboxChild {
+                job,
+                attempt,
+                question,
+            } => Value::InboxChild(Box::new(self.inbox_child(
+                &session,
+                &job,
+                attempt.as_deref(),
+                question.as_deref(),
+            )?)),
+            Query::WorkspaceCopies => {
+                Value::WorkspaceCopies(Box::new(self.workspace_copies(&session)?))
+            }
+            Query::WorkspaceProposal { workspace } => Value::WorkspaceProposal(Box::new(
+                crate::child_import::review(self.store, &session, &workspace)?,
+            )),
+            Query::WorkspaceStatus { workspace } => Value::WorkspaceStatus(
+                crate::child_import::status(self.store, &session, &workspace)?,
+            ),
+            Query::WorkspaceCopyStamp { workspace } => Value::WorkspaceCopyStamp(
+                crate::child_workspace::copy_stamp(self.store, &session, &workspace)?,
+            ),
             Query::RevertPreview { selection } => {
                 Value::RevertReview(Box::new(self.prepare_edit_revert(&session, *selection)?))
             }
@@ -648,9 +746,6 @@ impl Application for LiveApplication<'_> {
                 self.read_child_conversation(&session, &request)?,
             )),
             Query::Attempts => Value::Attempts(self.store.attempts(&session)?),
-            Query::EventLocation { event } => {
-                Value::EventLocation(self.store.event_location(&session, event)?)
-            }
         };
         Ok(Snapshot {
             target: target.clone(),
@@ -932,3 +1027,7 @@ pub use restart::{RestartDelivery, RestartReview};
 #[path = "application_edits.rs"]
 mod edits;
 pub use edits::RevertReview;
+
+#[path = "application_inspections.rs"]
+mod inspections;
+pub use inspections::*;

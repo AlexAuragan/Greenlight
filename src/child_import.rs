@@ -147,16 +147,19 @@ fn completed(store: &Store, s: &Session, id: &str) -> Result<BTreeSet<String>> {
         .collect())
 }
 
+#[derive(Clone, Debug)]
 pub struct ReviewPeer {
     pub child: String,
     pub workspace: String,
 }
+#[derive(Clone, Debug)]
 pub struct ReviewFile {
     pub path: String,
     pub diff: String,
     pub peers: Vec<ReviewPeer>,
     pub imported: bool,
 }
+#[derive(Clone, Debug)]
 pub struct Review {
     pub child: String,
     pub head: String,

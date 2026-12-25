@@ -286,12 +286,15 @@ impl App {
         let Some(session) = self.session().cloned() else {
             return;
         };
-        match crate::conversation_dump::Dump::load(
-            store,
-            &session.id,
-            Some(&session.active_branch),
-            false,
-        ) {
+        match Self::read_inspection(
+            &crate::application::LiveApplication::new(store),
+            &session,
+            crate::application::Query::ConversationDump,
+        )
+        .and_then(|value| match value {
+            crate::application::Value::ConversationDump(dump) => Ok(*dump),
+            _ => bail!("Unexpected conversation snapshot"),
+        }) {
             Ok(mut dump) => {
                 if let Some(live) = self
                     .runner
@@ -552,7 +555,15 @@ impl App {
             return;
         }
         let workspace = self.workspace.as_ref();
-        let ownership = match store.execution_state(&session.id) {
+        let ownership = match Self::read_inspection(
+            &crate::application::LiveApplication::new(store),
+            &session,
+            crate::application::Query::ExecutionState,
+        )
+        .and_then(|value| match value {
+            crate::application::Value::ExecutionState(state) => Ok(state),
+            _ => bail!("Unexpected execution snapshot"),
+        }) {
             Ok(crate::session_execution::ExecutionState::Live) => {
                 if self
                     .runner
@@ -604,19 +615,20 @@ impl App {
             Page::Technical => {
                 let mut text=format!("Technical details · selected session / active branch\n\nSession: {}\nBranch: {}\nState: {}\nStep: {}\nExecution: {ownership}\nState directory: {}\n\nConfigured model (current project configuration): {}\n",session.id,session.active_branch,session.status,session.current_step,self.details.state_directory.as_ref().map(|path|path.display().to_string()).unwrap_or_else(||"Unavailable".into()),self.details.configured_model.as_deref().unwrap_or("Unavailable"));
                 text.push_str(&format!("\nSandbox capabilities\n{}\n", self.details.sandbox_capabilities.as_deref().unwrap_or("Unavailable")));
-                let history = store.history(&session);
-                let call = self.details.report.as_ref().and_then(|r| r.calls.iter().rev().find(|c| c.created_event.is_some_and(|id| history.as_ref().is_ok_and(|h|h.iter().any(|e|e.0==id))) && c.step == session.current_step && c.purpose != "manager" && workspace.is_some_and(|w|w.attempt.as_ref().is_some_and(|a|Some(&a.id)==c.attempt.as_ref()))));
+                let evidence = Self::read_inspection(&crate::application::LiveApplication::new(store), &session, crate::application::Query::TechnicalEvidence { attempt: workspace.and_then(|workspace| workspace.attempt.as_ref().map(|attempt| attempt.id.clone())) }).and_then(|value| match value { crate::application::Value::TechnicalEvidence(evidence) => Ok(evidence), _ => bail!("Unexpected technical evidence") });
+                let call = evidence.as_ref().ok().and_then(|evidence| evidence.call.as_ref());
                 if let Some(c) = call { text.push_str(&format!("Latest request in recorded attempt: {}\nRequested model: {}\nReturned model: {}\n",c.id,c.model,c.response_model.as_deref().unwrap_or("Not recorded"))); }
                 else { text.push_str("Requested model for recorded attempt: Not recorded\nReturned model for recorded attempt: Not recorded\n"); }
                 if let Some(w) = workspace {
                     text.push_str(&format!("\nRecorded context\n{}\nRoadmap · latest states (loops may revisit)\n{}\n", w.context(), w.stepper(&session.current_step, usize::MAX)));
-                    if let Some(a) = &w.attempt {
-                        match history.as_ref().ok().and_then(|h|h.iter().find(|e|e.0==a.definition_event && e.2=="step.definition")) {
-                            Some((id,_,_,raw))=>text.push_str(&format!("\nExact recorded definition · event #{id}\n{raw}\n")),
+                    if w.attempt.is_some() {
+                        match evidence.as_ref().ok().and_then(|evidence| evidence.definition.as_ref()) {
+                            Some((id,raw)) => text.push_str(&format!("\nExact recorded definition · event #{id}\n{raw}\n")),
                             None => text.push_str("Exact recorded definition: Unavailable\n"),
                         }
                     } else { text.push_str("Attempt ID and exact definition: Not recorded\n"); }
                 }
+                if let Err(error) = &evidence { text.push_str(&format!("\nRecorded technical evidence unavailable: {error:#}\n")); }
                 if let Some(error) = &self.workspace_error { text.push_str(&format!("\n{error}\n")); }
                 text
             }
@@ -633,37 +645,36 @@ impl App {
             },
         };
         if matches!(page, Page::Provider | Page::Request) {
-            let mut scope = session.clone();
-            if page == Page::Request {
-                if let Some(call) = self.details.selected_call() {
-                    scope.active_branch = call.branch.clone();
-                }
-            }
-            if let Ok(history) = store.history(&scope) {
-                let evidence = history
-                    .iter()
-                    .rev()
-                    .filter(|event| event.2 == "provider.failure")
-                    .filter_map(|event| serde_json::from_str::<serde_json::Value>(&event.3).ok())
-                    .find(|value| {
-                        page == Page::Provider
-                            || self.details.selected.as_deref() == value["call_id"].as_str()
-                    });
-                if let Some(value) = evidence {
+            let request = (page == Page::Request)
+                .then(|| self.details.selected.clone())
+                .flatten();
+            let evidence = if page == Page::Request && request.is_none() {
+                Err(anyhow::anyhow!(
+                    "Selected request unavailable; no historical evidence substituted"
+                ))
+            } else {
+                Self::read_inspection(
+                    &crate::application::LiveApplication::new(store),
+                    &session,
+                    crate::application::Query::ProviderEvidence { request },
+                )
+            };
+            match evidence {
+                Ok(crate::application::Value::ProviderEvidence(Some(evidence))) => {
                     text.push_str(&format!(
-                        "\n\nRecorded API error · request {}\n",
-                        value["call_id"].as_str().unwrap_or("unknown")
+                        "\n\nRecorded API error · request {}\n{}\n",
+                        evidence.call, evidence.failure
                     ));
-                    if let Ok(failure) = serde_json::from_value::<crate::provider_failure::Failure>(
-                        value["failure"].clone(),
-                    ) {
-                        text.push_str(&format!("{failure}\n"));
-                        if let Some(diagnostic) = failure.diagnostic {
-                            text.push_str(&diagnostic.text());
-                        } else {
-                            text.push_str("No original provider response text was recorded; older discarded bodies cannot be backfilled.");
-                        }
+                    if let Some(diagnostic) = &evidence.failure.diagnostic {
+                        text.push_str(&diagnostic.text());
+                    } else {
+                        text.push_str("No original provider response text was recorded; older discarded bodies cannot be backfilled.");
                     }
+                }
+                Ok(crate::application::Value::ProviderEvidence(None)) => {}
+                Ok(_) => text.push_str("\nRecorded API evidence unavailable: unexpected response"),
+                Err(error) => {
+                    text.push_str(&format!("\nRecorded API evidence unavailable: {error:#}"))
                 }
             }
         }
@@ -671,9 +682,18 @@ impl App {
             if let Some(config) = &self.details.budget_config {
                 text.push_str(&format!(
                     "\n\n{}\n",
-                    store
-                        .model_budget_status(&session, config)
-                        .unwrap_or_else(|e| format!("Model budgets unavailable: {e:#}"))
+                    Self::read_inspection(
+                        &crate::application::LiveApplication::new(store),
+                        &session,
+                        crate::application::Query::BudgetStatus {
+                            config: Box::new(config.clone())
+                        }
+                    )
+                    .and_then(|value| match value {
+                        crate::application::Value::BudgetStatus(status) => Ok(status),
+                        _ => bail!("Unexpected budget response"),
+                    })
+                    .unwrap_or_else(|e| format!("Model budgets unavailable: {e:#}"))
                 ));
             }
             if page == Page::Technical {

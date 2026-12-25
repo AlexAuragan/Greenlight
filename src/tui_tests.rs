@@ -600,7 +600,8 @@ fn oversized_history_is_labelled_and_only_selected_exact_body_is_materialized() 
     app.event_index = app.events.iter().position(|e| e.id == id).unwrap();
     assert!(app.event().unwrap().data.contains("Preview only"));
     assert!(app.export_snapshot().is_err());
-    app.load_selected_event(&store).unwrap();
+    app.load_selected_event(&crate::application::LiveApplication::new(&store))
+        .unwrap();
     assert_eq!(app.event().unwrap().data, "evidence".repeat(200));
     app.refresh(&store).unwrap();
     assert_eq!(app.event().unwrap().data, "evidence".repeat(200));
@@ -660,4 +661,72 @@ fn profile_large_history_refresh_and_diff() {
     let diff = crate::changes::unified("fixture.txt", Some(&old), &new);
     assert!(diff.contains("+updated line"));
     eprintln!("GL-005 profile (debug): cold={cold:?}, mean idle={idle:?}, artifact reads on 100 idle refreshes=0, 10k-line one-edit diff={:?}",start.elapsed());
+}
+
+#[test]
+fn fixture_inspection_reads_keep_exact_event_and_reject_replacement_session_scopes() {
+    use crate::application::{fixture::FakeApplication, Query, Snapshot, Target, Value};
+    let session = Session {
+        id: "session".into(),
+        active_branch: "branch".into(),
+        workflow: "demo".into(),
+        goal: "Goal".into(),
+        current_step: "work".into(),
+        status: "ready".into(),
+    };
+    let target = Target::from(&session);
+    let fake = FakeApplication::default();
+    let mut app = App::new(Some(&session.id));
+    app.sessions = vec![session.clone()];
+    app.partial_history = true;
+    app.events = vec![EventRow {
+        id: 42,
+        step: "work".into(),
+        kind: "tool.output".into(),
+        data: "Preview only".into(),
+    }
+    .into()];
+    fake.responses.borrow_mut().push_back(Ok(Snapshot {
+        target: target.clone(),
+        revision: (0, 1),
+        value: Value::EventBody("Exact recorded output".into()),
+    }));
+    app.load_selected_event(&fake).unwrap();
+    assert_eq!(app.event().unwrap().data, "Exact recorded output");
+    app.load_selected_event(&fake).unwrap();
+    assert_eq!(fake.queries.borrow().len(), 1);
+    assert!(
+        matches!(&fake.queries.borrow()[0], (scope, Query::EventBody { event: 42 }) if scope == &target)
+    );
+    app.exact_event = None;
+    let mut foreign = target.clone();
+    foreign.branch = "other-branch".into();
+    fake.responses.borrow_mut().push_back(Ok(Snapshot {
+        target: foreign,
+        revision: (0, 1),
+        value: Value::EventBody("Wrong evidence".into()),
+    }));
+    assert!(app.load_selected_event(&fake).is_err());
+    assert!(app.exact_event.is_none());
+    assert_eq!(app.event().unwrap().data, "Preview only");
+    fake.responses.borrow_mut().push_back(Ok(Snapshot {
+        target: target.clone(),
+        revision: (0, 1),
+        value: Value::Session(Session {
+            active_branch: "replacement".into(),
+            ..session.clone()
+        }),
+    }));
+    assert!(App::read_session(&fake, &target).is_err());
+    assert_eq!(app.requested_session.as_deref(), Some("session"));
+    fake.responses.borrow_mut().push_back(Ok(Snapshot {
+        target: target.clone(),
+        revision: (0, 1),
+        value: Value::Session(session),
+    }));
+    assert_eq!(
+        App::read_session(&fake, &target).unwrap().active_branch,
+        "branch"
+    );
+    assert!(fake.commands.borrow().is_empty());
 }

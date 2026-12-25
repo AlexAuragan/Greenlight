@@ -298,7 +298,10 @@ impl App {
             .session()
             .filter(|_| matches!(self.compose.mode, Mode::Command))
         {
-            match store.session(&selected.id) {
+            match Self::read_session(
+                &crate::application::LiveApplication::new(store),
+                &crate::application::Target::from(selected),
+            ) {
                 Ok(current) if current.active_branch == selected.active_branch => {}
                 Ok(_) => {
                     self.notice = "Target changed. Review the session/branch/step before sending; draft retained.".into();

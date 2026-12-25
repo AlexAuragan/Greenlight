@@ -287,7 +287,13 @@ impl App {
         if !self.inbox.rows.iter().any(|item| item.id == row.id) {
             bail!("Request expired or changed; choose another entry");
         }
-        let session = store.session(&row.session)?;
+        let session = Self::read_session(
+            &crate::application::LiveApplication::new(store),
+            &crate::application::Target {
+                session: row.session.clone(),
+                branch: row.branch.clone(),
+            },
+        )?;
         if session.active_branch != row.branch {
             bail!("Request branch changed; refresh Inbox");
         }
@@ -305,48 +311,40 @@ impl App {
                 attempt,
                 question,
             } => {
-                let snapshot = crate::tui::reviewers::read(
+                let crate::application::Value::InboxChild(opened) = Self::read_inspection(
                     &crate::application::LiveApplication::new(store),
                     &session,
+                    crate::application::Query::InboxChild {
+                        job: child,
+                        attempt,
+                        question: Some(question),
+                    },
                 )?
-                .context("No current child group")?;
-                let index = snapshot
-                    .jobs()
-                    .iter()
-                    .enumerate()
-                    .find(|(i, j)| {
-                        snapshot.current
-                            && snapshot.checkpoint.attempt == attempt
-                            && j.id == child
-                            && snapshot.states[*i] == "Waiting for your reply"
-                            && j.agent
-                                .as_ref()
-                                .and_then(|a| a.question.as_ref())
-                                .is_some_and(|q| q.id == question)
-                    })
-                    .map(|(i, _)| i)
-                    .context("Question changed or answered")?;
-                self.details.reviewers = Some(snapshot);
-                self.details.reviewer_index = index;
+                else {
+                    bail!("Unexpected Inbox child response");
+                };
+                self.details.reviewers = Some(opened.snapshot);
+                self.details.reviewer_index = opened.index;
                 self.location.chat_return =
                     Some((location::Tab::Inbox, Some(details::Page::Inbox), None));
                 return self.activate(shell::Action::ReplyChild, root, store);
             }
             Target::Child { child, attempt } => {
+                let crate::application::Value::InboxChild(opened) = Self::read_inspection(
+                    &crate::application::LiveApplication::new(store),
+                    &session,
+                    crate::application::Query::InboxChild {
+                        job: child,
+                        attempt,
+                        question: None,
+                    },
+                )?
+                else {
+                    bail!("Unexpected Inbox child response");
+                };
                 self.open_run_details(details::Page::Reviewers, store);
-                let snapshot = self
-                    .details
-                    .reviewers
-                    .as_ref()
-                    .context("Child group unavailable")?;
-                if !snapshot.current || snapshot.checkpoint.attempt != attempt {
-                    bail!("Child attempt changed");
-                }
-                self.details.reviewer_index = snapshot
-                    .jobs()
-                    .iter()
-                    .position(|j| j.id == child)
-                    .context("Child unavailable")?;
+                self.details.reviewers = Some(opened.snapshot);
+                self.details.reviewer_index = opened.index;
                 self.location.chat_return =
                     Some((location::Tab::Inbox, Some(details::Page::Inbox), None));
                 return self.activate(shell::Action::OpenReviewer, root, store);

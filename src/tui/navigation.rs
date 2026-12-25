@@ -106,12 +106,15 @@ impl App {
         self.restore_reading();
     }
     pub(super) fn open_candidate(&mut self, store: &Store) -> Result<()> {
-        let Some(id) = self.navigation.candidate().map(|s| s.id.clone()) else {
+        let Some(candidate) = self.navigation.candidate().cloned() else {
             self.notice = "No available session selected. Choose a row or clear the search.".into();
             return Ok(());
         };
         // Recheck identity before changing any workspace, even after a stale list click.
-        if let Err(error) = store.session(&id) {
+        if let Err(error) = Self::read_session(
+            &crate::application::LiveApplication::new(store),
+            &crate::application::Target::from(&candidate),
+        ) {
             self.notice = format!("Selected session unavailable; workspace unchanged: {error:#}");
             self.refresh(store)?;
             return Ok(());
@@ -120,7 +123,7 @@ impl App {
         self.searching = false;
         self.shell.actions_focus = false;
         self.navigation.before = None;
-        self.requested_session = Some(id);
+        self.requested_session = Some(candidate.id);
         self.focus = self.main_focus();
         self.refresh(store)?;
         self.notice = if self.navigation.load_error.is_some() {

@@ -24,11 +24,11 @@ fn application_adapter_queries_are_scoped_read_only_and_keep_storage_errors() {
     };
     assert_eq!(attempts[0].id, attempt);
     let (_, value) = backend
-        .query(&target, Query::EventLocation { event })
+        .query(&target, Query::EventBody { event })
         .unwrap()
         .unpack(&target)
         .unwrap();
-    assert!(matches!(value, Value::EventLocation(location) if location.branch == target.branch));
+    assert!(matches!(value, Value::EventBody(body) if body == "evidence"));
     let Value::Usage(report) = backend.query(&target, Query::Usage).unwrap().value else {
         panic!("usage snapshot")
     };
@@ -43,7 +43,7 @@ fn application_adapter_queries_are_scoped_read_only_and_keep_storage_errors() {
     assert!(backend
         .query(
             &target,
-            Query::EventLocation {
+            Query::EventBody {
                 event: foreign_event
             }
         )
@@ -198,6 +198,41 @@ async fn application_reads_child_requests_keep_question_identity_and_filter_reco
     else {
         panic!("inspector")
     };
+    let Value::InboxChild(opened) = backend
+        .query(
+            &scope,
+            Query::InboxChild {
+                job: target.job.clone(),
+                attempt: target.attempt.clone(),
+                question: target.question.as_ref().map(|question| question.id.clone()),
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("Inbox child snapshot");
+    };
+    assert_eq!(opened.snapshot.jobs()[opened.index].id, target.job);
+    assert!(backend
+        .query(
+            &scope,
+            Query::InboxChild {
+                job: target.job.clone(),
+                attempt: Some("foreign-attempt".into()),
+                question: None
+            }
+        )
+        .is_err());
+    assert!(backend
+        .query(
+            &scope,
+            Query::InboxChild {
+                job: target.job.clone(),
+                attempt: target.attempt.clone(),
+                question: Some("missing-question".into())
+            }
+        )
+        .is_err());
     let capture = inspector.capture();
     let Value::ReviewerTranscript(frozen) = backend
         .query(
@@ -1409,4 +1444,222 @@ fn application_edit_decisions_freeze_revisions_and_rebuild_only_the_reviewed_rev
         })
         .is_err());
     assert_eq!(store.history(&session).unwrap(), before);
+}
+
+#[test]
+fn application_remaining_inspections_preserve_fork_scope_and_exact_historical_requests() {
+    use crate::{
+        provider_failure::{Failure, Kind},
+        usage::{Call, ModelMetadata},
+    };
+    let root = tempfile::tempdir().unwrap();
+    crate::project::init(root.path()).unwrap();
+    let store = Store::open(root.path()).unwrap();
+    let mut session = store.create("fix-bug", "Goal", "investigate").unwrap();
+    let first_attempt = store
+        .begin_attempt(
+            &session,
+            "investigate",
+            "id: investigate\nprompt: First recorded definition\n",
+            "fixture",
+        )
+        .unwrap();
+    let mut first = Call::new(
+        &session,
+        "investigate",
+        "coding",
+        "first-model",
+        "fixture",
+        ModelMetadata::default(),
+        &[],
+    );
+    first.attempt = Some(first_attempt.clone());
+    store.begin_model_call(&session, &mut first).unwrap();
+    first.status = "request-failed".into();
+    store.finish_model_call(&session, &first).unwrap();
+    let first_error = store
+        .event(
+            &session,
+            Some("investigate"),
+            "provider.failure",
+            &serde_json::json!({"call_id":first.id,"failure":Failure::local(Kind::RateLimit)})
+                .to_string(),
+        )
+        .unwrap();
+    let old_target = Target::from(&session);
+    let parent = session.clone();
+    store
+        .fork(&mut session, first_error, "investigate")
+        .unwrap();
+    let excluded = store
+        .event(&parent, None, "user.message", "late parent evidence")
+        .unwrap();
+    let attempt = store
+        .begin_attempt(
+            &session,
+            "investigate",
+            "id: investigate\nprompt: Second recorded definition\n",
+            "fixture",
+        )
+        .unwrap();
+    let mut current = Call::new(
+        &session,
+        "investigate",
+        "coding",
+        "second-model",
+        "fixture",
+        ModelMetadata::default(),
+        &[],
+    );
+    current.attempt = Some(attempt.clone());
+    store.begin_model_call(&session, &mut current).unwrap();
+    current.status = "request-failed".into();
+    store.finish_model_call(&session, &current).unwrap();
+    store
+        .event(
+            &session,
+            Some("investigate"),
+            "provider.failure",
+            &serde_json::json!({"call_id":current.id,"failure":Failure::local(Kind::Billing)})
+                .to_string(),
+        )
+        .unwrap();
+    session.status = "blocked".into();
+    store.save(&session).unwrap();
+    let target = Target::from(&session);
+    let backend = LiveApplication::new(&store);
+    let before = store.history(&session).unwrap();
+    assert!(backend.query(&old_target, Query::Session).is_err());
+    assert!(backend
+        .query(&target, Query::EventBody { event: excluded })
+        .is_err());
+    assert!(
+        matches!(backend.query(&target, Query::EventBody { event: first_error }).unwrap().value, Value::EventBody(body) if body.contains(&first.id))
+    );
+    let Value::ProviderEvidence(Some(historical)) = backend
+        .query(
+            &target,
+            Query::ProviderEvidence {
+                request: Some(first.id.clone()),
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("historical provider error");
+    };
+    assert_eq!(historical.call, first.id);
+    assert_eq!(historical.failure.kind, Kind::RateLimit);
+    let Value::ProviderEvidence(Some(latest)) = backend
+        .query(&target, Query::ProviderEvidence { request: None })
+        .unwrap()
+        .value
+    else {
+        panic!("current provider error");
+    };
+    assert_eq!(latest.call, current.id);
+    assert_eq!(latest.failure.kind, Kind::Billing);
+    assert!(backend
+        .query(
+            &target,
+            Query::ProviderEvidence {
+                request: Some("missing-call".into())
+            }
+        )
+        .is_err());
+    assert!(backend
+        .query(
+            &target,
+            Query::TechnicalEvidence {
+                attempt: Some(first_attempt)
+            }
+        )
+        .is_err());
+    let Value::TechnicalEvidence(evidence) = backend
+        .query(
+            &target,
+            Query::TechnicalEvidence {
+                attempt: Some(attempt),
+            },
+        )
+        .unwrap()
+        .value
+    else {
+        panic!("technical evidence");
+    };
+    assert_eq!(evidence.call.as_ref().unwrap().id, current.id);
+    assert!(evidence
+        .definition
+        .as_ref()
+        .unwrap()
+        .1
+        .contains("Second recorded definition"));
+    assert!(matches!(
+        backend.query(&target, Query::LatestSummary).unwrap().value,
+        Value::LatestSummary(None)
+    ));
+    assert!(
+        matches!(backend.query(&target, Query::ConversationDump).unwrap().value, Value::ConversationDump(dump) if dump.session.active_branch == session.active_branch && !dump.events.iter().any(|e| e.id == excluded))
+    );
+    assert!(
+        matches!(backend.query(&target, Query::WorkspaceCopies).unwrap().value, Value::WorkspaceCopies(copies) if copies.rows.is_empty())
+    );
+    assert!(matches!(
+        backend
+            .query(&target, Query::CompareBranches)
+            .unwrap()
+            .value,
+        Value::CompareBranches(_)
+    ));
+    assert!(matches!(
+        backend
+            .query(
+                &target,
+                Query::BudgetStatus {
+                    config: Box::default()
+                }
+            )
+            .unwrap()
+            .value,
+        Value::BudgetStatus(_)
+    ));
+    assert!(matches!(
+        backend.query(&target, Query::ManagerContext).unwrap().value,
+        Value::ManagerContext(_)
+    ));
+    let foreign = store.create("fix-bug", "Other", "investigate").unwrap();
+    assert!(backend
+        .query(
+            &Target::from(&foreign),
+            Query::ProviderEvidence {
+                request: Some(first.id)
+            }
+        )
+        .is_err());
+    assert_eq!(store.history(&session).unwrap(), before);
+    assert_eq!(
+        store
+            .usage_report(&session, crate::usage::Scope::Session)
+            .unwrap()
+            .calls
+            .len(),
+        2
+    );
+    std::fs::write(
+        root.path().join(".greenlight/config.yaml"),
+        "provider: [do-not-display-this-config-secret",
+    )
+    .unwrap();
+    assert!(matches!(
+        backend
+            .query(
+                &target,
+                Query::BudgetStatus {
+                    config: Box::default()
+                }
+            )
+            .unwrap()
+            .value,
+        Value::BudgetStatus(_)
+    ));
 }

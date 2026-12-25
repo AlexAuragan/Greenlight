@@ -4,17 +4,7 @@ use super::*;
 use ratatui::layout::Rect;
 use std::collections::BTreeSet;
 
-pub(super) struct Row {
-    pub id: String,
-    pub child: String,
-    pub step: String,
-    pub created: String,
-    pub bound: bool,
-    pub unavailable: Option<String>,
-    pub discarded: bool,
-    pub bind: bool,
-    pub continuation: Option<String>,
-}
+pub(super) type Row = crate::application::WorkspaceCopy;
 #[derive(Clone)]
 pub(super) struct PrepareTarget {
     pub child: String,
@@ -173,130 +163,23 @@ impl App {
             revision,
             ..Default::default()
         };
-        let snapshot =
-            crate::tui::reviewers::read(&crate::application::LiveApplication::new(store), &s)?;
-        if self.child_workspaces.prepare.as_ref().is_some_and(|t| {
-            snapshot
-                .as_ref()
-                .is_none_or(|snapshot| snapshot.checkpoint.id != t.checkpoint)
-        }) {
+        let crate::application::Value::WorkspaceCopies(copies) = Self::read_inspection(
+            &crate::application::LiveApplication::new(store),
+            &s,
+            crate::application::Query::WorkspaceCopies,
+        )?
+        else {
+            bail!("Unexpected workspace copies response");
+        };
+        if self
+            .child_workspaces
+            .prepare
+            .as_ref()
+            .is_some_and(|target| copies.checkpoint.as_ref() != Some(&target.checkpoint))
+        {
             self.child_workspaces.prepare = None;
         }
-        let history = store.history(&s)?;
-        let mut seen = BTreeSet::new();
-        for event in history
-            .iter()
-            .rev()
-            .filter(|e| e.2 == "parallel.child-workspace-prepared")
-        {
-            let value: serde_json::Value = serde_json::from_str(&event.3)?;
-            let Some(id) = value["id"].as_str() else {
-                continue;
-            };
-            if !seen.insert(id.to_owned()) {
-                continue;
-            }
-            use crate::application::{Application, LiveApplication, Query, Target, Value};
-            let scope = Target::from(&s);
-            let (_, model) = LiveApplication::new(store)
-                .query(&scope, Query::EventLocation { event: event.0 })?
-                .unpack(&scope)?;
-            let Value::EventLocation(location) = model else {
-                bail!("Unexpected application event snapshot");
-            };
-            if location.branch != s.active_branch {
-                continue;
-            }
-            let timestamp = location.timestamp;
-            let ordinal = history
-                .iter()
-                .filter(|prior| {
-                    prior.0 <= event.0 && prior.2 == "parallel.child-workspace-prepared"
-                })
-                .filter_map(|prior| serde_json::from_str::<serde_json::Value>(&prior.3).ok())
-                .filter(|prior| {
-                    prior["child"] == value["child"] && prior["attempt"] == value["attempt"]
-                })
-                .count();
-            let created = format!(
-                "copy {ordinal} · {}Z",
-                timestamp.get(5..19).unwrap_or(&timestamp)
-            );
-            let discarded = history.iter().any(|e| {
-                e.2 == "parallel.child-workspace-discarded"
-                    && serde_json::from_str::<serde_json::Value>(&e.3)
-                        .ok()
-                        .is_some_and(|v| v["id"] == id)
-            });
-            let accounted = history.iter().any(|e| {
-                e.2 == "file.write-origin"
-                    && serde_json::from_str::<serde_json::Value>(&e.3)
-                        .ok()
-                        .is_some_and(|v| v["origin"]["workspace"] == id)
-            });
-            if discarded && !accounted {
-                continue;
-            }
-            let receipt = match crate::child_workspace::load(store, &s, id) {
-                Ok(receipt) => receipt,
-                Err(error) => {
-                    self.child_workspaces.rows.push(Row {
-                        id: id.into(),
-                        child: value["child"].as_str().unwrap_or("Unknown child").into(),
-                        step: event.1.clone(),
-                        created,
-                        bound: false,
-                        bind: false,
-                        continuation: None,
-                        discarded,
-                        unavailable: (!discarded).then(|| format!("{error:#}")),
-                    });
-                    continue;
-                }
-            };
-            let bound = history.iter().any(|e| {
-                e.2 == "parallel.child-workspace-bound"
-                    && serde_json::from_str::<serde_json::Value>(&e.3)
-                        .ok()
-                        .is_some_and(|v| v["workspace"] == id)
-            });
-            let current = snapshot.as_ref().and_then(|snapshot| {
-                snapshot
-                    .jobs()
-                    .iter()
-                    .position(|job| job.id == receipt.child)
-                    .map(|index| (snapshot, index))
-            });
-            let bind = current.is_some_and(|(snap, index)| {
-                snap.can_continue(index)
-                    && snap.checkpoint.id == receipt.checkpoint
-                    && snap.jobs()[index]
-                        .agent
-                        .as_ref()
-                        .is_some_and(|state| state.writer && state.workspace.is_none())
-            });
-            let continuation = current
-                .filter(|(snap, index)| {
-                    snap.can_continue(*index)
-                        && snap.jobs()[*index]
-                            .agent
-                            .as_ref()
-                            .and_then(|state| state.workspace.as_ref())
-                            .is_some_and(|bound| bound == id)
-                })
-                .map(|(snap, _)| snap.checkpoint.id.clone());
-            self.child_workspaces.rows.push(Row {
-                id: id.into(),
-                child: receipt.child,
-                step: receipt.step,
-                created,
-                bound,
-                unavailable: None,
-                discarded: false,
-                bind,
-                continuation,
-            });
-        }
+        self.child_workspaces.rows = copies.rows;
         if let Some(id) = preferred {
             self.child_workspaces.index = self
                 .child_workspaces
@@ -428,7 +311,16 @@ impl App {
                         .row()
                         .context("No workspace selected")?;
                     if row.discarded {
-                        self.details.text = crate::child_import::status(store, &s, &row.id)?;
+                        self.details.text = match Self::read_inspection(
+                            &crate::application::LiveApplication::new(store),
+                            &s,
+                            crate::application::Query::WorkspaceStatus {
+                                workspace: row.id.clone(),
+                            },
+                        )? {
+                            crate::application::Value::WorkspaceStatus(status) => status,
+                            _ => bail!("Unexpected workspace status response"),
+                        };
                         self.child_workspaces.reader = Some(Reader::Status);
                         return Ok(());
                     }
@@ -436,7 +328,17 @@ impl App {
                         self.child_workspaces.error = Some(format!("Copy unavailable: {error}\nImport status remains available. No mutation is enabled for untrusted metadata."));
                         return Ok(());
                     }
-                    match crate::child_import::review(store, &s, &row.id) {
+                    match Self::read_inspection(
+                        &crate::application::LiveApplication::new(store),
+                        &s,
+                        crate::application::Query::WorkspaceProposal {
+                            workspace: row.id.clone(),
+                        },
+                    )
+                    .and_then(|value| match value {
+                        crate::application::Value::WorkspaceProposal(review) => Ok(*review),
+                        _ => bail!("Unexpected workspace proposal response"),
+                    }) {
                         Ok(review) => {
                             self.child_workspaces.review = Some(review);
                             self.child_workspaces.file = 0;
@@ -473,7 +375,16 @@ impl App {
                     .child_workspaces
                     .row()
                     .context("No workspace selected")?;
-                self.details.text = crate::child_import::status(store, &s, &row.id)?;
+                self.details.text = match Self::read_inspection(
+                    &crate::application::LiveApplication::new(store),
+                    &s,
+                    crate::application::Query::WorkspaceStatus {
+                        workspace: row.id.clone(),
+                    },
+                )? {
+                    crate::application::Value::WorkspaceStatus(status) => status,
+                    _ => bail!("Unexpected workspace status response"),
+                };
                 self.child_workspaces.reader = Some(Reader::Status);
                 self.detail_scroll = 0;
             }
@@ -586,7 +497,17 @@ impl App {
                             .child_workspaces
                             .row()
                             .context("No workspace selected")?;
-                        let stamp = crate::child_workspace::copy_stamp(store, &s, &row.id)?;
+                        let crate::application::Value::WorkspaceCopyStamp(stamp) =
+                            Self::read_inspection(
+                                &crate::application::LiveApplication::new(store),
+                                &s,
+                                crate::application::Query::WorkspaceCopyStamp {
+                                    workspace: row.id.clone(),
+                                },
+                            )?
+                        else {
+                            bail!("Unexpected workspace-copy stamp response");
+                        };
                         (tui_actions::WorkspaceWork::Discard {workspace:row.id.clone(),stamp},format!("Discard the private copy for {}?\n\nThis removes its private files, including manual edits. Imported live files and recorded history remain. A changed copy or active worker refuses discard.",row.child),false)
                     }
                     _ => unreachable!(),

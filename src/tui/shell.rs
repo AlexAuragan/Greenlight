@@ -972,7 +972,9 @@ impl App {
             && !self.reading_overlay()
             && matches!(action, Open | Copy | Editor)
         {
-            if let Err(error) = self.load_selected_event(store) {
+            if let Err(error) =
+                self.load_selected_event(&crate::application::LiveApplication::new(store))
+            {
                 self.raise_diagnostic(format!("Exact event unavailable: {error:#}"));
                 return Ok(false);
             }
@@ -1619,10 +1621,15 @@ impl App {
             }
             LatestSummary => {
                 let session = self.session().context("Select a session")?;
-                let summary = store.latest_summary(session)?.context(
-                    "No recorded summary on this branch. Use Generate summary to request one.",
-                )?;
-                self.context_detail = Some(summary.display());
+                let crate::application::Value::LatestSummary(summary) = Self::read_inspection(
+                    &crate::application::LiveApplication::new(store),
+                    session,
+                    crate::application::Query::LatestSummary,
+                )?
+                else {
+                    bail!("Unexpected summary response");
+                };
+                self.context_detail = Some(summary.context("No recorded summary on this branch. Use Generate summary to request one.")?.display());
                 self.detail_scroll = 0;
             }
             AskManager => {
@@ -1641,25 +1648,14 @@ impl App {
             }
             CompareBranches => {
                 let session = self.session().context("Select a session")?;
-                let branches = store.branches(&session.id)?;
-                if branches.len() > store.limits.history_events {
-                    bail!("Branch count exceeds configured history limit");
-                }
-                let mut report=String::from("Compare recorded branches against the selected branch. No files or session state are changed.\n\n");
-                for branch in branches.iter().filter(|b| b.id != session.active_branch) {
-                    report.push_str(&tui_actions::compare_branches(
-                        store,
-                        session,
-                        &session.active_branch,
-                        &branch.id,
-                    )?);
-                    report.push('\n');
-                    crate::resource_limits::Budget::new(store.limits.materialized_bytes)
-                        .charge(report.len())?;
-                }
-                if branches.len() < 2 {
-                    report.push_str("No other branches recorded for this session.");
-                }
+                let crate::application::Value::CompareBranches(report) = Self::read_inspection(
+                    &crate::application::LiveApplication::new(store),
+                    session,
+                    crate::application::Query::CompareBranches,
+                )?
+                else {
+                    bail!("Unexpected branch comparison response");
+                };
                 self.context_detail = Some(report);
                 self.detail_scroll = 0;
             }
@@ -2085,7 +2081,9 @@ impl App {
                     self.inspector_open = true;
                     self.follow_activity = false;
                     self.detail_scroll = 0;
-                    if let Err(error) = self.load_selected_event(store) {
+                    if let Err(error) =
+                        self.load_selected_event(&crate::application::LiveApplication::new(store))
+                    {
                         self.raise_diagnostic(format!("Exact event unavailable: {error:#}"));
                     }
                 }

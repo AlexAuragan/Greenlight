@@ -371,7 +371,10 @@ impl App {
         }
     }
 
-    fn load_selected_event(&mut self, store: &Store) -> Result<()> {
+    fn load_selected_event(
+        &mut self,
+        application: &dyn crate::application::Application,
+    ) -> Result<()> {
         if !self.partial_history {
             return Ok(());
         }
@@ -384,7 +387,14 @@ impl App {
         }
         if let Some(event) = self.event().cloned() {
             let session = self.session().context("No session selected")?;
-            let data = store.event_body(session, event.id)?;
+            let crate::application::Value::EventBody(data) = Self::read_inspection(
+                application,
+                session,
+                crate::application::Query::EventBody { event: event.id },
+            )?
+            else {
+                bail!("Unexpected exact event response");
+            };
             self.exact_event = Some(std::sync::Arc::new(EventRow { data, ..event }));
         }
         Ok(())
@@ -415,6 +425,29 @@ impl App {
                 self.navigation.error = Some(format!("Session discovery unavailable: {error:#}"));
             }
         }
+    }
+    pub(super) fn read_inspection(
+        application: &dyn crate::application::Application,
+        session: &Session,
+        query: crate::application::Query,
+    ) -> Result<crate::application::Value> {
+        let target = crate::application::Target::from(session);
+        Ok(application.query(&target, query)?.unpack(&target)?.1)
+    }
+    pub(super) fn read_session(
+        application: &dyn crate::application::Application,
+        target: &crate::application::Target,
+    ) -> Result<Session> {
+        let (_, crate::application::Value::Session(session)) = application
+            .query(target, crate::application::Query::Session)?
+            .unpack(target)?
+        else {
+            bail!("Unexpected session inspection response");
+        };
+        if crate::application::Target::from(&session) != *target {
+            bail!("Selected session/branch changed; refresh without opening a replacement");
+        }
+        Ok(session)
     }
     pub(super) fn read_history(
         application: &dyn crate::application::Application,
@@ -579,7 +612,9 @@ impl App {
             let preview_generation = (
                 session.id.clone(),
                 session.active_branch.clone(),
-                store.data_revision()?,
+                crate::application::Application::generation(
+                    &crate::application::LiveApplication::new(store),
+                )?,
             );
             // Capture before loading history or derived views. A commit during
             // this refresh must invalidate the next one, not tag old rows as new.
@@ -772,7 +807,11 @@ impl App {
                         || g.revision != revision
                         || g.history_cutoff != history.last().map(|e| e.0)
                 }) {
-                    self.result_text = result::summary(store, &session, &history);
+                    self.result_text = result::summary(
+                        &crate::application::LiveApplication::new(store),
+                        &session,
+                        &history,
+                    );
                     self.result_overview = Some(result::overview(&session, &history));
                 }
             } else {
@@ -1192,7 +1231,7 @@ impl App {
         }
     }
 
-    fn submit(&mut self, root: &Path, store: &Store) {
+    fn submit(&mut self, _root: &Path, store: &Store) {
         let original = self.composer.clone();
         let instruction = self.composer.trim().to_string();
         if instruction.is_empty() {
@@ -1227,8 +1266,15 @@ impl App {
         }
         if instruction == "/manager-context" {
             if let Some(session) = self.session() {
-                let artifacts = Vec::new();
-                match crate::manager::capture(root, store, &session.id, "preview", &artifacts) {
+                match Self::read_inspection(
+                    &crate::application::LiveApplication::new(store),
+                    session,
+                    crate::application::Query::ManagerContext,
+                )
+                .and_then(|value| match value {
+                    crate::application::Value::ManagerContext(snapshot) => Ok(snapshot),
+                    _ => bail!("Unexpected manager-context response"),
+                }) {
                     Ok(snapshot) => {
                         self.context_detail = Some(format!(
                             "Manager context preview · no inference\n{}",
