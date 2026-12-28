@@ -621,7 +621,15 @@ impl Engine {
 impl Store {
     /// Validation is forensic, not semantic proof and not activation authority.
     pub(crate) fn context_memory(&self, s: &Session, id: &str) -> Result<Candidate> {
-        if !self.history(s)?.iter().any(|event| {
+        self.context_memory_from_history(s, id, &self.history(s)?)
+    }
+    pub(crate) fn context_memory_from_history(
+        &self,
+        s: &Session,
+        id: &str,
+        history: &[(i64, String, String, String)],
+    ) -> Result<Candidate> {
+        if !history.iter().any(|event| {
             event.2 == "context.memory"
                 && serde_json::from_str::<Value>(&event.3)
                     .ok()
@@ -631,7 +639,7 @@ impl Store {
         }
         let candidate: Candidate =
             serde_json::from_value(conversation_dump::load_message(self, id)?)?;
-        let plan = self.context_plan(s, Some(candidate.plan_event))?;
+        let plan = self.context_plan_from_history(s, Some(candidate.plan_event), history)?;
         let contract = candidate.contract()?;
         let expected_schema = match (
             contract,
@@ -708,7 +716,7 @@ impl Store {
             bail!("Memory projection digest/body mismatch");
         }
         let call = self
-            .usage_report(s, Scope::Visible)?
+            .usage_report_from_history(s, Scope::Visible, history)?
             .calls
             .into_iter()
             .find(|call| call.id == candidate.compactor_call)
@@ -734,8 +742,7 @@ impl Store {
         {
             bail!("Compactor input does not match the candidate's exact original sources/prompt");
         }
-        let response = self
-            .history(s)?
+        let response = history
             .iter()
             .rev()
             .filter(|e| e.2 == "model.response")

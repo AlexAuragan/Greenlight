@@ -705,16 +705,21 @@ impl Store {
         Ok(())
     }
     pub fn usage_report(&self, s: &Session, scope: Scope) -> Result<Report> {
-        let visible = if matches!(scope, Scope::Visible) {
-            Some(
-                self.history(s)?
-                    .into_iter()
-                    .map(|e| e.0)
-                    .collect::<BTreeSet<_>>(),
-            )
+        let history = if matches!(scope, Scope::Visible) {
+            Some(self.history(s)?)
         } else {
             None
         };
+        self.usage_report_from_history(s, scope, history.as_deref().map_or(&[], Vec::as_slice))
+    }
+    pub(crate) fn usage_report_from_history(
+        &self,
+        s: &Session,
+        scope: Scope,
+        history: &[(i64, String, String, String)],
+    ) -> Result<Report> {
+        let visible = matches!(scope, Scope::Visible)
+            .then(|| history.iter().map(|event| event.0).collect::<BTreeSet<_>>());
         let (count, bytes, largest): (usize, usize, usize) = self.db.query_row(
             "SELECT count(*),coalesce(sum(octet_length(payload)+96),0),coalesce(max(octet_length(payload)),0) FROM model_calls WHERE session=?1", [&s.id],
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;

@@ -1140,3 +1140,109 @@ async fn stale_compiled_child_definition_is_refused_before_any_model_dispatch() 
 
 #[path = "child_agent_tests.rs"]
 mod executable_children;
+
+#[test]
+fn reviewer_absence_uses_metadata_even_when_unrelated_history_is_too_large() {
+    let root = tempfile::tempdir().unwrap();
+    let mut store = crate::store::Store::open(root.path()).unwrap();
+    let session = store.create("demo", "No reviewers", "work").unwrap();
+    let tx = store.db.unchecked_transaction().unwrap();
+    for _ in 0..10_000 {
+        store
+            .event(&session, Some("work"), "tool.output", &"x".repeat(500))
+            .unwrap();
+    }
+    tx.commit().unwrap();
+    store.limits.materialized_bytes = 1024;
+    store.history_materializations.set(0);
+    let before = store.data_revision().unwrap();
+    let started = std::time::Instant::now();
+    for _ in 0..20 {
+        assert!(store.reviewer_snapshot(&session).unwrap().is_none());
+    }
+    eprintln!("Reviewer absence · 10,000 unrelated events · 20 observations: {:?} · history materializations: {}", started.elapsed(), store.history_materializations.get());
+    assert_eq!(store.history_materializations.get(), 0);
+    assert_eq!(store.data_revision().unwrap(), before);
+    assert!(store.db.is_autocommit());
+    assert!(
+        store.history(&session).is_err(),
+        "Full inspection still obeys its original materialization limit"
+    );
+}
+
+#[test]
+fn reviewer_metadata_respects_branch_and_historical_cutoffs_and_bad_references() {
+    let (_root, engine, mut selected) = fixture();
+    let store = &engine.store;
+    let parent = selected.clone();
+    let mark = store.event(&selected, None, "test", "visible").unwrap();
+    let hidden = store
+        .event(&parent, None, "continuation.state", "malformed reference")
+        .unwrap();
+    store.fork(&mut selected, mark, "review").unwrap();
+    store.history_materializations.set(0);
+    assert!(store.reviewer_snapshot(&selected).unwrap().is_none());
+    assert!(store
+        .reviewer_snapshot_at(&selected, Some(mark))
+        .unwrap()
+        .is_none());
+    assert_eq!(store.history_materializations.get(), 0);
+    assert!(
+        store.reviewer_snapshot(&parent).is_err(),
+        "Stale branches still fail"
+    );
+    assert!(store.reviewer_snapshot_at(&selected, Some(-1)).is_err());
+    assert!(store
+        .reviewer_snapshot_at(&selected, Some(i64::MAX))
+        .is_err());
+    assert!(hidden > mark);
+    store
+        .event(&selected, None, "continuation.state", "malformed reference")
+        .unwrap();
+    assert!(store
+        .reviewer_snapshot_at(&selected, Some(mark))
+        .unwrap()
+        .is_none());
+    assert!(
+        store.reviewer_snapshot(&selected).is_err(),
+        "A visible invalid reference must not look like no requests"
+    );
+    assert_eq!(store.history_materializations.get(), 1);
+}
+
+#[tokio::test]
+async fn current_and_archived_reviewer_observation_materialize_history_once() {
+    let (root, mut engine, session) = fixture();
+    script(&mut engine, vec![Err("pause A"), Err("pause B")]);
+    engine.run(&session.id, None, None).await.unwrap();
+    for archived in [false, true] {
+        if archived {
+            script(&mut engine, vec![Ok("report A"), Ok("report B")]);
+            engine.resume_saved(&session.id).await.unwrap();
+        }
+        let store = &engine.store;
+        let selected = store.session(&session.id).unwrap();
+        store.history(&selected).unwrap(); // A warm connection cache is deliberately not reused inside the transaction.
+        let before = store.data_revision().unwrap();
+        store.history_materializations.set(0);
+        let snapshot = store.reviewer_snapshot(&selected).unwrap().unwrap();
+        assert_eq!(snapshot.current, !archived);
+        assert_eq!(store.history_materializations.get(), 1);
+        store.history_materializations.set(0);
+        let historical = store
+            .reviewer_snapshot_at(&selected, Some(snapshot.captured_through))
+            .unwrap()
+            .unwrap();
+        assert!(!historical.current);
+        assert_eq!(store.history_materializations.get(), 1);
+        assert_eq!(store.data_revision().unwrap(), before);
+    }
+    let reopened = Engine::open(root.path()).unwrap();
+    reopened.store.history_materializations.set(0);
+    assert!(reopened
+        .store
+        .reviewer_snapshot(&session)
+        .unwrap()
+        .is_some());
+    assert_eq!(reopened.store.history_materializations.get(), 1);
+}

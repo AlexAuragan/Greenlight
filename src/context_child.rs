@@ -296,15 +296,14 @@ impl Engine {
 }
 pub(crate) fn validate_plan(
     store: &Store,
-    s: &Session,
     plan: &Plan,
     prepared: &[Value],
+    history: &[(i64, String, String, String)],
 ) -> Result<()> {
     let actor = plan.actor.as_ref().context("Missing child actor")?;
     if actor.owner != plan.owner || actor.scope.is_empty() {
         bail!("Invalid child plan actor scope");
     }
-    let history = store.history(s)?;
     history
         .iter()
         .find_map(|e| {

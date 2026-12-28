@@ -1,3 +1,11 @@
+## Post-review reviewer observation: remove repeated work
+
+Reviewer reads now share one transaction-local history through pending-reference lookup, status assembly and compacted-child candidate/plan/provenance checks. Historical lists borrow event bodies. A covering event-kind index supplies branch/cutoff-aware absence checks before any body materialization. There is no transaction-cache relaxation, scheduler, decision-policy change or new notification table; existing stores build the additional index once on open.
+
+Native regressions assert zero materializations for a no-group session with 10,000 unrelated events and one for current, archived and projected groups, including a warmed connection cache. Branch fork cutoffs, stale sessions, invalid capture ranges and malformed visible references preserve refusal behavior. R03's duplicate reads are addressed; bounded selected-reference/lightweight group loading and broader refresh invalidation remain open. [Contract](69-chat-first-ui-boundary.md#post-review-reviewer-observation).
+
+**Verification:** 1032 ordinary tests (1020 unit, six architecture checks, six real-CLI integrations), strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass; nineteen opt-in cases remain ignored. No inference or external-service run is required. Accounting-call visibility shares the captured history while preserving existing ledger limits, filtering and aggregation.
+
 ## Post-review pending-request inventory and pagination
 
 Saved Inbox assembly now belongs to the application backend. A shared terminal-independent attention classifier supplies the backend and TUI; frontend code retains rendering, local live channels and native-command delegation. Project discovery uses indexed session keysets, not an unbounded session catalog or a permanent age cutoff. Calls inspect at most 64 sessions and return at most 128 persisted entries; busy-session overflow uses a scope/digest-bound cursor. Native guards remain authoritative on opening/submission. No database schema, scheduler, provider/tool execution or approval policy changed.

@@ -275,6 +275,13 @@ async fn child_candidate_is_read_only_and_projection_roundtrips_with_exact_phase
     );
     let cp = f.publish(frame).unwrap();
     assert_eq!(cp.schema_version, 16);
+    f.engine.store.history_materializations.set(0);
+    assert!(f.engine.store.reviewer_snapshot(&f.s).unwrap().is_some());
+    assert_eq!(
+        f.engine.store.history_materializations.get(),
+        1,
+        "Projected candidate/plan/provenance checks must reuse the observation history"
+    );
     f.engine.validate_continuation(&f.s, &cp).unwrap();
     let reopened = Store::open(f.root.path()).unwrap();
     reopened

@@ -128,6 +128,8 @@ pub struct Store {
     #[cfg(test)]
     pub(crate) blob_reads: std::cell::Cell<usize>,
     history_cache: std::cell::RefCell<Option<HistoryCache>>,
+    #[cfg(test)]
+    pub(crate) history_materializations: std::cell::Cell<usize>,
     pub(crate) db: Connection,
     pub directory: PathBuf,
     pub(crate) directory_fd: crate::anchored_fs::Dir,
@@ -200,6 +202,7 @@ impl Store {
            CREATE INDEX IF NOT EXISTS restores_branch ON restore_changes(session,branch,event_id);
            CREATE INDEX IF NOT EXISTS changes_branch ON file_changes(session,branch,event_id);
            CREATE INDEX IF NOT EXISTS event_branch ON events(session,branch,id);
+           CREATE INDEX IF NOT EXISTS event_kind_branch ON events(session,branch,kind,id);
            CREATE INDEX IF NOT EXISTS attempt_event_scope ON step_attempts(session,branch,step,start_event);
            CREATE INDEX IF NOT EXISTS artifact_branch ON artifacts(session,branch,event_id);
            COMMIT;",
@@ -232,6 +235,8 @@ impl Store {
                 .map(|c| c.limits)
                 .unwrap_or_default(),
             history_cache: std::cell::RefCell::new(None),
+            #[cfg(test)]
+            history_materializations: std::cell::Cell::new(0),
             db,
             directory,
             directory_fd,
@@ -515,6 +520,9 @@ impl Store {
                 }
             }
         }
+        #[cfg(test)]
+        self.history_materializations
+            .set(self.history_materializations.get() + 1);
         // One read snapshot covers both preflight and payloads. Never cache transaction-local rows.
         let tx = if cacheable {
             Some(self.db.unchecked_transaction()?)

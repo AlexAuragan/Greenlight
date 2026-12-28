@@ -26,6 +26,16 @@ The TUI adds **[>] Next requests**, **[<] Previous requests** and **[R] Refresh*
 
 This addresses R02's session-age cutoff and the inventory-ownership portion of R08. It does not replace existing prose-based blocker classification or terminal-letter decision transport, optimize reviewer history loading, or implement GL-039's chat-first frontend.
 
+## Post-review reviewer observation
+
+Reviewer reads retain one SQLite read transaction and fresh OS-lock ownership checks. Within that transaction, pending-checkpoint lookup, status assembly and compacted-child link/candidate/plan/provenance checks consume the same branch-visible history value, including accounting-call visibility. The usage ledger keeps its original limits, filtering and aggregation; visibility derives event IDs from the borrowed history rather than materializing it again. Historical display borrows event bodies from that retained snapshot. Existing direct validation entry points still obtain their own authoritative history; the new shared-history paths are internal helpers for an already captured read scope. Arbitrary transaction-local rows are never installed in the connection-wide cache. This is explicit read-snapshot reuse, not a second cache with weaker invalidation.
+
+A covering `events(session, branch, kind, id)` index allows metadata-only checks for relevant continuation/review references, respecting ancestor fork and requested historical cutoffs. With no relevant references, reviewer observation returns no group without loading unrelated event bodies, even when full-history inspection would exceed its body/materialization limit. A visible malformed reference is still an error, and stale branches and invalid capture cutoffs are rejected. Adding the index requires a one-time index build on existing stores; no event/checkpoint format is rewritten.
+
+Regression counters assert zero full-history materializations for absence and one for current, archived and compacted-child groups, including a warm connection cache. Read observations change no events/decisions or database generation. Existing native validation, projection provenance, drift/refusal and CLI policy tests remain authoritative. The counters are test-only, with no production telemetry or timing threshold.
+
+R03 remains open for bounded selected-reference/lightweight group queries: a session with relevant references still loads one full history and the selected checkpoint/frame. The single-session history cache, project-wide catalog/config refresh, model dispatch, authorization and command handlers are unchanged. This batch does not claim an end-to-end or release-mode speedup.
+
 ## Initial separation audit — GL-038
 
 Historical baseline before R1–R8. The delivery records and acceptance matrix below describe the current implementation:

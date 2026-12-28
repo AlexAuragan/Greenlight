@@ -88,6 +88,27 @@ impl Store {
         cp: &Checkpoint,
         committed: bool,
     ) -> Result<()> {
+        let history = if has_links(&cp.frame) {
+            Some(self.history(s)?)
+        } else {
+            None
+        };
+        self.validate_child_projections_from_history(
+            s,
+            cp,
+            committed,
+            history.as_deref().map_or(&[], Vec::as_slice),
+        )
+    }
+    /// A caller already observing a read transaction supplies that same history;
+    /// never promote transaction-local rows into the connection-wide cache.
+    pub(crate) fn validate_child_projections_from_history(
+        &self,
+        s: &Session,
+        cp: &Checkpoint,
+        committed: bool,
+        history: &[(i64, String, String, String)],
+    ) -> Result<()> {
         if !has_links(&cp.frame) {
             if cp.schema_version == 16 {
                 bail!("Child projection checkpoint is missing its links");
@@ -100,7 +121,6 @@ impl Store {
         let Frame::ParallelReview { jobs, .. } = &cp.frame else {
             unreachable!()
         };
-        let history = self.history(s)?;
         let mut seen = BTreeSet::new();
         for job in jobs {
             let Some(state) = &job.agent else { continue };
@@ -122,7 +142,7 @@ impl Store {
                 if !seen.insert(id) {
                     bail!("Child projection reused across stages/jobs");
                 }
-                let candidate = self.context_memory(s, id)?;
+                let candidate = self.context_memory_from_history(s, id, history)?;
                 let actor = candidate
                     .actor
                     .as_ref()

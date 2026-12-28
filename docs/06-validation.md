@@ -1,5 +1,13 @@
 # Validation
 
+## Post-review reviewer observation: transaction-local history reuse
+
+**1032 ordinary tests pass**: 1020 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Test-only Store counters assert no full-history materialization for twenty reviewer-absence observations over 10,000 unrelated events, even when full-history inspection itself exceeds its resource budget. Current and archived group observations, cold reopen, historical capture and a compacted-child checkpoint each materialize history exactly once. The latter includes candidate visibility, source plans, original compactor response and usage-call visibility checks. Existing accounting preflight/filtering/aggregation rules remain unchanged. Forked ancestry, historical cutoffs, stale branch selection, invalid capture ranges and visible malformed references test the metadata fast path's boundaries. Native observation leaves events, decisions and database generation unchanged.
+
+The event-kind covering index supports metadata absence checks; existing stores build it once. These regressions use disposable stores/scripted local responses and no inference or external-service requests. They protect work counts, not a timing threshold or a claimed whole-app speedup. One history/frame still loads when relevant references exist; lightweight selected-reference queries, broader refresh invalidation and the rest of [R03](78-architecture-and-mission-review.md#r03--observation-repeatedly-reconstructs-execution-history) remain open. [Read contract](69-chat-first-ui-boundary.md#post-review-reviewer-observation).
+
 ## Post-review pending-interaction inventory and paging
 
 **1029 ordinary tests pass**: 1017 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

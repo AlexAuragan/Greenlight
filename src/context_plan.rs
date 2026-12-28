@@ -235,7 +235,14 @@ impl Store {
 impl Store {
     /// Historical inspection only. Exact event selection never substitutes another plan.
     pub(crate) fn context_plan(&self, s: &Session, event: Option<i64>) -> Result<Plan> {
-        let history = self.history(s)?;
+        self.context_plan_from_history(s, event, &self.history(s)?)
+    }
+    pub(crate) fn context_plan_from_history(
+        &self,
+        s: &Session,
+        event: Option<i64>,
+        history: &[(i64, String, String, String)],
+    ) -> Result<Plan> {
         let entry = history
             .iter()
             .rev()
@@ -292,7 +299,7 @@ impl Store {
             bail!("Context plan input digest mismatch");
         }
         if plan.actor.is_some() {
-            crate::context_child::validate_plan(self, s, &plan, &messages)?;
+            crate::context_child::validate_plan(self, &plan, &messages, history)?;
         }
         let mut end = 0;
         for span in &plan.completed {
