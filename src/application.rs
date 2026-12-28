@@ -476,6 +476,11 @@ pub trait Application {
     fn project(&self) -> Result<ProjectState>;
     fn sessions(&self) -> Result<SessionCatalog>;
     fn generation(&self) -> Result<(u64, i64)>;
+    fn pending_interactions(
+        &self,
+        scope: Option<&Target>,
+        cursor: Option<&PendingCursor>,
+    ) -> Result<PendingPage>;
     fn query(&self, target: &Target, query: Query) -> Result<Snapshot>;
     fn submit(&self, command: Command) -> Result<Submission>;
 }
@@ -570,6 +575,13 @@ impl Application for LiveApplication<'_> {
             sessions: self.store.list()?,
             activity: self.store.session_activity()?,
         })
+    }
+    fn pending_interactions(
+        &self,
+        scope: Option<&Target>,
+        cursor: Option<&PendingCursor>,
+    ) -> Result<PendingPage> {
+        self.read_pending(scope, cursor)
     }
     fn query(&self, target: &Target, query: Query) -> Result<Snapshot> {
         // Capture before reads so a concurrent commit invalidates the next
@@ -1088,3 +1100,7 @@ pub use inspections::*;
 #[path = "application_exports.rs"]
 mod exports;
 pub use exports::{RecordedExport, TextExport};
+
+#[path = "application_pending.rs"]
+mod pending;
+pub use pending::*;

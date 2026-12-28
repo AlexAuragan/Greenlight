@@ -70,6 +70,8 @@ impl Details {
                 InboxOpen,
                 InboxEvidence,
                 InboxScope,
+                InboxPrevious,
+                InboxNext,
                 RefreshInbox,
                 DetailsBack,
             ],

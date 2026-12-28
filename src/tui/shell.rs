@@ -712,6 +712,13 @@ impl App {
             if self.details.page == Some(details::Page::Reviewers) && self.runner.is_some() {
                 actions.push(Action::Stop);
             }
+            if self.details.page == Some(details::Page::Inbox) {
+                actions.retain(|action| match action {
+                    Action::InboxNext => self.inbox.next.is_some(),
+                    Action::InboxPrevious => !self.inbox.cursors.is_empty(),
+                    _ => true,
+                });
+            }
             return actions;
         }
         if self.edits.pending.is_some() {
@@ -1090,11 +1097,30 @@ impl App {
                 self.open_run_details(details::Page::Inbox, application);
             }
             RefreshInbox => {
+                self.inbox.cursors.clear();
                 self.refresh_inbox(application, true)?;
             }
             InboxScope => {
+                self.inbox.cursors.clear();
                 self.inbox.project = !self.inbox.project;
                 self.refresh_inbox(application, true)?;
+            }
+            InboxNext => {
+                if let Some(cursor) = self.inbox.next.clone() {
+                    self.inbox.cursors.push(cursor);
+                    if let Err(error) = self.refresh_inbox(application, true) {
+                        self.inbox.cursors.pop();
+                        return Err(error);
+                    }
+                }
+            }
+            InboxPrevious => {
+                if let Some(cursor) = self.inbox.cursors.pop() {
+                    if let Err(error) = self.refresh_inbox(application, true) {
+                        self.inbox.cursors.push(cursor);
+                        return Err(error);
+                    }
+                }
             }
             InboxEvidence => {
                 let item = self.inbox.item().context("Select a request")?;

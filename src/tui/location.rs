@@ -168,7 +168,7 @@ impl App {
             );
         }
         let (screen, scope, action) = match self.details.page {
-            Some(details::Page::Inbox) => ("Requests", if self.inbox.project { "Project requests · up to 128 sessions" } else { "Requests waiting for you · this session" }, "Enter opens the selected conversation or decision · Esc returns"),
+            Some(details::Page::Inbox) => ("Requests", if self.inbox.project { "Project requests · paged session inventory" } else { "Requests waiting for you · this session" }, "Enter opens the selected conversation or decision · Esc returns"),
             Some(details::Page::Reviewers) => ("Agents", "Agents created by the current workflow stage", "Enter chats with the selected agent · Right inspects its activity"),
             Some(details::Page::ReviewerReport) => ("Agent report", "Selected agent's saved result or diagnostic", "Enter opens its conversation · Esc returns to agents"),
             Some(details::Page::ChildConversation) => ("Agent transcript", "Exact saved conversation · technical evidence", "Read-only · Esc returns"),

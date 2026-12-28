@@ -333,6 +333,12 @@ impl App {
                 KeyCode::Enter => {
                     return self.activate(shell::Action::InboxOpen, root, application)
                 }
+                KeyCode::Char('>') => {
+                    return self.activate(shell::Action::InboxNext, root, application)
+                }
+                KeyCode::Char('<') => {
+                    return self.activate(shell::Action::InboxPrevious, root, application)
+                }
                 KeyCode::Char('p') => {
                     return self.activate(shell::Action::InboxScope, root, application)
                 }

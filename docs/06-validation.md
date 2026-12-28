@@ -1,5 +1,13 @@
 # Validation
 
+## Post-review pending-interaction inventory and paging
+
+**1029 ordinary tests pass**: 1017 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Native regressions enumerate all 129 sessions across bounded pages, retain both newest and oldest unanswered requests without duplicates, and verify database revision/history do not change on listing. A 131-question single session is split into 128/3-entry pages in both project and session scope. Wrong-scope/branch cursors, changed within-session request digests, answered requests, concurrent newer sessions and malformed manager evidence exercise invalidation and isolated failures. Real TUI navigation/rendering checks empty-but-partial pages, old requests, previous/refresh, persistent selection across newer-session activity, and absent next controls at the last page. Store-free adapter flows cover same-generation retry/failed refresh without retargeting or lower-level Inbox queries; the combined startup/chat/continuation fixture now supplies the backend inventory explicitly. Existing live-prompt identity/expiry and another-process unknown-decision tests remain.
+
+These tests make no inference or external-service requests. Enumeration is bounded to 64 sessions and 128 persisted entries per call, with inherited history/materialization limits; it is not a measured whole-app speedup or a bound on materializing one allowed history. R02 coverage and the inventory ownership part of R08 are addressed. R03/R07 read costs, prose-based recovery classification and semantic decision transport remain open. [API and UI contract](69-chat-first-ui-boundary.md#post-review-pending-interaction-inventory). No merge is included.
+
 ## First post-review fixes — saved-input identity and partial Inbox status
 
 **1025 ordinary tests pass**: 1013 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

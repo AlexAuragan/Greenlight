@@ -38,6 +38,31 @@ fn fixture() -> (FakeApplication, Session, ChildTarget) {
             text: format!("Supply {job} evidence"),
         }),
     });
+    *fake.pending_value.borrow_mut() = Some(PendingPage {
+        rows: children
+            .iter()
+            .map(|child| {
+                let question = child.question.as_ref().unwrap();
+                PendingInteraction {
+                    id: format!("{}:{}:{}", session.id, session.active_branch, question.id),
+                    session: session.id.clone(),
+                    branch: session.active_branch.clone(),
+                    title: format!("{} agent · answer needed", child.job),
+                    body: question.text.clone(),
+                    target: PendingTarget::Question {
+                        child: child.job.clone(),
+                        attempt: child.attempt.clone(),
+                        question: question.id.clone(),
+                    },
+                }
+            })
+            .collect(),
+        next: None,
+        revision: fake.generation.get(),
+        scanned: 1,
+        incomplete: false,
+        covers_scope: true,
+    });
     let state = crate::reviewer_state::ReviewerState {
         status: crate::reviewer_state::ReviewerStatus::WaitingReply,
         queued_guidance: 1,

@@ -34,6 +34,9 @@ pub(super) struct Inbox {
     generation: Option<String>,
     pub note: String,
     pub incomplete: bool,
+    pub next: Option<crate::application::PendingCursor>,
+    pub cursors: Vec<crate::application::PendingCursor>,
+    scope: Option<crate::application::Target>,
 }
 impl Inbox {
     pub fn pending_count(&self) -> usize {
@@ -89,12 +92,19 @@ impl App {
                 return Err(error);
             }
         };
+        let scope = (!self.inbox.project)
+            .then(|| session.as_ref().map(crate::application::Target::from))
+            .flatten();
+        if self.inbox.scope != scope {
+            self.inbox.cursors.clear();
+        }
         let key = format!(
-            "{:?}:{:?}:{}:{:?}",
+            "{:?}:{:?}:{}:{:?}:{:?}",
             generation,
             session.as_ref().map(|s| (&s.id, &s.active_branch)),
             self.inbox.project,
-            live.iter().map(|p| p.request_id).collect::<Vec<_>>()
+            live.iter().map(|p| p.request_id).collect::<Vec<_>>(),
+            self.inbox.cursors.last()
         );
         if !force && self.inbox.generation.as_ref() == Some(&key) {
             return Ok(());
@@ -103,208 +113,130 @@ impl App {
         self.inbox.incomplete = true;
         self.inbox.generation = None;
         let previous = self.inbox.selected.clone();
-        let mut rows = Vec::new();
-        let mut sessions = if self.inbox.project {
-            application.sessions()?.sessions
+        let page = if self.inbox.project || scope.is_some() {
+            application.pending_interactions(scope.as_ref(), self.inbox.cursors.last())?
         } else {
-            session.into_iter().collect()
+            crate::application::PendingPage {
+                rows: vec![],
+                next: None,
+                revision: generation,
+                scanned: 0,
+                incomplete: false,
+                covers_scope: true,
+            }
         };
-        self.inbox.incomplete = sessions.len() > 128;
-        self.inbox.note = if self.inbox.incomplete {
-            "Project scope limited to 128 sessions; pending count is partial. Open an older session to inspect its requests.".into()
+        self.inbox.scope = scope;
+        let retry_needed = page.incomplete || page.revision != generation;
+        self.inbox.next = page.next;
+        self.inbox.incomplete = page.incomplete || !page.covers_scope;
+        self.inbox.note = if self.inbox.project {
+            format!("Page {} · {} sessions inspected · {}. [>] next page · [<] previous · [R] start over",
+                self.inbox.cursors.len()+1, page.scanned,
+                if self.inbox.incomplete {"pending count is partial"} else {"all sessions inspected"})
+        } else if self.inbox.incomplete || !self.inbox.cursors.is_empty() {
+            format!(
+                "Request page {} · count is partial. [>] next · [<] previous · [R] start over",
+                self.inbox.cursors.len() + 1
+            )
         } else {
             String::new()
         };
-        sessions.truncate(128);
-        for s in sessions {
-            let mut add = |id: String, title: String, body: String, target: Target| {
-                rows.push(Item {
-                    id: format!("{}:{}:{id}", s.id, s.active_branch),
-                    session: s.id.clone(),
-                    branch: s.active_branch.clone(),
-                    title: format!("{} · {title}", s.goal),
-                    body,
-                    target,
+        let mut rows = Vec::new();
+        for row in page.rows {
+            use crate::application::PendingTarget as Pending;
+            let own = self
+                .runner
+                .as_ref()
+                .and_then(|runner| runner.session_id.as_deref())
+                == Some(row.session.as_str());
+            let child_live = |child: &str| {
+                live.iter().any(|prompt| {
+                    prompt.origin.as_ref().is_some_and(|origin| {
+                        origin.session == row.session && origin.child.as_deref() == Some(child)
+                    })
                 })
             };
-            let scope = crate::application::Target::from(&s);
-            let execution = application
-                .query(&scope, crate::application::Query::ExecutionState)
-                .and_then(|snapshot| snapshot.unpack(&scope))
-                .and_then(|(_, value)| match value {
-                    crate::application::Value::ExecutionState(execution) => Ok(execution),
-                    _ => bail!("Unexpected application execution snapshot"),
-                });
-            let execution = match execution {
-                Ok(execution) => execution,
-                Err(error) => {
-                    add(
-                        "execution-unavailable".into(),
-                        "Execution status unavailable".into(),
-                        format!("{error:#}"),
-                        Target::Unavailable,
-                    );
-                    continue;
+            let target = match row.target {
+                Pending::Question {
+                    child,
+                    attempt,
+                    question,
+                } => Target::Question {
+                    child,
+                    attempt,
+                    question,
+                },
+                Pending::Child { child, .. } if child_live(&child) => continue,
+                Pending::Child { child, attempt } => Target::Child { child, attempt },
+                Pending::Attention {
+                    kind: crate::attention_state::Kind::Provider,
+                } if live.iter().any(|prompt| {
+                    prompt.mode == ApprovalMode::ProviderRetry
+                        && prompt
+                            .origin
+                            .as_ref()
+                            .map(|origin| origin.session.as_str())
+                            .or_else(|| {
+                                self.runner
+                                    .as_ref()
+                                    .and_then(|runner| runner.session_id.as_deref())
+                            })
+                            == Some(row.session.as_str())
+                }) =>
+                {
+                    continue
                 }
+                Pending::Attention { .. } => Target::Attention,
+                Pending::Clarification(event) => Target::Clarification(event),
+                Pending::LiveOwner if own => continue,
+                Pending::LiveOwner | Pending::Unavailable => Target::Unavailable,
             };
-            if execution == crate::session_execution::ExecutionState::Live
-                && self
-                    .runner
-                    .as_ref()
-                    .and_then(|runner| runner.session_id.as_deref())
-                    != Some(s.id.as_str())
-            {
-                add("remote-decisions".into(),"Another process owns live decisions".into(),"Saved requests appear below. Live tool permissions belong to the owning TUI/CLI and cannot be reconstructed here; their count is unknown.".into(),Target::Unavailable);
-            }
-            let history = match Self::read_history(application, &s) {
-                Ok(crate::application::HistoryView::Complete(history)) => history,
-                Ok(crate::application::HistoryView::Preview { reason, .. }) => {
-                    add(
-                        "unavailable".into(),
-                        "Requests unavailable".into(),
-                        reason,
-                        Target::Unavailable,
-                    );
-                    continue;
-                }
-                Err(error) => {
-                    add(
-                        "unavailable".into(),
-                        "Requests unavailable".into(),
-                        format!("{error:#}"),
-                        Target::Unavailable,
-                    );
-                    continue;
-                }
-            };
-            let prompts = live
-                .iter()
-                .filter(|p| {
-                    p.origin
+            rows.push(Item {
+                id: row.id,
+                session: row.session,
+                branch: row.branch,
+                title: row.title,
+                body: row.body,
+                target,
+            });
+        }
+        // Reply channels are process-local and never reconstructed from persisted rows.
+        // Keep local prompts reachable even when their session lies on another page.
+        for prompt in &live {
+            let id = prompt
+                .origin
+                .as_ref()
+                .map(|origin| origin.session.as_str())
+                .or_else(|| prompt.review.as_ref().map(|review| review.session.as_str()))
+                .or_else(|| {
+                    self.runner
                         .as_ref()
-                        .map(|o| o.session.as_str())
-                        .or_else(|| p.review.as_ref().map(|r| r.session.as_str()))
-                        .or_else(|| self.runner.as_ref().and_then(|r| r.session_id.as_deref()))
-                        == Some(s.id.as_str())
-                })
-                .collect::<Vec<_>>();
-            for prompt in &prompts {
-                let kind = match prompt.mode {
-                    ApprovalMode::Human => "Human decision",
-                    ApprovalMode::ProviderRetry => "Provider retry / stop",
-                    _ => "Tool permission",
-                };
-                add(
-                    prompt.request_id.to_string(),
-                    kind.into(),
-                    prompt.content.clone(),
-                    Target::Live(prompt.request_id),
-                );
-            }
-            let mut child_waits = false;
-            use crate::application::{Query, Target as Scope, Value};
-            let scope = Scope::from(&s);
-            let reviewers = application
-                .query(&scope, Query::Reviewers)
-                .and_then(|snapshot| snapshot.unpack(&scope))
-                .and_then(|(_, value)| {
-                    let Value::Reviewers(reviewers) = value else {
-                        bail!("Unexpected application Inbox reviewer snapshot");
-                    };
-                    Ok(reviewers)
+                        .and_then(|runner| runner.session_id.as_deref())
                 });
-            match reviewers {
-                Ok(Some(snapshot)) if snapshot.current => {
-                    child_waits = snapshot.jobs.iter().any(|job| !job.report_saved);
-                    for job in &snapshot.jobs {
-                        let state = &job.status;
-                        let live_child = prompts.iter().any(|p| {
-                            p.origin.as_ref().and_then(|o| o.child.as_deref())
-                                == Some(job.target.job.as_str())
-                        });
-                        if let Some(q) = job.target.question.as_ref() {
-                            add(
-                                q.id.clone(),
-                                format!("{} agent · answer needed", job.target.job),
-                                q.text.clone(),
-                                Target::Question {
-                                    child: job.target.job.clone(),
-                                    attempt: job.target.attempt.clone(),
-                                    question: q.id.clone(),
-                                },
-                            );
-                        } else if !job.report_saved && !live_child && job.needs_input {
-                            add(
-                                format!("child:{}:{}", job.target.checkpoint, job.target.job),
-                                format!("{} agent · {state}", job.target.job),
-                                job.error.clone().unwrap_or_else(|| {
-                                    format!(
-                                        "{} agent · {state} · Enter opens its conversation",
-                                        job.target.job
-                                    )
-                                }),
-                                Target::Child {
-                                    child: job.target.job.clone(),
-                                    attempt: job.target.attempt.clone(),
-                                },
-                            );
-                        }
-                    }
-                }
-                Ok(_) => {}
-                Err(error) => add(
-                    "children-unavailable".into(),
-                    "Child status unavailable".into(),
-                    format!("{error:#}"),
-                    Target::Unavailable,
-                ),
+            let Some(id) = id else { continue };
+            if !self.inbox.project && session.as_ref().is_none_or(|session| session.id != id) {
+                continue;
             }
-            match application
-                .query(&scope, crate::application::Query::ManagerClarifications)
-                .and_then(|snapshot| snapshot.unpack(&scope))
-            {
-                Ok((_, crate::application::Value::ManagerClarifications(requests))) => {
-                    for request in requests.into_iter().filter(|request| !request.answered) {
-                        add(
-                            format!("clarify:{}", request.event),
-                            "Manager clarification".into(),
-                            request.content,
-                            Target::Clarification(request.event),
-                        );
-                    }
-                }
-                Ok(_) => add(
-                    "clarifications-unavailable".into(),
-                    "Manager requests unavailable".into(),
-                    "Unexpected manager clarification response".into(),
-                    Target::Unavailable,
-                ),
-                Err(error) => add(
-                    "clarifications-unavailable".into(),
-                    "Manager requests unavailable".into(),
-                    format!("{error:#}"),
-                    Target::Unavailable,
-                ),
-            }
-            if let Ok(workspace) = Self::read_workspace(application, &s) {
-                if let Some(state) = attention::project(&s, &workspace, &history, false, &[]) {
-                    if !(child_waits && state.kind == attention::Kind::Blocked)
-                        && state.kind != attention::Kind::ChildInput
-                        && state.kind != attention::Kind::Observing
-                        && !(state.kind == attention::Kind::Provider
-                            && prompts
-                                .iter()
-                                .any(|p| p.mode == ApprovalMode::ProviderRetry))
-                    {
-                        add(
-                            format!("attention:{:?}:{:?}", state.kind, state.evidence),
-                            state.title,
-                            state.reason,
-                            Target::Attention,
-                        );
-                    }
-                }
-            }
+            let owner = self
+                .sessions
+                .iter()
+                .find(|session| session.id == id)
+                .cloned()
+                .map(Ok)
+                .unwrap_or_else(|| application.lookup_session(id))?;
+            let kind = match prompt.mode {
+                ApprovalMode::Human => "Human decision",
+                ApprovalMode::ProviderRetry => "Provider retry / stop",
+                _ => "Tool permission",
+            };
+            rows.push(Item {
+                id: format!("{}:{}:{}", owner.id, owner.active_branch, prompt.request_id),
+                session: owner.id,
+                branch: owner.active_branch,
+                title: format!("{} · {kind}", owner.goal),
+                body: prompt.content.clone(),
+                target: Target::Live(prompt.request_id),
+            });
         }
         self.inbox.rows = rows;
         self.inbox.selected = previous.filter(|id| self.inbox.rows.iter().any(|row| &row.id == id));
@@ -312,11 +244,12 @@ impl App {
             self.inbox.selected = self.inbox.rows.first().map(|row| row.id.clone());
         }
         // Retry transient read failures even when no database commit changes the key.
-        self.inbox.generation = if self
-            .inbox
-            .rows
-            .iter()
-            .any(|row| matches!(row.target, Target::Unavailable))
+        self.inbox.generation = if retry_needed
+            || self
+                .inbox
+                .rows
+                .iter()
+                .any(|row| matches!(row.target, Target::Unavailable))
         {
             None
         } else {
@@ -446,10 +379,14 @@ impl App {
     }
 }
 pub(super) fn draw(frame: &mut Frame, app: &App, area: ratatui::layout::Rect) {
-    let rows = Layout::vertical([Constraint::Length(0), Constraint::Min(1)]).split(area);
+    let rows = Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).split(area);
+    frame.render_widget(
+        Paragraph::new(app.inbox.note.as_str()).style(Style::default().fg(theme::MUTED)),
+        rows[0],
+    );
     if app.inbox.rows.is_empty() {
         frame.render_widget(
-            Paragraph::new("No pending requests in this scope. [p] changes scope; [R] refreshes."),
+            Paragraph::new(if app.inbox.availability_unknown() { "No requests loaded on this page. More sessions or unavailable records remain; use Next page or Refresh." } else { "No pending requests in this scope. [p] changes scope; [R] refreshes." }),
             rows[1],
         );
         return;
@@ -656,185 +593,132 @@ mod tests {
         store.finish_execution(&s.id, &owner, None).unwrap();
     }
     #[test]
-    fn limited_project_inbox_marks_its_count_partial_and_session_scope_can_reach_older_requests() {
+    fn project_paging_reaches_old_requests_and_does_not_retarget_selection() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
-        let oldest = store
-            .create("demo", "Old unanswered request", "work")
-            .unwrap();
-        clarification(&store, &oldest);
-        let mut newest = oldest.clone();
-        for index in 0..128 {
-            newest = store
-                .create("demo", &format!("New session {index}"), "work")
-                .unwrap();
+        let old = store.create("demo", "Old question", "work").unwrap();
+        clarification(&store, &old);
+        let mut newest = old.clone();
+        for n in 0..128 {
+            newest = store.create("demo", &format!("Quiet {n}"), "work").unwrap();
         }
         clarification(&store, &newest);
         let application = crate::application::LiveApplication::new(&store);
-        let mut app = App::new(Some(&oldest.id));
+        let mut app = App::new(Some(&old.id));
         app.refresh(&application).unwrap();
         app.inbox.project = true;
         app.refresh_inbox(&application, true).unwrap();
+        app.open_run_details(details::Page::Inbox, &application);
         assert_eq!(app.inbox.pending_count(), 1);
-        assert!(app.inbox.incomplete && app.inbox.availability_unknown());
-        assert!(app.inbox.note.contains("pending count is partial"));
-        assert!(app.inbox.rows.iter().all(|row| row.session != oldest.id));
+        assert!(app.inbox.availability_unknown());
+        assert_eq!(app.inbox.item().unwrap().session, newest.id);
+        app.activate(shell::Action::InboxNext, root.path(), &application)
+            .unwrap();
+        assert_eq!(app.inbox.pending_count(), 0);
+        assert!(app.inbox.item().is_none());
+        assert!(app.inbox.availability_unknown());
         let rendered =
-            crate::tui::presentation_tests::screen(&mut app, 120, 32, "inbox-limited-partial");
+            crate::tui::presentation_tests::screen(&mut app, 120, 32, "inbox-paged-empty");
         let text = rendered
             .content
             .iter()
             .map(|cell| cell.symbol())
             .collect::<String>();
-        assert!(text.contains("1+?"));
-        app.inbox.project = false;
-        app.refresh_inbox(&application, true).unwrap();
-        assert!(!app.inbox.incomplete && !app.inbox.availability_unknown());
-        assert_eq!(app.inbox.pending_count(), 1);
-        assert_eq!(app.inbox.item().unwrap().session, oldest.id);
+        assert!(text.contains("0+?") && text.contains("No requests loaded on this page"));
+        app.activate(shell::Action::InboxNext, root.path(), &application)
+            .unwrap();
+        assert_eq!(app.inbox.item().unwrap().session, old.id);
+        assert!(app.inbox.next.is_none());
+        let selected = app.inbox.selected.clone();
+        store
+            .event(&newest, None, "tool.output", "newer session activity")
+            .unwrap();
+        app.refresh_inbox(&application, false).unwrap();
+        assert_eq!(app.inbox.cursors.len(), 2);
+        assert_eq!(
+            app.inbox.selected, selected,
+            "New activity cannot retarget or reset an older page"
+        );
+        assert!(
+            app.inbox.availability_unknown(),
+            "Last page is still not the total"
+        );
+        assert!(!app.footer_actions().contains(&shell::Action::InboxNext));
+        app.activate(shell::Action::InboxPrevious, root.path(), &application)
+            .unwrap();
+        assert!(app.inbox.item().is_none());
+        app.activate(shell::Action::RefreshInbox, root.path(), &application)
+            .unwrap();
+        assert!(app.inbox.cursors.is_empty());
+        assert_eq!(app.inbox.item().unwrap().session, newest.id);
         assert!(app.runner.is_none() && app.manager_job.is_none());
     }
-
     #[test]
-    fn one_session_read_failure_preserves_healthy_requests_and_retries_without_a_commit() {
+    fn failed_inventory_retries_at_same_generation_without_retarget_or_other_queries() {
         use crate::application::{
-            fixture::FakeApplication, HistoryView, Query, SessionCatalog, Target as Scope, Value,
+            fixture::FakeApplication, PendingInteraction, PendingPage, PendingTarget,
         };
-        for fail_execution in [true, false] {
-            let fake = FakeApplication::default();
-            let bad = Session {
-                id: "bad".into(),
-                active_branch: "branch-bad".into(),
-                workflow: "demo".into(),
-                goal: "Unavailable owner".into(),
-                current_step: "work".into(),
-                status: "ready".into(),
-            };
-            let good = Session {
-                id: "good".into(),
-                active_branch: "branch-good".into(),
-                goal: "Healthy question".into(),
-                ..bad.clone()
-            };
-            for _ in 0..2 {
-                fake.catalogs.borrow_mut().push_back(Ok(SessionCatalog {
-                    sessions: vec![bad.clone(), good.clone()],
-                    activity: Default::default(),
-                }));
-            }
-            for session in [&bad, &good] {
-                let values = [
-                    (
-                        Query::ExecutionState,
-                        Value::ExecutionState(crate::session_execution::ExecutionState::Idle),
-                    ),
-                    (
-                        Query::History,
-                        Value::History(HistoryView::Complete(Vec::new().into())),
-                    ),
-                    (Query::Reviewers, Value::Reviewers(None)),
-                    (
-                        Query::ManagerClarifications,
-                        Value::ManagerClarifications(if session.id == good.id {
-                            vec![crate::manager::Clarification {
-                                event: 42,
-                                content: "Which target?".into(),
-                                automatic: false,
-                                answered: false,
-                            }]
-                        } else {
-                            vec![]
-                        }),
-                    ),
-                    (
-                        Query::Workspace,
-                        Value::Workspace(Box::new(crate::workspace_view::SessionWorkspace {
-                            goal: session.goal.clone(),
-                            steps: vec![],
-                            attempt: None,
-                            attempt_number: 1,
-                            next_attempt: false,
-                            objective: "Observe".into(),
-                            outputs: Some(vec![]),
-                            context_source: "fixture".into(),
-                            inputs: Some(vec![]),
-                            approval_events: vec![],
-                            verification: "not run".into(),
-                            blocker: None,
-                            primary: crate::workspace_view::PrimaryAction::Resume,
-                            warning: None,
-                        })),
-                    ),
-                ];
-                fake.values.borrow_mut().extend(
-                    values
-                        .into_iter()
-                        .map(|(query, value)| (Scope::from(session), query, value)),
-                );
-            }
-            if fail_execution {
-                fake.responses
-                    .borrow_mut()
-                    .push_back(Err("owner status unavailable".into()));
-            } else {
-                fake.values
-                    .borrow_mut()
-                    .iter_mut()
-                    .find(|(target, query, _)| {
-                        *target == Scope::from(&bad) && *query == Query::ManagerClarifications
-                    })
-                    .unwrap()
-                    .2 = Value::ExecutionState(crate::session_execution::ExecutionState::Idle);
-            }
-            let mut app = App::new(Some(&bad.id));
-            app.sessions = vec![bad.clone(), good.clone()];
-            app.inbox.project = true;
-            app.refresh_inbox(&fake, true).unwrap();
-            assert_eq!(app.inbox.pending_count(), 1);
-            assert!(app.inbox.availability_unknown());
-            assert!(app.inbox.rows.iter().any(
-                |row| row.session == good.id && matches!(row.target, Target::Clarification(42))
-            ));
-            let unavailable = app
-                .inbox
-                .rows
-                .iter()
-                .find(|row| matches!(row.target, Target::Unavailable))
-                .unwrap()
-                .id
-                .clone();
-            app.inbox.selected = Some(unavailable);
-            fake.values
-                .borrow_mut()
-                .iter_mut()
-                .find(|(target, query, _)| {
-                    *target == Scope::from(&bad) && *query == Query::ManagerClarifications
-                })
-                .unwrap()
-                .2 = Value::ManagerClarifications(vec![]);
-            // Same generation: a transient failure must not be cached indefinitely.
-            app.refresh_inbox(&fake, false).unwrap();
-            assert_eq!(app.inbox.pending_count(), 1);
-            assert!(!app.inbox.availability_unknown());
-            assert!(
-                app.inbox.item().is_none(),
-                "An expired row must not retarget a healthy request"
-            );
-            assert!(fake.commands.borrow().is_empty() && fake.workers.borrow().is_empty());
-            // A forced catalog failure must also invalidate the old generation key.
-            fake.catalogs
-                .borrow_mut()
-                .push_back(Err("catalog unavailable".into()));
-            assert!(app.refresh_inbox(&fake, true).is_err());
-            assert!(app.inbox.availability_unknown());
-            assert_eq!(app.inbox.pending_count(), 1);
-            fake.catalogs.borrow_mut().push_back(Ok(SessionCatalog {
-                sessions: vec![bad.clone(), good.clone()],
-                activity: Default::default(),
-            }));
-            app.refresh_inbox(&fake, false).unwrap();
-            assert!(!app.inbox.availability_unknown());
-            assert_eq!(app.inbox.pending_count(), 1);
-        }
+        let fake = FakeApplication::default();
+        let healthy = PendingInteraction {
+            id: "good-question".into(),
+            session: "good".into(),
+            branch: "branch".into(),
+            title: "Which target?".into(),
+            body: "Question".into(),
+            target: PendingTarget::Clarification(42),
+        };
+        let unavailable = PendingInteraction {
+            id: "unavailable".into(),
+            session: "bad".into(),
+            target: PendingTarget::Unavailable,
+            ..healthy.clone()
+        };
+        fake.pending_pages.borrow_mut().extend([
+            Ok(PendingPage {
+                rows: vec![unavailable, healthy.clone()],
+                next: None,
+                revision: (0, 0),
+                scanned: 2,
+                incomplete: true,
+                covers_scope: true,
+            }),
+            Ok(PendingPage {
+                rows: vec![healthy.clone()],
+                next: None,
+                revision: (0, 0),
+                scanned: 2,
+                incomplete: false,
+                covers_scope: true,
+            }),
+            Err("inventory unavailable".into()),
+            Ok(PendingPage {
+                rows: vec![healthy],
+                next: None,
+                revision: (0, 0),
+                scanned: 2,
+                incomplete: false,
+                covers_scope: true,
+            }),
+        ]);
+        let mut app = App::new(None);
+        app.inbox.project = true;
+        app.refresh_inbox(&fake, true).unwrap();
+        assert_eq!(app.inbox.pending_count(), 1);
+        assert!(app.inbox.availability_unknown());
+        assert_eq!(app.inbox.selected.as_deref(), Some("unavailable"));
+        app.refresh_inbox(&fake, false).unwrap();
+        assert!(!app.inbox.availability_unknown());
+        assert!(app.inbox.item().is_none());
+        assert!(app.refresh_inbox(&fake, true).is_err());
+        assert!(app.inbox.availability_unknown());
+        app.refresh_inbox(&fake, false).unwrap();
+        assert!(!app.inbox.availability_unknown());
+        assert!(app.inbox.item().is_none());
+        assert_eq!(fake.pending_reads.borrow().len(), 4);
+        assert!(
+            fake.queries.borrow().is_empty()
+                && fake.commands.borrow().is_empty()
+                && fake.workers.borrow().is_empty()
+        );
     }
 }

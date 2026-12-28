@@ -10,6 +10,7 @@ mod approval_prompt;
 mod approvals;
 mod artifact_history;
 mod artifact_review;
+mod attention_state;
 mod changes;
 mod check_dependencies;
 mod child_agent;

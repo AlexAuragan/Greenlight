@@ -68,12 +68,13 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
 
 ## Before further UI experiments
 
-**Review follow-up:** [Findings and implementation status](docs/78-architecture-and-mission-review.md#follow-up-implementation-status). R01 is fixed for fresh versioned requests, with unchanged legacy recovery retained; R02's count/failure safeguards and R04's duplicate-scan removal are implemented. The full pending-request inventory and remaining observation/storage/API findings are still open. No merge is implied by these fixes.
+**Review follow-up:** [Findings and implementation status](docs/78-architecture-and-mission-review.md#follow-up-implementation-status). R01 is fixed for fresh versioned requests, with unchanged legacy recovery retained; R02's backend inventory/paging and R04's duplicate-scan removal are implemented. Remaining observation/storage/API findings are still open. No merge is implied by these fixes.
 
 - [x] **Review R01:** budget-only config-file edits/restart can resume fresh saved requests with their exact messages/attempt and no tool replay; legacy fingerprints/projections keep their original contract.
 - [x] **Review R02 immediate safeguards:** partial count for capped project scans, per-session read-failure isolation and same-generation retry; 129-session and real/fake regressions.
 - [x] **Review R04:** use one captured workspace manifest per continuation validation.
-- [ ] **Review R02/R08 next:** backend pending-interaction inventory with bounded request pagination, truthful completeness and typed recovery/decision meaning; remove session-age-based omission before the chat-first interface.
+- [x] **Review R02 / R08 inventory:** backend-owned typed pending requests, 64-session/128-entry pages with explicit coverage/failures and visible next/previous navigation; older sessions and a single busy session remain reachable. Local approval channels remain process-owned. [Contract](docs/69-chat-first-ui-boundary.md#post-review-pending-interaction-inventory).
+- [ ] **Review R08 remaining:** replace prose-based blocker/command classification and terminal-letter decision transport with typed recovery/actions; inventory extraction alone does not close this finding.
 - [ ] **Review R03 and remaining findings:** bounded reference/read queries, transaction-local history reuse, prepared-input/storage/accounting duplication, pre-allocation checks and ownership/compatibility cleanup in the report's stated order.
 
 

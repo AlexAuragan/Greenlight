@@ -972,21 +972,34 @@ mod read_model_tests {
         );
         assert!(app.questions.pending.is_empty());
         assert!(app.questions.error.is_some());
-        for value in [
-            Value::ExecutionState(crate::session_execution::ExecutionState::Idle),
-            Value::History(HistoryView::Complete(Vec::new().into())),
-            Value::Reviewers(Some(reviewers)),
-            Value::ManagerClarifications(Vec::new()),
-        ] {
-            fake.responses.borrow_mut().push_back(Ok(Snapshot {
-                target: target.clone(),
-                revision: (1, 3),
-                value,
-            }));
-        }
-        fake.responses
+        fake.pending_pages
             .borrow_mut()
-            .push_back(Err("workspace unavailable in this fixture".into()));
+            .push_back(Ok(crate::application::PendingPage {
+                rows: reviewers
+                    .jobs
+                    .iter()
+                    .map(|job| {
+                        let question = job.target.question.as_ref().unwrap();
+                        crate::application::PendingInteraction {
+                            id: question.id.clone(),
+                            session: session.id.clone(),
+                            branch: session.active_branch.clone(),
+                            title: format!("{} agent", job.target.job),
+                            body: question.text.clone(),
+                            target: crate::application::PendingTarget::Question {
+                                child: job.target.job.clone(),
+                                attempt: job.target.attempt.clone(),
+                                question: question.id.clone(),
+                            },
+                        }
+                    })
+                    .collect(),
+                next: None,
+                revision: fake.generation.get(),
+                scanned: 1,
+                incomplete: false,
+                covers_scope: true,
+            }));
         app.load_inbox(&fake, true).unwrap();
         assert_eq!(app.inbox.pending_count(), 2);
         for (width, height) in [(56, 18), (120, 32)] {
@@ -1007,19 +1020,23 @@ mod read_model_tests {
         }
 
         assert!(app.inbox.rows.iter().any(|row|matches!(&row.target,crate::tui::inbox::Target::Question {child,attempt,question} if child=="safety" && attempt.as_deref()==Some("attempt") && question=="question-safety")));
-        for value in [
-            Value::ExecutionState(crate::session_execution::ExecutionState::Idle),
-            Value::History(HistoryView::Preview {
-                events: vec![],
-                reason: "incomplete request evidence".into(),
-            }),
-        ] {
-            fake.responses.borrow_mut().push_back(Ok(Snapshot {
-                target: target.clone(),
-                revision: (1, 4),
-                value,
+        fake.pending_pages
+            .borrow_mut()
+            .push_back(Ok(crate::application::PendingPage {
+                rows: vec![crate::application::PendingInteraction {
+                    id: "unavailable".into(),
+                    session: session.id.clone(),
+                    branch: session.active_branch.clone(),
+                    title: "Requests unavailable".into(),
+                    body: "incomplete request evidence".into(),
+                    target: crate::application::PendingTarget::Unavailable,
+                }],
+                next: None,
+                revision: fake.generation.get(),
+                scanned: 1,
+                incomplete: true,
+                covers_scope: true,
             }));
-        }
         app.load_inbox(&fake, true).unwrap();
         assert!(app.inbox.availability_unknown());
         assert_eq!(app.inbox.pending_count(), 0);

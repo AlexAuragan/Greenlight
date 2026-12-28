@@ -14,6 +14,18 @@ The default interaction should be one conversation with the main agent plus acti
 
 Acceptance scenario: describe a task, follow the main conversation, answer notifications, inspect the result and optionally open evidence. Ordinary work should not require knowledge of internal step IDs, agent profiles or pipeline navigation. Exact layout, main-agent authority and the mapping of inline notification replies remain design work; the current UI is a usable interim implementation.
 
+## Post-review pending-interaction inventory
+
+`Application::pending_interactions(scope, cursor)` now owns the saved Inbox projection. `None` scope reads project sessions through an indexed rowid keyset; a captured `Target` reads only its current branch. It returns plain `PendingInteraction` values for child questions/guidance, manager clarifications, recovery attention, unavailable state and another process's live ownership. Request IDs retain session/branch/question or checkpoint identity. A shared terminal-independent attention classifier supplies both the inventory and the existing TUI; widget colors and key actions remain in the frontend. This is a read-model extraction over existing records, not another scheduler or an authorization path.
+
+Each call inspects at most **64 sessions** and returns at most **128 persisted entries**, including unavailable markers. One busy session can span pages. Opaque in-process cursors bind the scope and, when resuming within a session, a digest of its projected request identities/bodies. Changed within-session requests require Refresh rather than skipping entries against an obsolete offset. New activity in newer sessions does not invalidate browsing older sessions; Refresh starts again and includes newly created sessions. Each page is a current observation, not a frozen multi-page database snapshot. Concurrent database changes during a query reject the observation. Cursors are not persisted, remote transport contracts or grants.
+
+`covers_scope` states whether all persisted candidates fit in this first page; `incomplete` flags read failures. A `LiveOwner` entry separately represents an unknown process-local decision count. Consumers must consider all three before claiming a complete count. Quiet pages can be empty while `next` still points to older sessions; that is not “no pending requests in the project.” Projection failures are isolated per session/query family, retain healthy requests and retry without a new database generation. Existing history/materialization limits still apply. The session/request limits bound enumeration and returned entries, not the cost of materializing a single permitted history; the review's R03/R07 read-path work remains.
+
+The TUI adds **[>] Next requests**, **[<] Previous requests** and **[R] Refresh**. Counts describe the loaded page and this process's pending prompts, with `+?` for partial/unavailable coverage; they are not accumulated project totals. Live channels are overlaid by the owning frontend and remain reachable even if their session is on another page. Reading another process's ownership never manufactures its permission channel. Opening still delegates to existing scoped inspection/command handlers, which revalidate native authority before effects. Paging itself starts no worker, provider request, tool, approval or reply.
+
+This addresses R02's session-age cutoff and the inventory-ownership portion of R08. It does not replace existing prose-based blocker classification or terminal-letter decision transport, optimize reviewer history loading, or implement GL-039's chat-first frontend.
+
 ## Initial separation audit — GL-038
 
 Historical baseline before R1–R8. The delivery records and acceptance matrix below describe the current implementation:

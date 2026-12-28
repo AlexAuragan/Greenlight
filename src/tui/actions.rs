@@ -14,6 +14,8 @@ pub(super) enum Action {
     InboxEvidence,
     InboxScope,
     RefreshInbox,
+    InboxNext,
+    InboxPrevious,
     InboxRow(usize),
     RawEvidence,
     RawEvents,
@@ -279,6 +281,8 @@ pub(super) const BINDINGS: &[Binding] = &[
     binding!(Inbox, '4', "Inbox"),
     binding!(AnswerPending, 'a', "Answer next question"),
     binding!(InboxScope, 'p', "Session / project"),
+    binding!(InboxNext, '>', "Next requests"),
+    binding!(InboxPrevious, '<', "Previous requests"),
     binding!(RefreshInbox, 'R', "Refresh Inbox"),
     binding!(InboxEvidence, 'e', "Inspect request"),
     Binding {

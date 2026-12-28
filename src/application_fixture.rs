@@ -19,6 +19,9 @@ pub(crate) struct FakeApplication {
     pub projects: RefCell<VecDeque<std::result::Result<ProjectState, String>>>,
     pub project_reads: std::cell::Cell<usize>,
     pub catalogs: RefCell<VecDeque<std::result::Result<SessionCatalog, String>>>,
+    pub pending_value: RefCell<Option<PendingPage>>,
+    pub pending_pages: RefCell<VecDeque<std::result::Result<PendingPage, String>>>,
+    pub pending_reads: RefCell<Vec<(Option<Target>, Option<PendingCursor>)>>,
     pub queries: RefCell<Vec<(Target, Query)>>,
     pub responses: RefCell<VecDeque<std::result::Result<Snapshot, String>>>,
     /// Repeatable, explicitly keyed read fixtures; queued responses override these.
@@ -101,6 +104,30 @@ impl Application for FakeApplication {
             .borrow_mut()
             .pop_front()
             .context("No fixture session catalog")?
+            .map_err(anyhow::Error::msg)
+    }
+    fn pending_interactions(
+        &self,
+        scope: Option<&Target>,
+        cursor: Option<&PendingCursor>,
+    ) -> Result<PendingPage> {
+        self.pending_reads
+            .borrow_mut()
+            .push((scope.cloned(), cursor.cloned()));
+        self.pending_pages
+            .borrow_mut()
+            .pop_front()
+            .or_else(|| self.pending_value.borrow().clone().map(Ok))
+            .unwrap_or_else(|| {
+                Ok(PendingPage {
+                    rows: vec![],
+                    next: None,
+                    revision: self.generation.get(),
+                    scanned: 0,
+                    incomplete: false,
+                    covers_scope: true,
+                })
+            })
             .map_err(anyhow::Error::msg)
     }
     fn query(&self, target: &Target, query: Query) -> Result<Snapshot> {
