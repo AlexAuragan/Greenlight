@@ -56,6 +56,14 @@ struct Reference {
     manager: bool,
     blob: Option<String>,
 }
+pub(crate) fn parse_reference(data: &str) -> Result<(bool, Option<String>)> {
+    let value: Value = serde_json::from_str(data)?;
+    if value.get("blob").is_none() {
+        bail!("Saved continuation reference is missing its blob field");
+    }
+    let reference: Reference = serde_json::from_value(value)?;
+    Ok((reference.manager, reference.blob))
+}
 pub fn pending_reference(
     history: &[(i64, String, String, String)],
     manager: bool,
@@ -65,13 +73,9 @@ pub fn pending_reference(
         .rev()
         .filter(|event| event.2 == "continuation.state")
     {
-        let value: Value = serde_json::from_str(&event.3)?;
-        if value.get("blob").is_none() {
-            bail!("Saved continuation reference is missing its blob field");
-        }
-        let reference: Reference = serde_json::from_value(value)?;
-        if reference.manager == manager {
-            return Ok(reference.blob);
+        let (is_manager, blob) = parse_reference(&event.3)?;
+        if is_manager == manager {
+            return Ok(blob);
         }
     }
     Ok(None)

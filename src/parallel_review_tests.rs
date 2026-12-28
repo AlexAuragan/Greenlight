@@ -1207,11 +1207,11 @@ fn reviewer_metadata_respects_branch_and_historical_cutoffs_and_bad_references()
         store.reviewer_snapshot(&selected).is_err(),
         "A visible invalid reference must not look like no requests"
     );
-    assert_eq!(store.history_materializations.get(), 1);
+    assert_eq!(store.history_materializations.get(), 0);
 }
 
 #[tokio::test]
-async fn current_and_archived_reviewer_observation_materialize_history_once() {
+async fn current_and_archived_reviewer_observation_reads_only_control_records() {
     let (root, mut engine, session) = fixture();
     script(&mut engine, vec![Err("pause A"), Err("pause B")]);
     engine.run(&session.id, None, None).await.unwrap();
@@ -1227,14 +1227,14 @@ async fn current_and_archived_reviewer_observation_materialize_history_once() {
         store.history_materializations.set(0);
         let snapshot = store.reviewer_snapshot(&selected).unwrap().unwrap();
         assert_eq!(snapshot.current, !archived);
-        assert_eq!(store.history_materializations.get(), 1);
+        assert_eq!(store.history_materializations.get(), 0);
         store.history_materializations.set(0);
         let historical = store
             .reviewer_snapshot_at(&selected, Some(snapshot.captured_through))
             .unwrap()
             .unwrap();
         assert!(!historical.current);
-        assert_eq!(store.history_materializations.get(), 1);
+        assert_eq!(store.history_materializations.get(), 0);
         assert_eq!(store.data_revision().unwrap(), before);
     }
     let reopened = Engine::open(root.path()).unwrap();
@@ -1244,5 +1244,42 @@ async fn current_and_archived_reviewer_observation_materialize_history_once() {
         .reviewer_snapshot(&session)
         .unwrap()
         .is_some());
-    assert_eq!(reopened.store.history_materializations.get(), 1);
+    assert_eq!(reopened.store.history_materializations.get(), 0);
+}
+
+#[tokio::test]
+async fn unrelated_large_events_do_not_change_reviewer_status_or_capture_identity() {
+    let (_root, mut engine, session) = fixture();
+    script(&mut engine, vec![Err("pause A"), Err("pause B")]);
+    engine.run(&session.id, None, None).await.unwrap();
+    let baseline = engine.store.reviewer_snapshot(&session).unwrap().unwrap();
+    let noise = engine
+        .store
+        .event(
+            &session,
+            Some("review"),
+            "tool.output",
+            &"unrelated output\n".repeat(10_000),
+        )
+        .unwrap();
+    engine.store.limits.materialized_bytes = 16 * 1024;
+    engine.store.history_materializations.set(0);
+    let after = engine.store.reviewer_snapshot(&session).unwrap().unwrap();
+    assert_eq!(after.checkpoint.id, baseline.checkpoint.id);
+    assert_eq!(after.current, baseline.current);
+    assert_eq!(after.states, baseline.states);
+    assert_eq!(after.errors, baseline.errors);
+    assert_eq!(after.captured_through, noise);
+    let historical = engine
+        .store
+        .reviewer_snapshot_at(&session, Some(baseline.captured_through))
+        .unwrap()
+        .unwrap();
+    assert_eq!(historical.captured_through, baseline.captured_through);
+    assert_eq!(historical.states, baseline.states);
+    assert_eq!(engine.store.history_materializations.get(), 0);
+    assert!(
+        engine.store.history(&session).is_err(),
+        "Exact full history keeps its original materialization bound"
+    );
 }

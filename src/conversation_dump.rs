@@ -61,6 +61,10 @@ pub(crate) fn save_message(store: &Store, message: &Value) -> Result<String> {
     Ok(id)
 }
 pub(crate) fn load_message(store: &Store, id: &str) -> Result<Value> {
+    load_json(store, id)
+}
+/// Verify the same immutable bytes before decoding directly to the needed type.
+pub(crate) fn load_json<T: serde::de::DeserializeOwned>(store: &Store, id: &str) -> Result<T> {
     if id.len() != 64
         || !id
             .bytes()

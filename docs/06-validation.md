@@ -1,5 +1,15 @@
 # Validation
 
+## Post-review reviewer control queries
+
+**1036 ordinary tests pass**: 1024 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Ordinary current/archived reviewer observations and cold reopen now assert **zero full-history materializations**. The existing compacted-child regression still asserts **one** for provenance validation. A scripted real group keeps identical checkpoint/current/status/error fields after a large unrelated tool output is added; capture watermarks include that event, and historical capture retains its prior watermark/status. Control reads succeed under a materialization budget that refuses exact full-history inspection. Existing question/guidance/command/stop/recovery tests retain native decision semantics.
+
+New native query tests compare selected-pointer lookup with the original history parser across workflow checkpoints, manager references and clears. They verify malformed newer manager references fail closed, an oversized old reference behind the selected pointer is not read, over-budget searches fail explicitly, and status events are step/attempt/cutoff scoped with no partial overflow inference. Checkpoint reads use the existing anchored/size/checksum validation followed by direct native serde decoding; no blob/record format or persisted projection changes.
+
+R03's selected-reference/control-history work is addressed. Full native checkpoint decoding remains in routine lists, including possible decoding of a pending non-review checkpoint before an archived group; compacted-group full-history validation and broader refresh/config invalidation also remain. [Current contract and limits](69-chat-first-ui-boundary.md#post-review-reviewer-control-reads). These tests use scripted/local inputs without inference or external-service requests; no end-to-end speedup is claimed.
+
 ## Post-review reviewer observation: transaction-local history reuse
 
 **1032 ordinary tests pass**: 1020 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

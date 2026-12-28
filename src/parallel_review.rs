@@ -1408,84 +1408,52 @@ impl crate::store::Store {
         }
         let live = execution_live && current.status == "running";
         let lineage = self.lineage(&selected.active_branch)?;
-        if let Some(cutoff) = through {
-            let mut last = 0;
-            for (branch, limit) in &lineage {
-                let branch_last: i64 = self.db.query_row(
-                    "SELECT coalesce(max(id),0) FROM events WHERE session=?1 AND branch=?2 AND id<=?3",
-                    rusqlite::params![selected.id, branch, limit], |row| row.get(0))?;
-                last = last.max(branch_last);
-            }
-            if cutoff < 0 || cutoff > last {
-                bail!("Reviewer capture cutoff is unavailable");
-            }
-        }
-        // Most sessions have no group. Use covering metadata, not event bodies,
-        // to establish absence, including inherited branch cutoffs.
-        let mut referenced = false;
-        let pending_kind = if through.is_none() {
-            "continuation.state"
-        } else {
-            "parallel.review-snapshot"
-        };
-        for (branch, limit) in lineage {
-            let present: bool = self.db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM events WHERE session=?1 AND branch=?2 AND id<=?3 AND kind IN (?4,?5))",
-                rusqlite::params![
-                    selected.id,
-                    branch,
-                    limit.min(through.unwrap_or(i64::MAX)),
-                    "parallel.review-snapshot",
-                    pending_kind,
-                ],
+        let mut last = 0;
+        let mut captured_through = 0;
+        for (branch, limit) in &lineage {
+            let branch_last: i64 = self.db.query_row(
+                "SELECT coalesce(max(id),0) FROM events WHERE session=?1 AND branch=?2 AND id<=?3",
+                rusqlite::params![selected.id, branch, limit],
                 |row| row.get(0),
             )?;
-            referenced |= present;
-            if referenced {
-                break;
-            }
+            last = last.max(branch_last);
+            let visible = if let Some(cutoff) = through {
+                self.db.query_row(
+                    "SELECT coalesce(max(id),0) FROM events WHERE session=?1 AND branch=?2 AND id<=?3",
+                    rusqlite::params![selected.id, branch, (*limit).min(cutoff)], |row| row.get(0))?
+            } else {
+                branch_last
+            };
+            captured_through = captured_through.max(visible);
         }
-        if !referenced {
-            return Ok(None);
+        if through.is_some_and(|cutoff| cutoff < 0 || cutoff > last) {
+            bail!("Reviewer capture cutoff is unavailable");
         }
-        let full_history = self.history(selected)?;
+        use crate::reviewer_observation::Reference;
         let pending: Option<crate::continuation::Checkpoint> = if through.is_none() {
-            crate::continuation::pending_reference(&full_history, false)?
+            self.reviewer_reference(selected, &lineage, None, Reference::Pending)?
                 .map(|reference| {
-                    serde_json::from_value(crate::conversation_dump::load_message(
-                        self, &reference,
-                    )?)
-                    .context("Invalid saved continuation")
+                    crate::conversation_dump::load_json(self, &reference)
+                        .context("Invalid saved continuation")
                 })
                 .transpose()?
         } else {
             None
         };
-        // Retain the full snapshot for validation; historical display borrows its bodies.
-        let history: Vec<_> = full_history
-            .iter()
-            .filter(|event| through.is_none_or(|cutoff| event.0 <= cutoff))
-            .collect();
-        let cp = if let Some(cp) = pending
-            .as_ref()
-            .filter(|cp| matches!(&cp.frame, Frame::ParallelReview { .. }))
+        let pending_id = pending.as_ref().map(|checkpoint| checkpoint.id.clone());
+        // Decode to the native type once, without an intermediate full JSON
+        // tree or a clone of the checkpoint's conversations.
+        let cp = if let Some(cp) =
+            pending.filter(|cp| matches!(&cp.frame, Frame::ParallelReview { .. }))
         {
-            cp.clone()
+            cp
         } else {
-            let Some(event) = history
-                .iter()
-                .rev()
-                .find(|e| e.2 == "parallel.review-snapshot")
+            let Some(reference) =
+                self.reviewer_reference(selected, &lineage, through, Reference::Archived)?
             else {
                 return Ok(None);
             };
-            let value: Value = serde_json::from_str(&event.3)?;
-            serde_json::from_value(crate::conversation_dump::load_message(
-                self,
-                value["blob"]
-                    .as_str()
-                    .context("Missing review snapshot reference")?,
-            )?)?
+            crate::conversation_dump::load_json(self, &reference)?
         };
         if !matches!(cp.schema_version, 3..=14 | 16)
             || cp.session != selected.id
@@ -1495,8 +1463,28 @@ impl crate::store::Store {
         {
             bail!("Review snapshot identity mismatch");
         }
-        self.validate_child_projections_from_history(selected, &cp, true, &full_history)?;
+        let full_history = if crate::context_child_projection::has_links(&cp.frame) {
+            Some(self.history(selected)?)
+        } else {
+            None
+        };
+        self.validate_child_projections_from_history(
+            selected,
+            &cp,
+            true,
+            full_history.as_deref().map_or(&[], Vec::as_slice),
+        )?;
         let (start,end):(i64,Option<i64>)=self.db.query_row("SELECT start_event,end_event FROM step_attempts WHERE id=?1 AND session=?2 AND branch=?3",rusqlite::params![cp.attempt,cp.session,cp.branch],|r|Ok((r.get(0)?,r.get(1)?)))?;
+        let status_events = if full_history.is_none() {
+            Some(self.reviewer_status_events(selected, &lineage, &cp.step, start, end, through)?)
+        } else {
+            None
+        };
+        let history = full_history
+            .as_deref()
+            .map(Vec::as_slice)
+            .or(status_events.as_deref())
+            .unwrap_or(&[]);
         let owner = self.steering(selected)?;
         let mut stoppable = Vec::new();
         let mut states = Vec::new();
@@ -1505,13 +1493,14 @@ impl crate::store::Store {
             unreachable!()
         };
         let current =
-            pending.as_ref().is_some_and(|p| p.id == cp.id) && current.current_step == cp.step;
+            pending_id.as_deref() == Some(cp.id.as_str()) && current.current_step == cp.step;
         for job in jobs {
             let event = history
                 .iter()
                 .rev()
                 .filter(|e| {
                     e.0 >= start
+                        && through.is_none_or(|cutoff| e.0 <= cutoff)
                         && end.is_none_or(|end| e.0 <= end)
                         && e.1 == cp.step
                         && matches!(
@@ -1650,7 +1639,7 @@ impl crate::store::Store {
         }
         tx.commit()?;
         Ok(Some(Snapshot {
-            captured_through: history.last().map_or(0, |event| event.0),
+            captured_through,
             checkpoint: cp,
             states,
             errors,

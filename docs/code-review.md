@@ -1,3 +1,11 @@
+## Post-review reviewer controls: select records before materializing
+
+Reviewer observation now finds the newest workflow continuation/clear or archived group reference through the covering event-kind index. It shares the strict continuation parser, respects fork/historical cutoffs, and applies payload/count/materialization bounds before fetching required reference bodies. Ordinary groups read only the six relevant host status kinds in the captured step-attempt window. Status inference, addressed replies/guidance, owner liveness and native decision guards retain their existing policy. Unrelated output bodies cannot exhaust a control query; required-record failures remain errors.
+
+Verified anchored checkpoint bytes decode directly into the native type without an intermediate full JSON tree. Pending group selection moves the checkpoint, eliminating a conversation clone. Current and archived ordinary groups require zero full-history reads; compacted groups keep one for all provenance checks. Capture watermarks still include unrelated visible events. R03 remains open for lightweight validated checkpoint summaries and broader refresh invalidation; a selected native frame is still decoded. [Detailed scope](69-chat-first-ui-boundary.md#post-review-reviewer-control-reads).
+
+**Verification:** 1036 ordinary tests pass (1024 unit, six architecture checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation. Nineteen opt-in cases remain ignored. Regressions cover pointer/parser equivalence, required-record limits, unrelated oversized outputs, current/historical capture identity and zero ordinary/one compacted-group full-history reads. No merge or paid inference is included.
+
 ## Post-review reviewer observation: remove repeated work
 
 Reviewer reads now share one transaction-local history through pending-reference lookup, status assembly and compacted-child candidate/plan/provenance checks. Historical lists borrow event bodies. A covering event-kind index supplies branch/cutoff-aware absence checks before any body materialization. There is no transaction-cache relaxation, scheduler, decision-policy change or new notification table; existing stores build the additional index once on open.

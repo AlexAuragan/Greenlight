@@ -73,6 +73,7 @@ mod resource_limits;
 mod restore;
 mod review_workflow;
 mod reviewer_guidance;
+mod reviewer_observation;
 mod reviewer_presentation;
 mod reviewer_state;
 mod sandbox;
