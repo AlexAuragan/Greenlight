@@ -22,9 +22,9 @@ struct Fixture {
 }
 impl Fixture {
     fn new(staged: bool) -> Self {
-        Self::sized(staged, false)
+        Self::sized(staged, false, false)
     }
-    fn sized(staged: bool, large: bool) -> Self {
+    fn sized(staged: bool, large: bool, legacy: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         fs::create_dir_all(root.path().join("workflows/demo")).unwrap();
         fs::write(root.path().join("greenlight.yaml"), "provider:\n  model: fixture\n  auth: none\n  base_url: http://127.0.0.1:9/v1\nmodel_roles:\n  summarizer: memory-fixture\n").unwrap();
@@ -108,7 +108,13 @@ impl Fixture {
         let mut sibling = job.clone();
         sibling.id = "right".into();
         *engine.frame.borrow_mut() = Frame::ParallelReview {
-            baseline: engine.continuation_fingerprint(&s).unwrap(),
+            baseline: if legacy {
+                engine
+                    .continuation_fingerprint_like(&s, &"0".repeat(64))
+                    .unwrap()
+            } else {
+                engine.continuation_fingerprint(&s).unwrap()
+            },
             jobs: vec![job.clone(), sibling],
         };
         let source = engine
@@ -590,7 +596,7 @@ async fn manager_slot_is_independent_and_completed_group_can_enter_verification(
 
 #[tokio::test]
 async fn bounded_child_prefix_binds_both_phase_forms_and_preserves_sibling_and_suffix() {
-    let f = Fixture::sized(false, true);
+    let f = Fixture::sized(false, true, false);
     let id = f.generate().await;
     let candidate = f.engine.store.context_memory(&f.s, &id).unwrap();
     assert_eq!(candidate.schema_version, 14);
@@ -630,7 +636,7 @@ async fn old_child_memory_versions_remain_reopenable_after_scoped_prompt_upgrade
         (false, crate::context_memory::Contract::SourceBullets),
         (true, crate::context_memory::Contract::SourceBullets),
     ] {
-        let f = Fixture::sized(false, large);
+        let f = Fixture::sized(false, large, false);
         let id =
             crate::context_memory::tests::historical_candidate(&f.engine, &f.s, f.plan, contract)
                 .await;
@@ -657,4 +663,17 @@ async fn old_child_memory_versions_remain_reopenable_after_scoped_prompt_upgrade
             .validate_child_projections(&f.s, &cp, true)
             .unwrap();
     }
+}
+
+#[tokio::test]
+async fn legacy_supervisor_identity_survives_child_memory_generation_and_publication() {
+    let f = Fixture::sized(false, false, true);
+    assert!(!f.source.fingerprint.starts_with("v2:"));
+    let id = f.generate().await;
+    let saved = f.publish(f.frame(&id)).unwrap();
+    assert_eq!(saved.schema_version, 16);
+    assert_eq!(saved.fingerprint, f.source.fingerprint);
+    let reopened = Engine::open(f.root.path()).unwrap();
+    reopened.validate_continuation(&f.s, &saved).unwrap();
+    assert_eq!(f.script.lock().unwrap().requests.len(), 1);
 }

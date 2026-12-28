@@ -1,5 +1,15 @@
 # Validation
 
+## First post-review fixes — saved-input identity and partial Inbox status
+
+**1025 ordinary tests pass**: 1013 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Native scripted workflow regressions exhaust a one-request budget after a read, edit `.greenlight/config.yaml`, `greenlight.yaml` or `stepwright.yaml` on disk, reopen the worker and resume the exact stored messages and attempt with no replayed read. Separate cases cover harmless formatting; provider/default-profile, permission, routing, conversation-limit, source and workflow changes; live frozen workers; selected/inactive config paths; unchanged legacy checkpoints; and unsupported identity versions. Legacy root and child compaction candidates publish/reopen under their captured identity contract. These use local scripted completions and no paid inference.
+
+A native 129-session test checks the capped project count is partial (`+?`) and an older request remains accessible through session scope. Fake-adapter tests keep healthy requests visible beside execution/clarification failures and verify read-failure recovery without a database-generation change, including forced catalog refresh failure. Expired selection does not retarget a healthy request and no command/worker is dispatched.
+
+New fingerprints use `v2:` normalized selected-config identity; unprefixed legacy hashes retain raw-file semantics and an explicit diagnostic on mismatch. The same captured manifest supplies scan-completeness and fingerprint checks. **Scope:** R01/R04 addressed, immediate R02 safeguards implemented. Full pending-work inventory/pagination and the remaining [review findings](78-architecture-and-mission-review.md#follow-up-implementation-status) remain open; the 128-session scan was not relabelled complete or made unbounded.
+
 ## GL-038 R8 — boundary cleanup and acceptance
 
 **1016 ordinary tests pass**: 1004 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Combined fake-adapter flows exercise startup → two Inbox questions → exact focused child chat → stale-reply refusal → literal reply and returned continuation; running/provider-retry/queued-permission flows cover dismiss/reopen, request-ID replies, worker loss, late-key refusal and drafts. Actual TestBackend renders cover 48×24 and 120×32, with decision blocking at 48×18. Frozen revert previews and invalidations are also rendered. These fake flows do not open Store, consume credentials, start native workers or dispatch inference/tools.

@@ -1748,3 +1748,34 @@ async fn historical_source_only_prompt_still_verifies_publishes_and_reopens() {
         Some(5)
     );
 }
+
+#[tokio::test]
+async fn legacy_input_identity_survives_memory_generation_publication_and_reopen() {
+    let mut f = Fixture::new();
+    // Reconstruct the unprefixed identity contract used before budget normalization.
+    let legacy = f
+        .engine
+        .continuation_fingerprint_like(&f.session, &"0".repeat(64))
+        .unwrap();
+    f.source.fingerprint = legacy.clone();
+    f.engine
+        .store
+        .save_continuation(&f.session, &f.source)
+        .unwrap();
+    let id = f.generate().await;
+    assert_eq!(
+        f.engine
+            .store
+            .context_memory(&f.session, &id)
+            .unwrap()
+            .fingerprint,
+        legacy
+    );
+    let saved = f.publish(&id).unwrap();
+    assert_eq!(saved.fingerprint, legacy);
+    assert_eq!(saved.schema_version, 15);
+    f.release();
+    let reopened = Engine::open(f.root.path()).unwrap();
+    reopened.validate_continuation(&f.session, &saved).unwrap();
+    assert_eq!(f.script.lock().unwrap().requests.len(), 1);
+}

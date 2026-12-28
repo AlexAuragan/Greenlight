@@ -33,6 +33,7 @@ pub(super) struct Inbox {
     pub project: bool,
     generation: Option<String>,
     pub note: String,
+    pub incomplete: bool,
 }
 impl Inbox {
     pub fn pending_count(&self) -> usize {
@@ -42,9 +43,11 @@ impl Inbox {
             .count()
     }
     pub fn availability_unknown(&self) -> bool {
-        self.rows
-            .iter()
-            .any(|row| matches!(row.target, Target::Unavailable))
+        self.incomplete
+            || self
+                .rows
+                .iter()
+                .any(|row| matches!(row.target, Target::Unavailable))
             || self.note.contains("unavailable")
             || self.note.contains("unknown")
     }
@@ -78,9 +81,17 @@ impl App {
             .filter(|p| p.live.is_pending())
             .cloned()
             .collect::<Vec<_>>();
+        let generation = match application.generation() {
+            Ok(generation) => generation,
+            Err(error) => {
+                self.inbox.incomplete = true;
+                self.inbox.generation = None;
+                return Err(error);
+            }
+        };
         let key = format!(
             "{:?}:{:?}:{}:{:?}",
-            application.generation()?,
+            generation,
             session.as_ref().map(|s| (&s.id, &s.active_branch)),
             self.inbox.project,
             live.iter().map(|p| p.request_id).collect::<Vec<_>>()
@@ -88,6 +99,9 @@ impl App {
         if !force && self.inbox.generation.as_ref() == Some(&key) {
             return Ok(());
         }
+        // A failed refresh must never leave the old count looking complete.
+        self.inbox.incomplete = true;
+        self.inbox.generation = None;
         let previous = self.inbox.selected.clone();
         let mut rows = Vec::new();
         let mut sessions = if self.inbox.project {
@@ -95,8 +109,9 @@ impl App {
         } else {
             session.into_iter().collect()
         };
-        self.inbox.note = if sessions.len() > 128 {
-            "Project scope limited to 128 sessions; additional sessions not loaded.".into()
+        self.inbox.incomplete = sessions.len() > 128;
+        self.inbox.note = if self.inbox.incomplete {
+            "Project scope limited to 128 sessions; pending count is partial. Open an older session to inspect its requests.".into()
         } else {
             String::new()
         };
@@ -113,11 +128,24 @@ impl App {
                 })
             };
             let scope = crate::application::Target::from(&s);
-            let (_, execution) = application
-                .query(&scope, crate::application::Query::ExecutionState)?
-                .unpack(&scope)?;
-            let crate::application::Value::ExecutionState(execution) = execution else {
-                bail!("Unexpected application execution snapshot");
+            let execution = application
+                .query(&scope, crate::application::Query::ExecutionState)
+                .and_then(|snapshot| snapshot.unpack(&scope))
+                .and_then(|(_, value)| match value {
+                    crate::application::Value::ExecutionState(execution) => Ok(execution),
+                    _ => bail!("Unexpected application execution snapshot"),
+                });
+            let execution = match execution {
+                Ok(execution) => execution,
+                Err(error) => {
+                    add(
+                        "execution-unavailable".into(),
+                        "Execution status unavailable".into(),
+                        format!("{error:#}"),
+                        Target::Unavailable,
+                    );
+                    continue;
+                }
             };
             if execution == crate::session_execution::ExecutionState::Live
                 && self
@@ -245,7 +273,12 @@ impl App {
                         );
                     }
                 }
-                Ok(_) => bail!("Unexpected manager clarification response"),
+                Ok(_) => add(
+                    "clarifications-unavailable".into(),
+                    "Manager requests unavailable".into(),
+                    "Unexpected manager clarification response".into(),
+                    Target::Unavailable,
+                ),
                 Err(error) => add(
                     "clarifications-unavailable".into(),
                     "Manager requests unavailable".into(),
@@ -278,7 +311,17 @@ impl App {
         if force && self.inbox.selected.is_none() {
             self.inbox.selected = self.inbox.rows.first().map(|row| row.id.clone());
         }
-        self.inbox.generation = Some(key);
+        // Retry transient read failures even when no database commit changes the key.
+        self.inbox.generation = if self
+            .inbox
+            .rows
+            .iter()
+            .any(|row| matches!(row.target, Target::Unavailable))
+        {
+            None
+        } else {
+            Some(key)
+        };
         Ok(())
     }
     pub(super) fn open_inbox_item(
@@ -611,5 +654,187 @@ mod tests {
             .iter()
             .any(|r| matches!(r.target, Target::Unavailable)));
         store.finish_execution(&s.id, &owner, None).unwrap();
+    }
+    #[test]
+    fn limited_project_inbox_marks_its_count_partial_and_session_scope_can_reach_older_requests() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let oldest = store
+            .create("demo", "Old unanswered request", "work")
+            .unwrap();
+        clarification(&store, &oldest);
+        let mut newest = oldest.clone();
+        for index in 0..128 {
+            newest = store
+                .create("demo", &format!("New session {index}"), "work")
+                .unwrap();
+        }
+        clarification(&store, &newest);
+        let application = crate::application::LiveApplication::new(&store);
+        let mut app = App::new(Some(&oldest.id));
+        app.refresh(&application).unwrap();
+        app.inbox.project = true;
+        app.refresh_inbox(&application, true).unwrap();
+        assert_eq!(app.inbox.pending_count(), 1);
+        assert!(app.inbox.incomplete && app.inbox.availability_unknown());
+        assert!(app.inbox.note.contains("pending count is partial"));
+        assert!(app.inbox.rows.iter().all(|row| row.session != oldest.id));
+        let rendered =
+            crate::tui::presentation_tests::screen(&mut app, 120, 32, "inbox-limited-partial");
+        let text = rendered
+            .content
+            .iter()
+            .map(|cell| cell.symbol())
+            .collect::<String>();
+        assert!(text.contains("1+?"));
+        app.inbox.project = false;
+        app.refresh_inbox(&application, true).unwrap();
+        assert!(!app.inbox.incomplete && !app.inbox.availability_unknown());
+        assert_eq!(app.inbox.pending_count(), 1);
+        assert_eq!(app.inbox.item().unwrap().session, oldest.id);
+        assert!(app.runner.is_none() && app.manager_job.is_none());
+    }
+
+    #[test]
+    fn one_session_read_failure_preserves_healthy_requests_and_retries_without_a_commit() {
+        use crate::application::{
+            fixture::FakeApplication, HistoryView, Query, SessionCatalog, Target as Scope, Value,
+        };
+        for fail_execution in [true, false] {
+            let fake = FakeApplication::default();
+            let bad = Session {
+                id: "bad".into(),
+                active_branch: "branch-bad".into(),
+                workflow: "demo".into(),
+                goal: "Unavailable owner".into(),
+                current_step: "work".into(),
+                status: "ready".into(),
+            };
+            let good = Session {
+                id: "good".into(),
+                active_branch: "branch-good".into(),
+                goal: "Healthy question".into(),
+                ..bad.clone()
+            };
+            for _ in 0..2 {
+                fake.catalogs.borrow_mut().push_back(Ok(SessionCatalog {
+                    sessions: vec![bad.clone(), good.clone()],
+                    activity: Default::default(),
+                }));
+            }
+            for session in [&bad, &good] {
+                let values = [
+                    (
+                        Query::ExecutionState,
+                        Value::ExecutionState(crate::session_execution::ExecutionState::Idle),
+                    ),
+                    (
+                        Query::History,
+                        Value::History(HistoryView::Complete(Vec::new().into())),
+                    ),
+                    (Query::Reviewers, Value::Reviewers(None)),
+                    (
+                        Query::ManagerClarifications,
+                        Value::ManagerClarifications(if session.id == good.id {
+                            vec![crate::manager::Clarification {
+                                event: 42,
+                                content: "Which target?".into(),
+                                automatic: false,
+                                answered: false,
+                            }]
+                        } else {
+                            vec![]
+                        }),
+                    ),
+                    (
+                        Query::Workspace,
+                        Value::Workspace(Box::new(crate::workspace_view::SessionWorkspace {
+                            goal: session.goal.clone(),
+                            steps: vec![],
+                            attempt: None,
+                            attempt_number: 1,
+                            next_attempt: false,
+                            objective: "Observe".into(),
+                            outputs: Some(vec![]),
+                            context_source: "fixture".into(),
+                            inputs: Some(vec![]),
+                            approval_events: vec![],
+                            verification: "not run".into(),
+                            blocker: None,
+                            primary: crate::workspace_view::PrimaryAction::Resume,
+                            warning: None,
+                        })),
+                    ),
+                ];
+                fake.values.borrow_mut().extend(
+                    values
+                        .into_iter()
+                        .map(|(query, value)| (Scope::from(session), query, value)),
+                );
+            }
+            if fail_execution {
+                fake.responses
+                    .borrow_mut()
+                    .push_back(Err("owner status unavailable".into()));
+            } else {
+                fake.values
+                    .borrow_mut()
+                    .iter_mut()
+                    .find(|(target, query, _)| {
+                        *target == Scope::from(&bad) && *query == Query::ManagerClarifications
+                    })
+                    .unwrap()
+                    .2 = Value::ExecutionState(crate::session_execution::ExecutionState::Idle);
+            }
+            let mut app = App::new(Some(&bad.id));
+            app.sessions = vec![bad.clone(), good.clone()];
+            app.inbox.project = true;
+            app.refresh_inbox(&fake, true).unwrap();
+            assert_eq!(app.inbox.pending_count(), 1);
+            assert!(app.inbox.availability_unknown());
+            assert!(app.inbox.rows.iter().any(
+                |row| row.session == good.id && matches!(row.target, Target::Clarification(42))
+            ));
+            let unavailable = app
+                .inbox
+                .rows
+                .iter()
+                .find(|row| matches!(row.target, Target::Unavailable))
+                .unwrap()
+                .id
+                .clone();
+            app.inbox.selected = Some(unavailable);
+            fake.values
+                .borrow_mut()
+                .iter_mut()
+                .find(|(target, query, _)| {
+                    *target == Scope::from(&bad) && *query == Query::ManagerClarifications
+                })
+                .unwrap()
+                .2 = Value::ManagerClarifications(vec![]);
+            // Same generation: a transient failure must not be cached indefinitely.
+            app.refresh_inbox(&fake, false).unwrap();
+            assert_eq!(app.inbox.pending_count(), 1);
+            assert!(!app.inbox.availability_unknown());
+            assert!(
+                app.inbox.item().is_none(),
+                "An expired row must not retarget a healthy request"
+            );
+            assert!(fake.commands.borrow().is_empty() && fake.workers.borrow().is_empty());
+            // A forced catalog failure must also invalidate the old generation key.
+            fake.catalogs
+                .borrow_mut()
+                .push_back(Err("catalog unavailable".into()));
+            assert!(app.refresh_inbox(&fake, true).is_err());
+            assert!(app.inbox.availability_unknown());
+            assert_eq!(app.inbox.pending_count(), 1);
+            fake.catalogs.borrow_mut().push_back(Ok(SessionCatalog {
+                sessions: vec![bad.clone(), good.clone()],
+                activity: Default::default(),
+            }));
+            app.refresh_inbox(&fake, false).unwrap();
+            assert!(!app.inbox.availability_unknown());
+            assert_eq!(app.inbox.pending_count(), 1);
+        }
     }
 }

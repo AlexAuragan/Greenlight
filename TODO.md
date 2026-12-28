@@ -60,13 +60,22 @@ P0/P1 feature work, installer, TUI redesign and recovery improvements merged int
         - [x] Complete controlled verified-HTTPS/auth acceptance: real TLS with an ephemeral test CA, unknown-CA/wrong-host rejection, missing/incorrect credential 401s, and full effect/recovery runs with bearer and API-key headers. Production trust remains unchanged; arbitrary public SaaS/OAuth/proxy compatibility is not inferred.
 
 
-**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction stays experimental and explicitly opt-in; general quality/automatic-policy acceptance remains a conditional future gate, with no automatic model selection or fallback. **Next: review/merge the completed GL-038 boundary, then GL-039 chat-first frontend**; GL-041 host-CA support is implemented below. Indexing stays conditional on measured retrieval need; GL-022 is not marked complete.
+**Working assumption:** API models are the normal path; local Ollama support remains optional. No more local-model runs or GPU tuning are required to progress. Compaction stays experimental and explicitly opt-in; general quality/automatic-policy acceptance remains a conditional future gate, with no automatic model selection or fallback. **Next: post-review pending-interaction/read-path cleanup before GL-039 chat-first frontend**; GL-041 host-CA support is implemented below. Indexing stays conditional on measured retrieval need; GL-022 is not marked complete.
 
 ## Provider transport follow-up
 
 - [x] **GL-041** — Implemented on the feature branch, not yet merged: freeze inherited absolute `SSL_CERT_FILE` certificates or loading failure before checkout dotenv; share the bounded 1 MiB snapshot across default/routed providers and pricing. Project dotenv cannot fill missing trust, repair an invalid snapshot or replace it. Invalid/nonregular/oversized bundles fail closed; roots survive file changes until restart. Real CLI loopback tests cover default/routed HTTPS, hostname rejection and dotenv isolation; the production CLI also fetches the DeepInfra model catalogue with no inference or private CA adapter. [Contract and verification](docs/77-provider-host-trust.md).
 
 ## Before further UI experiments
+
+**Review follow-up:** [Findings and implementation status](docs/78-architecture-and-mission-review.md#follow-up-implementation-status). R01 is fixed for fresh versioned requests, with unchanged legacy recovery retained; R02's count/failure safeguards and R04's duplicate-scan removal are implemented. The full pending-request inventory and remaining observation/storage/API findings are still open. No merge is implied by these fixes.
+
+- [x] **Review R01:** budget-only config-file edits/restart can resume fresh saved requests with their exact messages/attempt and no tool replay; legacy fingerprints/projections keep their original contract.
+- [x] **Review R02 immediate safeguards:** partial count for capped project scans, per-session read-failure isolation and same-generation retry; 129-session and real/fake regressions.
+- [x] **Review R04:** use one captured workspace manifest per continuation validation.
+- [ ] **Review R02/R08 next:** backend pending-interaction inventory with bounded request pagination, truthful completeness and typed recovery/decision meaning; remove session-age-based omission before the chat-first interface.
+- [ ] **Review R03 and remaining findings:** bounded reference/read queries, transaction-local history reuse, prepared-input/storage/accounting duplication, pre-allocation checks and ownership/compatibility cleanup in the report's stated order.
+
 
 - [x] **GL-038** — Frontend/backend application boundary implemented and verified on `feat/api-context-evaluation`; **not yet merged**. [Contract and acceptance matrix](docs/69-chat-first-ui-boundary.md#r8c-acceptance-matrix). One application adapter supplies the whole production TUI, with owned snapshots, scoped commands, neutral reviewer state, structured inspections and shared terminal-independent formatting. Fake-backed startup/Inbox/chat/retry/confirmation/render flows and import-direction checks pass alongside native policy/CLI regressions. Execution, permissions, ownership, branching and persistence remain in the existing backend. No second scheduler or mandatory HTTP/framework rewrite. **GL-039's prerequisite is complete.**
   - [x] First query slice: remove production TUI SQL in child chat, activity grouping and workspace metadata; expose scoped backend query results, reuse bounded lineage-aware attempts, and test grouping/navigation with plain snapshots without a database. Shared workspace width calculations no longer depend on Ratatui.

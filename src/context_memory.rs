@@ -397,7 +397,6 @@ impl Engine {
             let selection = (selected.candidates != plan.candidates).then(|| selected.candidates.clone());
             let plan = selected;
             let progress = crate::context_evidence::Progress::capture(&self.store, &s, &plan, &original)?;
-            let fingerprint = self.continuation_fingerprint(&s)?;
             let pending = self.store.pending_continuation(&s, false)?;
             if pending.as_ref().is_some_and(|cp| {
                 matches!(
@@ -426,9 +425,6 @@ impl Engine {
                     &self.store,
                     plan.supervisor.as_deref().context("Missing child source")?,
                 )?)?;
-                if cp.fingerprint != fingerprint {
-                    bail!("Child source inputs changed; original context retained");
-                }
                 let Frame::ParallelReview { jobs, .. } = &cp.frame else {
                     bail!("Missing child supervisor");
                 };
@@ -440,6 +436,13 @@ impl Engine {
                     bail!("Repeated child compaction is unsupported");
                 }
                 source = Some(cp);
+            }
+            let fingerprint = match &source {
+                Some(cp) => self.continuation_fingerprint_like(&s, &cp.fingerprint)?,
+                None => self.continuation_fingerprint(&s)?,
+            };
+            if plan.actor.is_some() && source.as_ref().is_some_and(|cp| cp.fingerprint != fingerprint) {
+                bail!("Child source inputs changed; original context retained");
             }
             if plan.actor.is_none() {
                 if let Some(cp) = &source {
@@ -485,7 +488,7 @@ impl Engine {
             let memory = Memory::Bullets(crate::context_evidence::Bullets::parse(&raw)?);
             let prepared = project(&plan, &original, &memory, Contract::GroupedSource, Some(&progress))?;
             let current = self.store.session(session)?;
-            if self.continuation_fingerprint(&s)? != fingerprint
+            if self.continuation_fingerprint_like(&s, &fingerprint)? != fingerprint
                 || current.active_branch != s.active_branch
                 || current.current_step != s.current_step
                 || current.goal != s.goal

@@ -199,6 +199,25 @@ impl Store {
         Ok(())
     }
 }
+/// The checkpoint schema describes execution frames; this prefix versions input identity.
+/// Legacy hashes retain their exact serialization and raw configuration-file coverage.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FingerprintVersion {
+    Legacy,
+    BudgetNormalized,
+}
+impl FingerprintVersion {
+    fn of(reference: &str) -> Result<Self> {
+        let (version, digest) = match reference.strip_prefix("v2:") {
+            Some(digest) => (Self::BudgetNormalized, digest),
+            None => (Self::Legacy, reference),
+        };
+        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            bail!("Unsupported saved input fingerprint; checkpoint retained");
+        }
+        Ok(version)
+    }
+}
 impl Engine {
     pub(crate) fn continuation_fingerprint(&self, s: &Session) -> Result<String> {
         let workflow = crate::config::load_workflow(&self.root, &s.workflow)?;
@@ -209,7 +228,54 @@ impl Engine {
         s: &Session,
         workflow: &crate::config::LoadedWorkflow,
     ) -> Result<String> {
-        let scan = crate::workspace::scan(&self.root)?;
+        self.fingerprint_from_scan(
+            s,
+            workflow,
+            crate::workspace::scan(&self.root)?,
+            FingerprintVersion::BudgetNormalized,
+        )
+    }
+    /// Recompute using the identity contract of an already captured checkpoint/candidate.
+    pub(crate) fn continuation_fingerprint_like(
+        &self,
+        s: &Session,
+        reference: &str,
+    ) -> Result<String> {
+        let version = FingerprintVersion::of(reference)?;
+        let workflow = crate::config::load_workflow(&self.root, &s.workflow)?;
+        self.fingerprint_from_scan(s, &workflow, crate::workspace::scan(&self.root)?, version)
+    }
+    fn fingerprint_from_scan(
+        &self,
+        s: &Session,
+        workflow: &crate::config::LoadedWorkflow,
+        mut scan: crate::workspace::Manifest,
+        version: FingerprintVersion,
+    ) -> Result<String> {
+        if version == FingerprintVersion::BudgetNormalized {
+            // Normalize only the selected, model-private control file. Every other
+            // project/config path keeps its original source hash and presence check.
+            let path = crate::paths::config_path(&self.root)?;
+            let relative = path
+                .strip_prefix(&self.root)?
+                .to_str()
+                .context("Configuration path is not UTF-8")?;
+            let digest = scan
+                .files
+                .get_mut(relative)
+                .context("Selected configuration is absent from the workspace scan")?;
+            // Re-read disk configuration even in a live worker: self.cfg is frozen.
+            // A permission/model/etc. edit must still invalidate its saved request.
+            let mut observed = crate::config::load_config(&self.root).context(INPUT_CHANGED)?;
+            observed.budgets = Default::default();
+            // Config serialization omits the pre-selection default provider.
+            // Its non-budget settings must stay bound even with a named profile active.
+            let bytes = serde_json::to_vec(&(&observed, &observed.original_provider))?;
+            *digest = crate::workspace::FileDigest {
+                size: bytes.len() as u64,
+                sha256: format!("{:x}", Sha256::digest(&bytes)),
+            };
+        }
         let controls: Vec<_> = self
             .store
             .history(s)?
@@ -312,7 +378,11 @@ impl Engine {
         if !plans.is_empty() {
             bytes.extend_from_slice(&serde_json::to_vec(&plans)?);
         }
-        Ok(format!("{:x}", Sha256::digest(bytes)))
+        let digest = format!("{:x}", Sha256::digest(bytes));
+        Ok(match version {
+            FingerprintVersion::Legacy => digest,
+            FingerprintVersion::BudgetNormalized => format!("v2:{digest}"),
+        })
     }
     /// Save only at a confirmed coding boundary, never an unfinished tool.
     pub(crate) fn checkpoint_interrupted_coding(
@@ -363,6 +433,13 @@ impl Engine {
         };
         let fingerprint = match &frame {
             Frame::ParallelReview { baseline, .. } => baseline.clone(),
+            Frame::Coding {
+                projection: Some(id),
+                ..
+            } => {
+                let candidate = self.store.context_memory(s, id)?;
+                self.continuation_fingerprint_like(s, &candidate.fingerprint)?
+            }
             _ => self.continuation_fingerprint(s)?,
         };
         let cp = Checkpoint {
@@ -475,14 +552,25 @@ impl Engine {
         {
             bail!("Saved request was replaced or completed; refresh before retrying");
         }
-        if !crate::workspace::scan(&self.root)?.skipped.is_empty() {
+        let version = FingerprintVersion::of(&cp.fingerprint)?;
+        let scan = crate::workspace::scan(&self.root)?;
+        if !scan.skipped.is_empty() {
             bail!("Workspace scan omitted files; saved request cannot safely continue. Start a fresh attempt.");
         }
         if cp.session != s.id
             || cp.branch != s.active_branch
             || cp.step != s.current_step
-            || cp.fingerprint != self.continuation_fingerprint(s)?
+            || cp.fingerprint
+                != self.fingerprint_from_scan(
+                    s,
+                    &crate::config::load_workflow(&self.root, &s.workflow)?,
+                    scan,
+                    version,
+                )?
         {
+            if version == FingerprintVersion::Legacy {
+                bail!("{INPUT_CHANGED} This legacy checkpoint also binds raw configuration-file bytes; even budget-only file edits require the original configuration or an explicit fresh attempt.");
+            }
             bail!(INPUT_CHANGED);
         }
         if cp.purpose != "manager"
@@ -602,3 +690,7 @@ impl Engine {
         self.run(id, None, None).await
     }
 }
+
+#[cfg(test)]
+#[path = "continuation_identity_tests.rs"]
+mod identity_tests;

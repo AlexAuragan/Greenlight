@@ -1,0 +1,104 @@
+{
+  "schema": "greenlight.architecture-review-probes.v1",
+  "reviewed_commit": "67a00fa",
+  "toolchain": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+  "profile": "unoptimized test profile with debug information",
+  "platform": "Linux x86_64",
+  "scope": "Synthetic disposable local projects only; no provider inference, network services or sandbox/tool execution. Averages from one container, not release performance or end-to-end TUI latency.",
+  "method": {
+    "cached_history_repetitions": 20,
+    "workspace_project_reviewer_repetitions": 10,
+    "trace_repetitions_after_first": 10,
+    "usage_and_scan_repetitions": 5,
+    "event_payload": "approximately 500 bytes of repeated synthetic text",
+    "checkpoint_payload": "one approximately 1 KiB message added per turn; duplicates in root Coding frame and top-level checkpoint match the current runtime shape",
+    "budget_reproduction": "Create and validate a saved coding checkpoint; change only requests budget in memory, validate; add the same budgets entry to .greenlight/config.yaml, reopen Engine, validate the original checkpoint."
+  },
+  "results": [
+    {
+      "probe": "budget",
+      "disk_change_accepted": false,
+      "disk_error": "Workspace, workflow or recorded inputs changed since this request. Saved messages retained; start a fresh attempt instead.",
+      "memory_change_accepted": true
+    },
+    {
+      "probe": "read",
+      "cached_history_ms": 0.0029184500000000004,
+      "events": 100,
+      "project_query_ms": 0.35115430000000003,
+      "reviewer_query_ms": 1.150104,
+      "workspace_query_ms": 2.0627827
+    },
+    {
+      "probe": "read",
+      "cached_history_ms": 0.00324215,
+      "events": 1000,
+      "project_query_ms": 0.4664795,
+      "reviewer_query_ms": 5.086015399999999,
+      "workspace_query_ms": 2.0422999
+    },
+    {
+      "probe": "read",
+      "cached_history_ms": 0.0034304,
+      "events": 10000,
+      "project_query_ms": 0.6273202999999999,
+      "reviewer_query_ms": 85.9410936,
+      "workspace_query_ms": 3.3767275
+    },
+    {
+      "probe": "checkpoint",
+      "cumulative_checkpoint_bytes": 80256,
+      "current_messages_bytes": 8573,
+      "last_checkpoint_bytes": 17494,
+      "turn": 8
+    },
+    {
+      "probe": "checkpoint",
+      "cumulative_checkpoint_bytes": 297023,
+      "current_messages_bytes": 17108,
+      "last_checkpoint_bytes": 34565,
+      "turn": 16
+    },
+    {
+      "probe": "checkpoint",
+      "cumulative_checkpoint_bytes": 1140287,
+      "current_messages_bytes": 34180,
+      "last_checkpoint_bytes": 68709,
+      "turn": 32
+    },
+    {
+      "probe": "checkpoint",
+      "cumulative_checkpoint_bytes": 4465727,
+      "current_messages_bytes": 68324,
+      "last_checkpoint_bytes": 136997,
+      "turn": 64
+    },
+    {
+      "probe": "trace",
+      "first_record_ms": 48.665678,
+      "messages": 65,
+      "repeated_record_ms": 10.256798999999999
+    },
+    {
+      "probe": "usage",
+      "calls": 100,
+      "usage_report_ms": 2.031328
+    },
+    {
+      "probe": "usage",
+      "calls": 1000,
+      "usage_report_ms": 20.2819304
+    },
+    {
+      "probe": "usage",
+      "calls": 5000,
+      "usage_report_ms": 105.4081874
+    },
+    {
+      "probe": "scan",
+      "bytes": 8400149,
+      "files": 86,
+      "scan_ms": 108.14543839999999
+    }
+  ]
+}
