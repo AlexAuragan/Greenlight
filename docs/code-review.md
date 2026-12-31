@@ -1,3 +1,11 @@
+## Post-review catalog and viewer-configuration refresh reuse
+
+The bound application adapter now reuses the SQL-only session/activity catalog at an unchanged local/peer SQLite revision. Misses capture both lists in one read snapshot; caller-owned clones prevent frontend mutation of the entry, and failed/transaction-local reads never populate it. Viewer settings re-read the selected source through the original bounded anchored path rules each time, reusing parsing only at an unchanged path/content digest. Errors clear the observation without exposing source excerpts. Native configuration loads remain fresh through the same extracted parser.
+
+Credential display, ownership locks, pending writes/MCP state and sandbox observations are still read each call. There is no cached project/workspace authority, TTL or background watcher. Native tests cover unchanged work counts, restored-mtime same-size edits, selected path changes, secret-bearing invalid source, symlink/oversize rejection and recovery, local/peer commits, rollback/read errors and lock loss without a database revision. [Contract](69-chat-first-ui-boundary.md#post-review-observation-refresh-reuse). Remaining R03 scope is workflow-definition/workspace rebuilding, empty-project discovery and composite per-session/Inbox read reuse.
+
+**Verification:** 1046 ordinary tests pass (1034 unit, six boundary checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation; nineteen opt-in tests remain ignored. Six native cache regressions cover source/DB/transaction/liveness invalidation and error recovery. No provider inference, persistent cache/schema change or merge is included.
+
 ## Post-review lightweight reviewer summaries
 
 Checkpoint publication now atomically indexes bounded, versioned derived facts beside the authoritative reference. Routine reviewer/Inbox lists use those facts without constructing native conversations or executable frames. Source blob bytes remain anchored, bounded and checksummed on every observation; metadata also has its own checksum. Missing, damaged, unsupported or oversized metadata uses native reads without migration/backfill. Projection-bearing groups and all native inspections/commands keep their existing full validation paths.

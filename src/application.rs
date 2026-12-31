@@ -487,10 +487,14 @@ pub trait Application {
 
 pub struct LiveApplication<'a> {
     store: &'a Store,
+    observations: refresh::Observations,
 }
 impl<'a> LiveApplication<'a> {
     pub fn new(store: &'a Store) -> Self {
-        Self { store }
+        Self {
+            store,
+            observations: Default::default(),
+        }
     }
     fn resolve(&self, target: &Target) -> Result<Session> {
         let session = self.store.session(&target.session)?;
@@ -543,18 +547,7 @@ impl Application for LiveApplication<'_> {
             .parent()
             .and_then(std::path::Path::parent)
             .context("Application project root unavailable")?;
-        // Do not export the raw configuration or parse-error excerpts: they can
-        // contain credentials. Unavailable settings have no invented defaults.
-        let configuration =
-            crate::config::load_config(root)
-                .ok()
-                .map(|config| ViewerConfiguration {
-                    model: config.provider.model.clone(),
-                    budgets: config.budgets,
-                    model_roles: config.model_roles,
-                    provider: crate::provider::ConnectionInfo::current(&config.provider),
-                    manager_enabled: config.manager.enabled,
-                });
+        let configuration = self.viewer_configuration(root);
         Ok(ProjectState {
             writes: self
                 .store
@@ -571,10 +564,7 @@ impl Application for LiveApplication<'_> {
         self.store.data_revision()
     }
     fn sessions(&self) -> Result<SessionCatalog> {
-        Ok(SessionCatalog {
-            sessions: self.store.list()?,
-            activity: self.store.session_activity()?,
-        })
+        self.session_catalog()
     }
     fn pending_interactions(
         &self,
@@ -1104,3 +1094,6 @@ pub use exports::{RecordedExport, TextExport};
 #[path = "application_pending.rs"]
 mod pending;
 pub use pending::*;
+
+#[path = "application_refresh.rs"]
+mod refresh;

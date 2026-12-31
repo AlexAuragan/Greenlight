@@ -1,5 +1,13 @@
 # Validation
 
+## Post-review catalog and viewer-config refresh reuse
+
+**1046 ordinary tests pass**: 1034 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Six native regressions assert one catalog load/config parse across unchanged observations; owned catalog mutation cannot poison the retained entry. Local and peer commits invalidate it, while uncommitted/rolled-back rows and failed read transactions never become cached views. Config tests cover equal-size byte edits with restored mtimes, selection of an identical higher-priority source, fallback after its removal, malformed secret-bearing source with no exposed excerpts, retries without a database change, symlink/oversize rejection and restoration. Project owner loss remains visible at an unchanged database revision while catalog/config entries are reused.
+
+Both caches belong to the bound live application adapter. Native configuration still re-reads/parses/validates freshly; the viewer re-reads anchored source bytes on every call and retains only parsed display settings. Credential display, ownership, pending writes/MCP state and sandbox observations remain fresh. Tests use disposable stores and local files with no inference or external-service requests. These are work-count/invalidations checks, not a measured whole-app speedup. [Contract and remaining workflow/workspace R03 scope](69-chat-first-ui-boundary.md#post-review-observation-refresh-reuse).
+
 ## Post-review lightweight checkpoint summaries
 
 **1040 ordinary tests pass**: 1028 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

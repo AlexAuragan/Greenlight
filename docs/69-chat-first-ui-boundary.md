@@ -26,7 +26,19 @@ The TUI adds **[>] Next requests**, **[<] Previous requests** and **[R] Refresh*
 
 This addresses R02's session-age cutoff and the inventory-ownership portion of R08. It does not replace existing prose-based blocker classification or terminal-letter decision transport, optimize reviewer history loading, or implement GL-039's chat-first frontend.
 
+## Post-review observation refresh reuse
+
+`LiveApplication` owns one transient catalog snapshot and one parsed viewer-settings entry. Catalog sessions/activity are SQLite-only observations keyed by the bound connection's local/peer revision. On a miss, one read transaction captures both lists; a concurrent commit prevents the result from being tagged current. Returned catalogs are owned clones, so frontend sorting/filtering cannot modify the stored observation. Transaction-local reads bypass and clear the entry; failed reads are not cached, and rolled-back rows never enter it.
+
+Viewer configuration is reselected with the existing path-precedence rules and re-read through the same bounded anchored reader on every `project()` call. Only a matching selected path and content digest reuse parsed display settings. Equal-size edits with restored mtimes are observed, and newly preferred config paths are revalidated even if their bytes match. Missing/unsafe/oversized/invalid sources clear the viewer entry and return unknown configuration; parse errors/raw source are not exposed or cached. Failures retry without requiring a database change. Native `load_config` still reads/parses/validates freshly; the shared source/parser extraction is not a global policy cache.
+
+The retained settings cover only viewer provider/model metadata, budgets, model roles and the manager flag. Credential display is resolved on each observation, and project ownership/OS locks, pending writes, MCP state and sandbox capabilities remain fresh. Entire `ProjectState`/workspace projections, workflow discovery, native authorization and worker settings are not cached here. Native commands retain their existing configuration/loading and revalidation semantics.
+
+Test-only counters prove repeated unchanged catalog/config observations load/parse once. Native cases cover local/peer commits, caller-owned mutation, transaction rollback/read errors, same-size restored-mtime edits, path precedence, secret-bearing invalid configuration, symlink/oversized-source rejection and repair. Owner loss is visible without a database revision even while catalog/config entries are reused. Caches hold one entry each for the adapter lifetime; they create no persisted state, schema change, TTL, background watcher or worker. Source I/O and credential/liveness checks remain intentional. Remaining R03 work is workflow-definition/workspace rebuilding, empty-project discovery and composite per-session/Inbox read reuse; no whole-app latency claim is made.
+
 ## Post-review lightweight reviewer summaries
+
+Delivery at `03c4335`; subsequent refresh reuse is documented above.
 
 New checkpoint publication writes a discardable `checkpoint_summaries` row keyed by the exact source-blob hash. Its versioned payload contains checkpoint scope, job IDs, report-presence flags, exact outstanding questions, command-state flags and whether child projections exist. It contains no conversations, report bodies, command plans, permissions or executable checkpoint frames. The payload checksum detects damaged derived records, while publication couples the row and authoritative continuation/review reference in the same SQLite transaction. Existing projection-link transaction boundaries stay intact; ordinary validation keeps its prior read/cache behavior before the publication transaction begins. Oversized derived metadata is omitted rather than preventing a native checkpoint save.
 

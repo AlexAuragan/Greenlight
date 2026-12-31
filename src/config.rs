@@ -311,7 +311,7 @@ pub struct LoadedWorkflow {
     pub folder: PathBuf,
 }
 
-pub fn load_config(root: &Path) -> Result<Config> {
+pub(crate) fn read_config(root: &Path) -> Result<(PathBuf, String)> {
     let path = crate::paths::config_path(root)?;
     let text = crate::anchored_fs::Dir::open(root)?
         .read_string(
@@ -319,7 +319,14 @@ pub fn load_config(root: &Path) -> Result<Config> {
             crate::resource_limits::Limits::default().source_bytes as u64,
         )
         .with_context(|| format!("reading {}", path.display()))?;
-    let mut cfg: Config = serde_yaml::from_str(&text)?;
+    Ok((path, text))
+}
+pub fn load_config(root: &Path) -> Result<Config> {
+    let (_, text) = read_config(root)?;
+    parse_config(&text)
+}
+pub(crate) fn parse_config(text: &str) -> Result<Config> {
+    let mut cfg: Config = serde_yaml::from_str(text)?;
     if let Some(mcp) = &cfg.mcp {
         mcp.validate()?;
     }
@@ -330,7 +337,7 @@ pub fn load_config(root: &Path) -> Result<Config> {
     let raw: serde_yaml::Value = if cfg.provider_profiles.is_empty() {
         serde_yaml::Value::Null
     } else {
-        serde_yaml::from_str(&text)?
+        serde_yaml::from_str(text)?
     };
     for (name, profile) in &cfg.provider_profiles {
         if name == "default"
