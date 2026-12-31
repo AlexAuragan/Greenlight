@@ -1,9 +1,9 @@
-//! Immutable local encoding of one borrowed, ordered message array.
+//! Immutable local encoding of one borrowed or owned ordered message array.
 //! No provider settings, permissions, prices or dispatch decisions are retained.
 use anyhow::Result;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, ops::Range};
+use std::{borrow::Cow, collections::BTreeMap, ops::Range};
 
 #[cfg(test)]
 thread_local! {
@@ -27,7 +27,7 @@ impl Input<'_> {
 }
 
 pub(crate) struct PreparedInput<'a> {
-    values: &'a [Value],
+    values: Cow<'a, [Value]>,
     json: String,
     digest: String,
     items: Vec<(Range<usize>, String)>,
@@ -35,6 +35,12 @@ pub(crate) struct PreparedInput<'a> {
 }
 impl<'a> PreparedInput<'a> {
     pub fn new(values: &'a [Value]) -> Result<Self> {
+        Self::encode(Cow::Borrowed(values))
+    }
+    pub fn owned(values: Vec<Value>) -> Result<PreparedInput<'static>> {
+        PreparedInput::encode(Cow::Owned(values))
+    }
+    fn encode(values: Cow<'a, [Value]>) -> Result<Self> {
         #[cfg(test)]
         CONSTRUCTIONS.with(|count| count.set(count.get() + 1));
         let mut bytes = vec![b'['];
@@ -71,7 +77,7 @@ impl<'a> PreparedInput<'a> {
         })
     }
     pub fn values(&self) -> &[Value] {
-        self.values
+        &self.values
     }
     pub fn json(&self) -> &str {
         &self.json
@@ -93,6 +99,29 @@ impl<'a> PreparedInput<'a> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn owned_stage_input_survives_its_local_source_and_matches_borrowed_encoding() {
+        let input = {
+            let values = vec![
+                json!({"role":"system","content":"Stage instructions"}),
+                json!({"role":"user","content":"工具 🦀"}),
+            ];
+            PreparedInput::owned(values).unwrap()
+        };
+        let borrowed = PreparedInput::new(input.values()).unwrap();
+        assert_eq!(input.json(), borrowed.json());
+        assert_eq!(input.digest(), borrowed.digest());
+        assert_eq!(input.roles(), borrowed.roles());
+        assert_eq!(
+            input.encoded_messages().collect::<Vec<_>>(),
+            borrowed.encoded_messages().collect::<Vec<_>>()
+        );
+        assert_eq!(
+            serde_json::from_str::<Vec<Value>>(input.json()).unwrap(),
+            input.values()
+        );
+    }
 
     #[test]
     fn prepared_encoding_preserves_exact_values_hashes_roles_and_empty_arrays() {

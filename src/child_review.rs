@@ -56,7 +56,7 @@ impl Member {
             .iter()
             .find(|saved| saved.id == job)
             .context("Missing frozen member parent")?;
-        let actor = engine.record_child_context(
+        let captured = engine.record_child_context(
             s,
             step,
             crate::context_child::Snapshot {
@@ -73,8 +73,8 @@ impl Member {
                 PURPOSE,
                 &self.model,
                 ModelRequest {
-                    actor: Some(&actor),
-                    input: crate::prepared_input::Input::Values(&self.messages),
+                    actor: Some(captured.actor()),
+                    input: crate::prepared_input::Input::Prepared(captured.input()),
                     interaction: None,
                 },
                 &transport,

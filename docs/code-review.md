@@ -1,3 +1,11 @@
+## Post-review child planning-to-dispatch preparation
+
+Child capture now pairs its validated actor with an immutable owned encoding of the exact stage-prepared values. The plan, provenance, threshold/current-size checks and actual dispatch share those facts. Distinct retained messages remain separate; identical frozen/retained input shares one encoding/publication within a plan. Compaction recaptures changed jobs, and native scope/owner/source/retry checks and request-time blob verification remain fresh. No persisted cache or schema/phase transformation changes.
+
+The common byte policy still counts whole chain state and archived messages/reports, plus positive phase growth. Native mutation/recovery checks keep the same policy; a prepared current request cannot replace the chain bound. Two new native lifetime/size regressions and extended sibling/frozen-member work counts protect the change. [Contract and remaining synchronization/storage R05 scope](72-context-measurement-and-compaction.md#child-planning-to-dispatch-reuse). No inference, format migration or merge is included.
+
+**Verification:** 1068 ordinary tests pass (1056 unit, six boundary checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation; nineteen opt-in cases remain ignored. Owned-input lifetime and full-chain/phase bounds pass alongside extended sibling/frozen-member work counts and native compaction/recovery/dispatch checks. No inference or merge is included.
+
 ## Post-review root planning-to-dispatch preparation
 
 The fresh root boundary now carries one immutable prepared input through provenance, advisory plan publication, byte/compaction checks and dispatch. Compaction that changes values constructs a new input. A request represents either raw values or their matching prepared encoding, avoiding two independent message versions. The common request router retains provider selection/failure behavior; saved continuations select validated saved values ahead of caller preparation.

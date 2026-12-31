@@ -89,10 +89,22 @@ impl Fixture {
 #[tokio::test]
 async fn sibling_phase_plans_match_actual_calls_and_protect_drafts_without_child_activation() {
     let mut f = Fixture::new(true, None);
+    crate::prepared_input::CONSTRUCTIONS.with(|count| count.set(0));
     f.engine.run(&f.s.id, None, None).await.unwrap();
+    let preparations = crate::prepared_input::CONSTRUCTIONS.with(|count| count.get());
     let s = f.engine.store.session(&f.s.id).unwrap();
     assert_eq!(s.status, "completed");
     let plans = f.plans();
+    let required = plans
+        .iter()
+        .map(|(_, plan)| {
+            1 + usize::from(plan.retained_messages.as_ref().unwrap() != &plan.messages)
+        })
+        .sum::<usize>();
+    assert_eq!(
+        preparations, required,
+        "one encoding per distinct retained/stage input, none added by dispatch"
+    );
     assert!(plans.iter().any(|(_, p)| !p.candidates.is_empty()));
     let calls = f
         .engine
@@ -310,9 +322,21 @@ async fn nested_frozen_members_have_distinct_actor_paths_and_no_tool_candidates(
     fs::write(folder.join("final.md"),"---\nid: final\nkind: agent\ninputs:\n  required: [bundle.md]\n  from:\n    - source: previous\noutputs:\n  required: [final.md]\n---\nSynthesize supplied reports\n").unwrap();
     f.engine = Engine::open(f.root.path()).unwrap();
     f.engine.provider.script = Some(f.script.clone());
+    crate::prepared_input::CONSTRUCTIONS.with(|count| count.set(0));
     f.engine.run(&f.s.id, None, None).await.unwrap();
+    let preparations = crate::prepared_input::CONSTRUCTIONS.with(|count| count.get());
     assert_eq!(f.engine.store.session(&f.s.id).unwrap().status, "completed");
     let plans = f.plans();
+    let required = plans
+        .iter()
+        .map(|(_, plan)| {
+            1 + usize::from(plan.retained_messages.as_ref().unwrap() != &plan.messages)
+        })
+        .sum::<usize>();
+    assert_eq!(
+        preparations, required,
+        "frozen members reuse their single identical retained/prepared encoding"
+    );
     let members = plans
         .iter()
         .filter(|(_, p)| p.actor.as_ref().unwrap().member.is_some())
@@ -486,4 +510,63 @@ async fn child_batch_rejection_keeps_reads_and_requires_one_host_acknowledged_ar
             .count(),
         1
     );
+}
+
+#[test]
+fn captured_size_checks_preserve_phase_growth_and_archived_chain_reports() {
+    use crate::child_agent::{Completed, Source, State};
+    let state = State {
+        source: Some(Source {
+            workflow: "child".into(), step: "second".into(), output: "second.md".into(),
+            steps: ["first", "second"].iter().map(|id| serde_json::from_value(json!({"id":id,"prompt":"Work within the existing profile","output":format!("{id}.md"),"inputs":[]})).unwrap()).collect(),
+        }),
+        completed: vec![Completed {
+            projection: None, human_approval: None, command: None, review: None,
+            step: "first".into(), output: "first.md".into(), content: "archived report".repeat(4096), model: "fixture".into(),
+            messages: vec![json!({"role":"user","content":"earlier instructions"})],
+        }],
+        ..Default::default()
+    };
+    let mut job = Job {
+        provider_profile: None,
+        id: "child".into(),
+        output: "second.md".into(),
+        model: "fixture".into(),
+        messages: vec![
+            json!({"role":"system","content":"Read-only"}),
+            json!({"role":"user","content":"Literal instructions"}),
+        ],
+        report: None,
+        agent: Some(state),
+    };
+    let actor = Actor::job(&job, "run", "owner", "scope");
+    let retained_bytes = serde_json::to_vec(&job.messages).unwrap().len();
+    let captured = CapturedInput {
+        input: crate::prepared_input::PreparedInput::owned(actor.prepare(&job.messages)).unwrap(),
+        actor,
+        retained_bytes,
+    };
+    let current = captured.input().json().len();
+    let required = serde_json::to_vec(&job).unwrap().len() + current.saturating_sub(retained_bytes);
+    assert!(
+        current > retained_bytes,
+        "stage instructions count towards the bound"
+    );
+    assert!(
+        required > current,
+        "archived content remains in the whole-chain bound"
+    );
+    for limit in [retained_bytes, current, required - 1, required] {
+        assert_eq!(
+            captured.check_limit(&job, limit).is_ok(),
+            crate::child_agent::check_limit(&job, limit).is_ok()
+        );
+    }
+    assert!(captured.check_limit(&job, current).is_err());
+    assert!(captured.check_limit(&job, required).is_ok());
+    let state = job.agent.as_mut().unwrap();
+    state.source = None;
+    state.completed.clear();
+    assert!(captured.check_limit(&job, current).is_ok());
+    assert!(captured.check_limit(&job, current - 1).is_err());
 }

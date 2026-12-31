@@ -604,7 +604,7 @@ impl Engine {
                 let mut provider = self.transport(job.provider_profile.as_deref())?;
                 provider.retry_cancel = local.clone();
                 provider.live = None;
-                let mut actor = self.record_child_context(
+                let mut captured = self.record_child_context(
                     s,
                     step,
                     crate::context_child::Snapshot {
@@ -615,7 +615,7 @@ impl Engine {
                     },
                 )?;
                 match self
-                    .compact_child_boundary(s, step, parent_model, &mut job, &child_run, &actor)
+                    .compact_child_boundary(s, step, parent_model, &mut job, &child_run, &captured)
                     .await?
                 {
                     crate::context_child_controller::Outcome::Original => {}
@@ -641,7 +641,7 @@ impl Engine {
                     crate::context_child_controller::Outcome::Applied => {
                         provenance = Default::default();
                         provenance.observe(&job.messages)?;
-                        actor = self.record_child_context(
+                        captured = self.record_child_context(
                             s,
                             step,
                             crate::context_child::Snapshot {
@@ -653,16 +653,15 @@ impl Engine {
                         )?;
                     }
                 }
-                crate::child_agent::check_limit(&job, self.cfg.session.max_conversation_bytes)?;
-                let prepared = actor.prepare(&job.messages);
+                captured.check_limit(&job, self.cfg.session.max_conversation_bytes)?;
                 let call = self.dispatch_prepared_call(
                     s,
                     step,
                     PURPOSE,
                     &job.model,
                     crate::engine::ModelRequest {
-                        actor: Some(&actor),
-                        input: crate::prepared_input::Input::Values(&prepared),
+                        actor: Some(captured.actor()),
+                        input: crate::prepared_input::Input::Prepared(captured.input()),
                         interaction: None,
                     },
                     &provider,

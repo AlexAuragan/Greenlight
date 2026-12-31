@@ -9,7 +9,6 @@ use crate::{
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 pub(crate) const POLICY: &str = "child-advisory:closed-tool-exchanges:keep-last-2:v1";
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,13 +141,37 @@ pub(crate) struct Snapshot<'a, 'b> {
     pub transcript: &'a Transcript,
     pub member: Option<&'a crate::child_review::Member>,
 }
+/// Exact stage input captured alongside its actor; carries no live authority.
+/// Owned transformed values can outlive a local job clone without self-borrows.
+pub(crate) struct CapturedInput {
+    actor: Actor,
+    input: crate::prepared_input::PreparedInput<'static>,
+    retained_bytes: usize,
+}
+impl CapturedInput {
+    pub fn actor(&self) -> &Actor {
+        &self.actor
+    }
+    pub fn input(&self) -> &crate::prepared_input::PreparedInput<'static> {
+        &self.input
+    }
+    pub fn check_limit(&self, job: &Job, limit: usize) -> Result<()> {
+        crate::child_agent::check_prepared_limit(
+            job,
+            self.retained_bytes,
+            self.input.json().len(),
+            limit,
+        )
+    }
+}
+
 impl Engine {
     pub(crate) fn record_child_context(
         &self,
         s: &Session,
         step: &str,
         snapshot: Snapshot<'_, '_>,
-    ) -> Result<Actor> {
+    ) -> Result<CapturedInput> {
         let Snapshot {
             job,
             run,
@@ -221,8 +244,15 @@ impl Engine {
         } else {
             job.messages.as_slice()
         };
-        let prepared = actor.prepare(retained);
-        let projected = transcript.projected(retained, &prepared)?;
+        let prepared = crate::prepared_input::PreparedInput::owned(actor.prepare(retained))?;
+        let original = if prepared.values() == retained {
+            None
+        } else {
+            Some(crate::prepared_input::PreparedInput::new(retained)?)
+        };
+        let original = original.as_ref().unwrap_or(&prepared);
+        let retained_bytes = original.json().len();
+        let projected = transcript.projected(original, &prepared);
         let mut boundary = base_boundary(job, member.is_some());
         if matches!(boundary, Boundary::NewRequest | Boundary::FrozenReport) {
             if !self
@@ -232,7 +262,7 @@ impl Engine {
             {
                 boundary = Boundary::QueuedGuidance;
             } else {
-                let digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&prepared)?));
+                let digest = prepared.digest();
                 let usage = self.store.usage_report(s, crate::usage::Scope::Branch)?;
                 if usage.calls.iter().any(|call| {
                     call.attempt.as_deref() == Some(attempt.as_str())
@@ -251,14 +281,12 @@ impl Engine {
             }
         }
         let (candidates, protected) = projected.ranges(&boundary);
-        let refs = prepared
-            .iter()
-            .map(|message| crate::conversation_dump::save_message(&self.store, message))
-            .collect::<Result<Vec<_>>>()?;
-        let retained_refs = retained
-            .iter()
-            .map(|message| crate::conversation_dump::save_message(&self.store, message))
-            .collect::<Result<Vec<_>>>()?;
+        let refs = crate::conversation_dump::save_prepared_messages(&self.store, &prepared)?;
+        let retained_refs = if prepared.values() == retained {
+            refs.clone()
+        } else {
+            crate::conversation_dump::save_prepared_messages(&self.store, original)?
+        };
         let cutoff = self.store.db.query_row(
             "SELECT coalesce(max(id),0) FROM events WHERE session=?1",
             [&s.id],
@@ -276,7 +304,7 @@ impl Engine {
             attempt,
             owner: run.owner.into(),
             event_cutoff: cutoff,
-            messages_sha256: format!("{:x}", Sha256::digest(serde_json::to_vec(&prepared)?)),
+            messages_sha256: prepared.digest().into(),
             messages: refs,
             boundary,
             completed: projected.completed(),
@@ -291,7 +319,11 @@ impl Engine {
             std::str::from_utf8(&data)?,
         )?;
         tx.commit()?;
-        Ok(actor)
+        Ok(CapturedInput {
+            actor,
+            input: prepared,
+            retained_bytes,
+        })
     }
 }
 pub(crate) fn validate_plan(

@@ -442,6 +442,25 @@ pub(crate) fn advance(job: &mut Job, fallback_model: &str, approval: Option<i64>
 }
 /// Bound retained conversations and report history across the whole child chain.
 pub(crate) fn check_limit(job: &Job, limit: usize) -> Result<()> {
+    let retained = serde_json::to_vec(&job.messages)?.len();
+    let prepared = if let Some(state) = job
+        .agent
+        .as_ref()
+        .filter(|state| matches!(state.kind(), StageKind::Agent | StageKind::ToolFreeAgent))
+    {
+        serde_json::to_vec(&state.prepare_messages(&job.messages, &job.output))?.len()
+    } else {
+        retained
+    };
+    check_prepared_limit(job, retained, prepared, limit)
+}
+/// Shared policy: an encoded current request never replaces the full chain bound.
+pub(crate) fn check_prepared_limit(
+    job: &Job,
+    retained: usize,
+    prepared: usize,
+    limit: usize,
+) -> Result<()> {
     let chain = job
         .agent
         .as_ref()
@@ -450,20 +469,17 @@ pub(crate) fn check_limit(job: &Job, limit: usize) -> Result<()> {
     let bytes = if chain {
         serde_json::to_vec(job)?.len()
     } else {
-        serde_json::to_vec(&job.messages)?.len()
+        retained
     };
-    let prepared_extra = if let Some(state) = job
-        .agent
-        .as_ref()
-        .filter(|state| matches!(state.kind(), StageKind::Agent | StageKind::ToolFreeAgent))
-    {
-        serde_json::to_vec(&state.prepare_messages(&job.messages, &job.output))?
-            .len()
-            .saturating_sub(serde_json::to_vec(&job.messages)?.len())
-    } else {
-        0
-    };
-    if bytes.saturating_add(prepared_extra) > limit {
+    let extra =
+        if job.agent.as_ref().is_some_and(|state| {
+            matches!(state.kind(), StageKind::Agent | StageKind::ToolFreeAgent)
+        }) {
+            prepared.saturating_sub(retained)
+        } else {
+            0
+        };
+    if bytes.saturating_add(extra) > limit {
         bail!(
             "Child {} retained conversation exceeds the configured byte limit",
             job.id
@@ -471,6 +487,7 @@ pub(crate) fn check_limit(job: &Job, limit: usize) -> Result<()> {
     }
     Ok(())
 }
+
 impl Engine {
     /// Replace only this child: sibling progress may have advanced during inference.
     /// The tool result and its next conversation boundary commit together.

@@ -1,6 +1,6 @@
 //! Opt-in read-agent controller; existing supervisor/dispatcher retain authority.
 use crate::{
-    context_child::{Actor, Kind},
+    context_child::{CapturedInput, Kind},
     continuation::Frame,
     engine::Engine,
     parallel_review::{ChildRun, Job},
@@ -23,8 +23,9 @@ impl Engine {
         parent_model: &str,
         job: &mut Job,
         run: &ChildRun<'_>,
-        actor: &Actor,
+        captured: &CapturedInput,
     ) -> Result<Outcome> {
+        let actor = captured.actor();
         let Some(threshold) = self
             .cfg
             .context_compaction
@@ -38,7 +39,7 @@ impl Engine {
                 .agent
                 .as_ref()
                 .is_none_or(|state| state.projection.is_some())
-            || serde_json::to_vec(&actor.prepare(&job.messages))?.len() < threshold
+            || captured.input().json().len() < threshold
         {
             return Ok(Outcome::Original);
         }

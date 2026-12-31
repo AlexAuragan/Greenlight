@@ -112,20 +112,24 @@ impl Transcript {
         Ok(())
     }
     /// Host phase changes are permitted only outside labelled completed exchanges.
-    pub(crate) fn projected(&self, retained: &[Value], prepared: &[Value]) -> Result<Self> {
+    pub(crate) fn projected(
+        &self,
+        retained: &crate::prepared_input::PreparedInput<'_>,
+        prepared: &crate::prepared_input::PreparedInput<'_>,
+    ) -> Self {
         let mut next = self.clone();
-        next.observe(retained)?;
+        next.observe_prepared(retained);
         let original = next.hashes.clone();
         let completed = next.completed.clone();
-        next.observe(prepared)?;
-        if prepared.len() >= retained.len()
+        next.observe_prepared(prepared);
+        if prepared.values().len() >= retained.values().len()
             && completed.iter().all(|span| {
                 original.get(span.start..span.end) == next.hashes.get(span.start..span.end)
             })
         {
             next.completed = completed;
         }
-        Ok(next)
+        next
     }
     pub(crate) fn completed(&self) -> Vec<Span> {
         self.completed.clone()

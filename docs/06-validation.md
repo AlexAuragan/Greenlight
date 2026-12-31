@@ -1,5 +1,13 @@
 # Validation
 
+## Post-review child planning-to-dispatch reuse
+
+**1068 ordinary tests pass**: 1056 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Two new native regressions cover owned transformed-input lifetime/byte/hash equivalence and exact size-policy equivalence for phase growth, archived chain reports and single-step boundaries. Extended sibling/frozen-member workflows count one preparation per distinct retained/stage input with no extra dispatch preparation, while retaining actual call/plan identity and protected drafts. Child compaction on/off, source/owner drift, guidance, stage transitions, exact saved retries, frozen members, private writers and provider/CLI cases continue to pass.
+
+Child capture pairs a validated actor with immutable owned prepared values; planning/provenance, threshold/current-size checks and dispatch share encoded facts. A changed compacted job recaptures input. The common byte policy still checks full multi-step job archives, not just the current request. Native source/scope/authority and request-time blob checks remain fresh. Identical retained/prepared references share publication within a plan only; no persisted receipt grants later authority. Schemas, phase text, provider envelopes and compaction policy are unchanged. Tests use disposable stores/scripted responses without inference or external-service requests. R05 still needs synchronization batching and checkpoint message references; no whole-app latency/memory improvement is claimed. [Contract](72-context-measurement-and-compaction.md#child-planning-to-dispatch-reuse).
+
 ## Post-review root planning-to-dispatch reuse
 
 **1066 ordinary tests pass**: 1054 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
