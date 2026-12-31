@@ -1,5 +1,13 @@
 # Validation
 
+## Post-review cross-session history reuse
+
+**1055 ordinary tests pass**: 1043 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Three native regressions cover repeated multi-session Inbox reads, current and historical branches, local/peer commits, rollback isolation, sequential over-capacity admission, exact large histories and preserved most-recent large-history reuse. Four Inbox sessions materialize their histories four times total across repeated unchanged reads and owner-lock loss; a peer's recorded answer invalidates the histories and removes its outstanding question. Live ownership remains fresh without a DB revision.
+
+The existing recent-history slot is preserved; additional admitted histories are bounded by count and allocation estimate. Inbox manager clarification parsing borrows its already captured history through the shared native parser. Existing failed-session, fork, resource-limit, copy-on-write and transaction cases continue to pass. Tests use disposable local stores/files with no inference or external-service requests. These are work-count/invalidation checks, not a measured whole-app speedup. [Contract and remaining cold-read/control R03 scope](69-chat-first-ui-boundary.md#post-review-cross-session-history-working-set).
+
 ## Post-review workflow and workspace observation reuse
 
 **1052 ordinary tests pass**: 1040 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

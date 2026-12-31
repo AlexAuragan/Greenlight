@@ -120,14 +120,23 @@ impl<'a> IntoIterator for &'a History {
         self.0.iter()
     }
 }
-type HistoryCache = (String, String, (u64, i64), History);
+// Retain a bounded working set across Inbox sessions. Admission preserves existing
+// entries rather than making an over-capacity sequential scan evict every hit.
+#[derive(Default)]
+struct HistoryCache {
+    revision: Option<(u64, i64)>,
+    bytes: usize,
+    entries: Vec<(String, String, History)>,
+    // Preserve the original single-slot reuse for large/overflow histories.
+    recent: Option<(String, String, History)>,
+}
 pub struct Store {
     pub(crate) active_project:
         std::cell::RefCell<std::sync::Weak<crate::project_execution::ProjectLease>>,
     pub(crate) limits: crate::resource_limits::Limits,
     #[cfg(test)]
     pub(crate) blob_reads: std::cell::Cell<usize>,
-    history_cache: std::cell::RefCell<Option<HistoryCache>>,
+    history_cache: std::cell::RefCell<HistoryCache>,
     #[cfg(test)]
     pub(crate) history_materializations: std::cell::Cell<usize>,
     #[cfg(test)]
@@ -238,7 +247,7 @@ impl Store {
             limits: crate::config::load_config(root)
                 .map(|c| c.limits)
                 .unwrap_or_default(),
-            history_cache: std::cell::RefCell::new(None),
+            history_cache: std::cell::RefCell::new(HistoryCache::default()),
             #[cfg(test)]
             history_materializations: std::cell::Cell::new(0),
             #[cfg(test)]
@@ -519,11 +528,20 @@ impl Store {
         let cacheable = self.db.is_autocommit();
         let revision = self.data_revision()?;
         if cacheable {
-            if let Some((session, branch, version, history)) = self.history_cache.borrow().as_ref()
+            let mut cache = self.history_cache.borrow_mut();
+            if cache.revision != Some(revision) {
+                *cache = HistoryCache {
+                    revision: Some(revision),
+                    ..HistoryCache::default()
+                };
+            }
+            if let Some((_, _, history)) = cache
+                .recent
+                .iter()
+                .chain(cache.entries.iter())
+                .find(|(session, branch, _)| session == &s.id && branch == &s.active_branch)
             {
-                if session == &s.id && branch == &s.active_branch && version == &revision {
-                    return Ok(history.clone());
-                }
+                return Ok(history.clone());
             }
         }
         #[cfg(test)]
@@ -560,12 +578,31 @@ impl Store {
         }
         let history = History(std::sync::Arc::new(result));
         if cacheable && self.data_revision()? == revision {
-            *self.history_cache.borrow_mut() = Some((
-                s.id.clone(),
-                s.active_branch.clone(),
-                revision,
-                history.clone(),
-            ));
+            let bytes = history.capacity() * std::mem::size_of::<Event>()
+                + history
+                    .iter()
+                    .map(|(_, step, kind, data)| {
+                        step.capacity() + kind.capacity() + data.capacity()
+                    })
+                    .sum::<usize>()
+                + s.id.len()
+                + s.active_branch.len()
+                + 128;
+            let mut cache = self.history_cache.borrow_mut();
+            // A successful transaction-local read never reaches this branch. A
+            // peer commit during the snapshot also prevents publication above.
+            if cache.entries.len() < 64
+                && bytes
+                    <= (8 << 20)
+                        .min(self.limits.materialized_bytes)
+                        .saturating_sub(cache.bytes)
+            {
+                cache.bytes += bytes;
+                cache
+                    .entries
+                    .push((s.id.clone(), s.active_branch.clone(), history.clone()));
+            }
+            cache.recent = Some((s.id.clone(), s.active_branch.clone(), history.clone()));
         }
         Ok(history)
     }
@@ -1637,6 +1674,125 @@ mod resource_tests {
         let mut edited = store.history(&session).unwrap();
         edited.clear();
         assert!(!store.history(&session).unwrap().is_empty());
+    }
+    #[test]
+    fn history_working_set_reuses_sessions_and_isolates_branches_and_snapshots() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let mut first = store.create("demo", "first", "step").unwrap();
+        let second = store.create("demo", "second", "step").unwrap();
+        let cutoff = store.event(&first, None, "test", "inherited").unwrap();
+        let parent = first.clone();
+        store.event(&first, None, "test", "parent only").unwrap();
+        store.fork(&mut first, cutoff, "step").unwrap();
+        store.event(&first, None, "test", "child only").unwrap();
+        store.history_materializations.set(0);
+        let targets = [&first, &second, &parent];
+        for _ in 0..3 {
+            for session in targets {
+                let history = store.history(session).unwrap();
+                if session.id == first.id {
+                    assert!(history.iter().any(|e| e.3 == "inherited"));
+                    assert_eq!(
+                        history.iter().any(|e| e.3 == "parent only"),
+                        session.active_branch == parent.active_branch
+                    );
+                    assert_eq!(
+                        history.iter().any(|e| e.3 == "child only"),
+                        session.active_branch == first.active_branch
+                    );
+                }
+            }
+        }
+        assert_eq!(store.history_materializations.get(), 3);
+        let before = store.history(&second).unwrap();
+        let tx = store.db.unchecked_transaction().unwrap();
+        store.event(&second, None, "test", "uncommitted").unwrap();
+        assert!(store
+            .history(&second)
+            .unwrap()
+            .iter()
+            .any(|e| e.3 == "uncommitted"));
+        assert!(std::sync::Arc::ptr_eq(
+            &before.0,
+            &store
+                .history_cache
+                .borrow()
+                .entries
+                .iter()
+                .find(|(id, _, _)| id == &second.id)
+                .unwrap()
+                .2
+                 .0
+        ));
+        tx.rollback().unwrap();
+        assert!(!store
+            .history(&second)
+            .unwrap()
+            .iter()
+            .any(|e| e.3 == "uncommitted"));
+        let peer = Store::open(root.path()).unwrap();
+        peer.event(&second, None, "test", "peer").unwrap();
+        assert!(store
+            .history(&second)
+            .unwrap()
+            .iter()
+            .any(|e| e.3 == "peer"));
+        store.event(&first, None, "test", "local").unwrap();
+        assert!(store
+            .history(&first)
+            .unwrap()
+            .iter()
+            .any(|e| e.3 == "local"));
+        assert!(!store
+            .history(&parent)
+            .unwrap()
+            .iter()
+            .any(|e| e.3 == "local"));
+    }
+    #[test]
+    fn history_working_set_bounds_admission_without_scan_thrashing_or_truncation() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let sessions: Vec<_> = (0..66)
+            .map(|_| store.create("demo", "goal", "step").unwrap())
+            .collect();
+        store.history_materializations.set(0);
+        for _ in 0..2 {
+            for session in &sessions {
+                assert!(!store.history(session).unwrap().is_empty());
+            }
+        }
+        assert_eq!(store.history_materializations.get(), 68);
+        assert_eq!(store.history_cache.borrow().entries.len(), 64);
+        // Large valid histories are returned in full and reuse the original
+        // recent slot without displacing the admitted working set.
+        let body = "z".repeat(5 << 20);
+        store.event(&sessions[0], None, "test", &body).unwrap();
+        store.event(&sessions[1], None, "test", &body).unwrap();
+        let oversized = "x".repeat(9 << 20);
+        store.event(&sessions[2], None, "test", &oversized).unwrap();
+        for session in &sessions[..3] {
+            assert_eq!(
+                store.history(session).unwrap().last().unwrap().3.len(),
+                if session.id == sessions[2].id {
+                    oversized.len()
+                } else {
+                    body.len()
+                }
+            );
+        }
+        assert_eq!(store.history_cache.borrow().entries.len(), 1);
+        assert!(store.history_cache.borrow().bytes <= 8 << 20);
+        let count = store.history_materializations.get();
+        // The large most-recent history retains the original cache behavior,
+        // even after an admitted small history is inspected in between.
+        store.history(&sessions[2]).unwrap();
+        store.history(&sessions[0]).unwrap();
+        store.history(&sessions[2]).unwrap();
+        assert_eq!(store.history_materializations.get(), count);
+        store.history(&sessions[1]).unwrap();
+        assert_eq!(store.history_materializations.get(), count + 1);
     }
     #[test]
     fn history_refuses_large_bodies_but_preserves_previews_and_exact_small_records() {

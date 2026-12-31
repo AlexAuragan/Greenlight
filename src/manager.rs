@@ -72,10 +72,15 @@ pub(crate) struct Clarification {
     pub answered: bool,
 }
 pub(crate) fn clarifications(store: &Store, session: &Session) -> Result<Vec<Clarification>> {
-    let history = store.history(session)?;
+    clarifications_from(&store.history(session)?)
+}
+/// Use the caller's captured history when assembling one composite observation.
+pub(crate) fn clarifications_from(
+    history: &[(i64, String, String, String)],
+) -> Result<Vec<Clarification>> {
     let mut answered = BTreeSet::new();
     let mut automatic = BTreeSet::new();
-    for event in &history {
+    for event in history {
         if event.2 != "manager.message" && event.2 != "manager.routing-requested" {
             continue;
         }

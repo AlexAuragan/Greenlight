@@ -210,7 +210,7 @@ impl LiveApplication<'_> {
                     page.incomplete = true;
                 }
             }
-            match crate::manager::clarifications(self.store, &session) {
+            match crate::manager::clarifications_from(&history) {
                 Ok(requests) => {
                     for request in requests.into_iter().filter(|request| !request.answered) {
                         add(
@@ -332,6 +332,67 @@ mod tests {
                 &serde_json::to_string(&reply).unwrap(),
             )
             .unwrap()
+    }
+    #[test]
+    fn repeated_project_inbox_reuses_histories_but_observes_answers_and_owner_loss() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let sessions: Vec<_> = (0..4)
+            .map(|_| store.create("demo", "Question", "work").unwrap())
+            .collect();
+        let questions: Vec<_> = sessions
+            .iter()
+            .map(|session| ask(&store, session))
+            .collect();
+        let owner = store.claim_execution(&sessions[0].id, None).unwrap();
+        let backend = LiveApplication::new(&store);
+        store.history_materializations.set(0);
+        for _ in 0..2 {
+            let page = backend.pending_interactions(None, None).unwrap();
+            assert!(!page.incomplete);
+            assert_eq!(
+                page.rows
+                    .iter()
+                    .filter(|row| matches!(row.target, PendingTarget::Clarification(_)))
+                    .count(),
+                4
+            );
+            assert!(page
+                .rows
+                .iter()
+                .any(|row| matches!(row.target, PendingTarget::LiveOwner)));
+        }
+        assert_eq!(store.history_materializations.get(), 4);
+        let revision = store.data_revision().unwrap();
+        drop(owner);
+        let page = backend.pending_interactions(None, None).unwrap();
+        assert!(!page
+            .rows
+            .iter()
+            .any(|row| matches!(row.target, PendingTarget::LiveOwner)));
+        assert_eq!(store.data_revision().unwrap(), revision);
+        assert_eq!(store.history_materializations.get(), 4);
+        let peer = Store::open(root.path()).unwrap();
+        peer.event(
+            &sessions[1],
+            None,
+            "manager.message",
+            &serde_json::json!({"clarification_thread":[{"question_event":questions[1]}]})
+                .to_string(),
+        )
+        .unwrap();
+        let page = backend.pending_interactions(None, None).unwrap();
+        assert_eq!(
+            page.rows
+                .iter()
+                .filter(|row| matches!(row.target, PendingTarget::Clarification(_)))
+                .count(),
+            3
+        );
+        assert!(!page.rows.iter().any(
+            |row| matches!(row.target, PendingTarget::Clarification(id) if id == questions[1])
+        ));
+        assert_eq!(store.history_materializations.get(), 8);
     }
     #[test]
     fn project_pages_reach_old_requests_without_duplicates_or_effects() {
