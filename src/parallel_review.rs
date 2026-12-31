@@ -1474,178 +1474,23 @@ impl crate::store::Store {
             true,
             full_history.as_deref().map_or(&[], Vec::as_slice),
         )?;
-        let (start,end):(i64,Option<i64>)=self.db.query_row("SELECT start_event,end_event FROM step_attempts WHERE id=?1 AND session=?2 AND branch=?3",rusqlite::params![cp.attempt,cp.session,cp.branch],|r|Ok((r.get(0)?,r.get(1)?)))?;
-        let status_events = if full_history.is_none() {
-            Some(self.reviewer_status_events(selected, &lineage, &cp.step, start, end, through)?)
-        } else {
-            None
-        };
-        let history = full_history
-            .as_deref()
-            .map(Vec::as_slice)
-            .or(status_events.as_deref())
-            .unwrap_or(&[]);
-        let owner = self.steering(selected)?;
-        let mut stoppable = Vec::new();
-        let mut states = Vec::new();
-        let mut errors = Vec::new();
-        let Frame::ParallelReview { jobs, .. } = &cp.frame else {
-            unreachable!()
-        };
-        let current =
-            pending_id.as_deref() == Some(cp.id.as_str()) && current.current_step == cp.step;
-        for job in jobs {
-            let event = history
-                .iter()
-                .rev()
-                .filter(|e| {
-                    e.0 >= start
-                        && through.is_none_or(|cutoff| e.0 <= cutoff)
-                        && end.is_none_or(|end| e.0 <= end)
-                        && e.1 == cp.step
-                        && matches!(
-                            e.2.as_str(),
-                            "parallel.review-started"
-                                | "parallel.child-gate-requested"
-                                | "parallel.child-step-completed"
-                                | "parallel.review-returned"
-                                | "parallel.review-paused"
-                                | "parallel.review-cancel-requested"
-                        )
-                })
-                .find_map(|e| {
-                    serde_json::from_str::<Value>(&e.3)
-                        .ok()
-                        .filter(|v| v["job"].as_str() == Some(job.id.as_str()))
-                        .map(|v| (e.2.as_str(), v))
-                });
-            let state = if job.report.is_some() {
-                crate::reviewer_state::ReviewerStatus::ReportRetained
-            } else if job
-                .agent
-                .as_ref()
-                .is_some_and(|state| state.question.is_some())
-            {
-                let question = job.agent.as_ref().unwrap().question.as_ref().unwrap();
-                if current
-                    && self
-                        .child_answer(
-                            selected,
-                            cp.attempt.as_deref().context("Missing child attempt")?,
-                            &job.id,
-                            &question.id,
-                        )?
-                        .is_some()
-                {
-                    crate::reviewer_state::ReviewerStatus::ReplySaved
-                } else {
-                    crate::reviewer_state::ReviewerStatus::WaitingReply
-                }
-            } else if !live
-                && current
-                && job
-                    .agent
-                    .as_ref()
-                    .is_some_and(|agent| agent.command.is_some())
-            {
-                match job
-                    .agent
-                    .as_ref()
-                    .unwrap()
-                    .command
-                    .as_ref()
-                    .unwrap()
-                    .result
-                    .as_ref()
-                {
-                    None => crate::reviewer_state::ReviewerStatus::CommandUncertain,
-                    Some(result) if result.exit_code == 0 => {
-                        crate::reviewer_state::ReviewerStatus::CommandSaved
-                    }
-                    Some(_) => crate::reviewer_state::ReviewerStatus::CommandFailed,
-                }
-            } else {
-                match event.as_ref().map(|(kind, _)| *kind) {
-                    Some("parallel.review-paused")
-                        if event.as_ref().is_some_and(|(_, v)| v["cancelled"] == true) =>
-                    {
-                        crate::reviewer_state::ReviewerStatus::Stopped
-                    }
-                    Some("parallel.review-paused") => crate::reviewer_state::ReviewerStatus::Paused,
-                    Some("parallel.review-cancel-requested") if live && current => {
-                        crate::reviewer_state::ReviewerStatus::Stopping
-                    }
-                    Some("parallel.review-cancel-requested") => {
-                        crate::reviewer_state::ReviewerStatus::UnfinishedBilling
-                    }
-                    Some("parallel.child-gate-requested") if live && current => {
-                        crate::reviewer_state::ReviewerStatus::WaitingHuman
-                    }
-                    Some("parallel.child-gate-requested") => {
-                        crate::reviewer_state::ReviewerStatus::HumanUnfinished
-                    }
-                    Some("parallel.child-step-completed") if live && current => {
-                        crate::reviewer_state::ReviewerStatus::Running
-                    }
-                    Some("parallel.child-step-completed") => {
-                        crate::reviewer_state::ReviewerStatus::Unfinished
-                    }
-                    Some("parallel.review-started") if live && current => {
-                        crate::reviewer_state::ReviewerStatus::Running
-                    }
-                    Some("parallel.review-started") => {
-                        crate::reviewer_state::ReviewerStatus::UnfinishedBilling
-                    }
-                    _ => crate::reviewer_state::ReviewerStatus::Queued,
-                }
-            };
-            stoppable.push(
-                job.report.is_none()
-                    && !job
-                        .agent
-                        .as_ref()
-                        .is_some_and(|state| state.question.is_some())
-                    && live
-                    && current
-                    && event.as_ref().is_some_and(|(kind, v)| {
-                        matches!(
-                            *kind,
-                            "parallel.review-started"
-                                | "parallel.child-gate-requested"
-                                | "parallel.child-step-completed"
-                        ) && v["run"].as_str().is_some()
-                            && owner
-                                .as_ref()
-                                .is_some_and(|o| v["owner"].as_str() == Some(o.token.as_str()))
-                    }),
-            );
-            let queued = self
-                .reviewer_guidance(
-                    selected,
-                    &cp.step,
-                    cp.attempt.as_deref().context("Missing review attempt")?,
-                    &job.id,
-                )?
-                .len();
-            states.push(crate::reviewer_state::ReviewerState {
-                status: state,
-                queued_guidance: queued,
-            });
-            errors.push(if job.report.is_some() {
-                None
-            } else {
-                event.and_then(|(_, v)| v["error"].as_str().map(str::to_owned))
-            });
-        }
+        let status = self.reviewer_status(
+            &current,
+            crate::reviewer_observation::GroupView::try_from(&cp)?,
+            pending_id.as_deref(),
+            live,
+            full_history.as_ref(),
+            through,
+        )?;
         tx.commit()?;
         Ok(Some(Snapshot {
             captured_through,
             checkpoint: cp,
-            states,
-            errors,
-            current,
+            states: status.states,
+            errors: status.errors,
+            current: status.current,
             idle,
-            stoppable,
+            stoppable: status.stoppable,
         }))
     }
 }

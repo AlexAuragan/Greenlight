@@ -1283,3 +1283,256 @@ async fn unrelated_large_events_do_not_change_reviewer_status_or_capture_identit
         "Exact full history keeps its original materialization bound"
     );
 }
+
+#[tokio::test]
+async fn reviewer_summary_matches_native_and_refreshes_liveness_without_decoding_frames() {
+    let (_root, mut engine, session) = fixture();
+    script(&mut engine, vec![Err("pause A"), Err("pause B")]);
+    engine.run(&session.id, None, None).await.unwrap();
+    let store = &engine.store;
+    store.checkpoint_decodes.set(0);
+    let overview = store.reviewer_overview(&session).unwrap().unwrap();
+    assert_eq!(store.checkpoint_decodes.get(), 0);
+    let native = store.reviewer_snapshot(&session).unwrap().unwrap();
+    assert_eq!(overview.header.id, native.checkpoint.id);
+    assert_eq!(overview.status.states, native.states);
+    assert_eq!(overview.status.errors, native.errors);
+    assert_eq!(overview.status.current, native.current);
+    assert_eq!(store.checkpoint_decodes.get(), 1);
+    let owner = store.claim_execution(&session.id, None).unwrap();
+    // Reopen the captured attempt as resume_saved does; keep the fixture at
+    // this live boundary without dispatching a provider request.
+    store
+        .db
+        .execute(
+            "UPDATE step_attempts SET status='running',end_event=NULL WHERE id=?1",
+            [native.checkpoint.attempt.as_deref().unwrap()],
+        )
+        .unwrap();
+    store
+        .event(
+            &session,
+            Some("review"),
+            "parallel.review-started",
+            &json!({"job":"correctness","run":"fresh","owner":"observed"}).to_string(),
+        )
+        .unwrap();
+    store.checkpoint_decodes.set(0);
+    let live = store.reviewer_overview(&session).unwrap().unwrap();
+    assert_eq!(
+        live.status.states[0].status,
+        crate::reviewer_state::ReviewerStatus::Running
+    );
+    assert_eq!(store.checkpoint_decodes.get(), 0);
+    let revision = store.data_revision().unwrap();
+    drop(owner);
+    let interrupted = store.reviewer_overview(&session).unwrap().unwrap();
+    assert_eq!(
+        interrupted.status.states[0].status,
+        crate::reviewer_state::ReviewerStatus::UnfinishedBilling
+    );
+    assert_eq!(store.data_revision().unwrap(), revision);
+    assert_eq!(store.checkpoint_decodes.get(), 0);
+}
+
+#[tokio::test]
+async fn reviewer_summary_legacy_fallback_checks_corruption_and_never_rewrites_on_read() {
+    let (_root, mut engine, session) = fixture();
+    script(&mut engine, vec![Err("pause A"), Err("pause B")]);
+    engine.run(&session.id, None, None).await.unwrap();
+    let store = &engine.store;
+    let snapshot = store.reviewer_snapshot(&session).unwrap().unwrap();
+    let source = store
+        .reviewer_reference(
+            &session,
+            &store.lineage(&session.active_branch).unwrap(),
+            None,
+            crate::reviewer_observation::Reference::Pending,
+        )
+        .unwrap()
+        .unwrap();
+    store
+        .db
+        .execute(
+            "DELETE FROM checkpoint_summaries WHERE source=?1",
+            [&source],
+        )
+        .unwrap();
+    let revision = store.data_revision().unwrap();
+    store.checkpoint_decodes.set(0);
+    assert!(store.reviewer_overview(&session).unwrap().is_some());
+    assert_eq!(store.checkpoint_decodes.get(), 1);
+    assert_eq!(store.data_revision().unwrap(), revision);
+    store
+        .save_checkpoint_summary(&snapshot.checkpoint, &source)
+        .unwrap();
+    store
+        .db
+        .execute(
+            "UPDATE checkpoint_summaries SET payload='{}' WHERE source=?1",
+            [&source],
+        )
+        .unwrap();
+    store.checkpoint_decodes.set(0);
+    assert!(store.reviewer_overview(&session).unwrap().is_some());
+    assert_eq!(
+        store.checkpoint_decodes.get(),
+        1,
+        "Damaged derived data must use the authoritative reader, not hide requests"
+    );
+    assert!(
+        store.reviewer_snapshot(&session).unwrap().is_some(),
+        "Native inspection never consumes the derived row"
+    );
+    store
+        .save_checkpoint_summary(&snapshot.checkpoint, &source)
+        .unwrap();
+    let mut payload: serde_json::Value = serde_json::from_str(
+        &store
+            .db
+            .query_row::<String, _, _>(
+                "SELECT payload FROM checkpoint_summaries WHERE source=?1",
+                [&source],
+                |row| row.get(0),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    payload["version"] = json!(2);
+    let payload = payload.to_string();
+    let digest = format!(
+        "{:x}",
+        <sha2::Sha256 as sha2::Digest>::digest(payload.as_bytes())
+    );
+    store
+        .db
+        .execute(
+            "UPDATE checkpoint_summaries SET payload=?2,digest=?3 WHERE source=?1",
+            rusqlite::params![source, payload, digest],
+        )
+        .unwrap();
+    store.checkpoint_decodes.set(0);
+    assert!(store.reviewer_overview(&session).unwrap().is_some());
+    assert_eq!(
+        store.checkpoint_decodes.get(),
+        1,
+        "Unsupported derived formats use the native validator"
+    );
+    store
+        .save_checkpoint_summary(&snapshot.checkpoint, &source)
+        .unwrap();
+    let blob = store
+        .directory
+        .join("blobs")
+        .join(format!("trace-{source}.json"));
+    fs::write(blob, "corrupt source").unwrap();
+    assert!(
+        store.reviewer_overview(&session).is_err(),
+        "A valid summary cannot hide corrupt source evidence"
+    );
+}
+
+#[tokio::test]
+async fn reviewer_summary_handles_nonreview_pending_and_omits_oversized_derived_data() {
+    let (_root, mut engine, session) = fixture();
+    script(&mut engine, vec![Err("pause A"), Err("pause B")]);
+    engine.run(&session.id, None, None).await.unwrap();
+    let mut checkpoint = engine
+        .store
+        .reviewer_snapshot(&session)
+        .unwrap()
+        .unwrap()
+        .checkpoint;
+    let original = checkpoint.id.clone();
+    let mut other = checkpoint.clone();
+    other.id = "non-review-pending".into();
+    other.purpose = "coding".into();
+    other.frame = Frame::Coding {
+        projection: None,
+        messages: vec![json!({"role":"user","content":"large".repeat(10_000)})],
+        response: None,
+    };
+    engine.store.save_continuation(&session, &other).unwrap();
+    engine.store.checkpoint_decodes.set(0);
+    let archived = engine.store.reviewer_overview(&session).unwrap().unwrap();
+    assert_eq!(archived.header.id, original);
+    assert!(!archived.status.current);
+    assert_eq!(engine.store.checkpoint_decodes.get(), 0);
+    checkpoint.id = "large-question".into();
+    checkpoint.schema_version = 9;
+    let Frame::ParallelReview { jobs, .. } = &mut checkpoint.frame else {
+        unreachable!()
+    };
+    let state = jobs[0].agent.get_or_insert_default();
+    state.question = Some(crate::child_agent::Question {
+        id: "question-large".into(),
+        text: "question text ".repeat(4_000),
+    });
+    engine.store.limits.materialized_bytes = 32 * 1024;
+    engine
+        .store
+        .save_continuation(&session, &checkpoint)
+        .unwrap();
+    engine.store.checkpoint_decodes.set(0);
+    let overview = engine.store.reviewer_overview(&session).unwrap().unwrap();
+    assert_eq!(
+        overview.jobs[0].question.as_ref().unwrap().id,
+        "question-large"
+    );
+    assert_eq!(
+        engine.store.checkpoint_decodes.get(),
+        1,
+        "Oversized summary omission must preserve native publication and reads"
+    );
+}
+
+#[tokio::test]
+async fn reviewer_summary_and_checkpoint_reference_publish_atomically() {
+    let (_root, mut engine, session) = fixture();
+    script(&mut engine, vec![Err("pause A"), Err("pause B")]);
+    engine.run(&session.id, None, None).await.unwrap();
+    let mut checkpoint = engine
+        .store
+        .reviewer_snapshot(&session)
+        .unwrap()
+        .unwrap()
+        .checkpoint;
+    let original = checkpoint.id.clone();
+    checkpoint.id = "publication-failure".into();
+    checkpoint.purpose = "coding".into();
+    checkpoint.frame = Frame::Coding {
+        projection: None,
+        messages: vec![],
+        response: None,
+    };
+    let source = crate::conversation_dump::save_message(
+        &engine.store,
+        &serde_json::to_value(&checkpoint).unwrap(),
+    )
+    .unwrap();
+    engine.store.db.execute_batch("CREATE TRIGGER reject_summary_publication BEFORE INSERT ON events WHEN NEW.kind='continuation.state' BEGIN SELECT RAISE(FAIL,'fixture publication failure'); END;").unwrap();
+    assert!(engine
+        .store
+        .save_continuation(&session, &checkpoint)
+        .is_err());
+    let count: usize = engine
+        .store
+        .db
+        .query_row(
+            "SELECT count(*) FROM checkpoint_summaries WHERE source=?1",
+            [&source],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(
+        engine
+            .store
+            .pending_continuation(&session, false)
+            .unwrap()
+            .unwrap()
+            .id,
+        original
+    );
+    assert!(engine.store.db.is_autocommit());
+}

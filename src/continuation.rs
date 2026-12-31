@@ -159,13 +159,19 @@ impl Store {
                 ..
             }
         );
-        let tx = if (grouped || projected) && self.db.is_autocommit() {
+        let mut tx = if (grouped || projected) && self.db.is_autocommit() {
             Some(self.db.unchecked_transaction()?)
         } else {
             None
         };
         self.link_context_projection(s, cp)?;
         self.link_child_projections(s, cp)?;
+        // Ordinary validation retains its existing read/cache behavior. Publish
+        // the derived row and its authoritative event in one transaction.
+        if tx.is_none() && self.db.is_autocommit() {
+            tx = Some(self.db.unchecked_transaction()?);
+        }
+        self.save_checkpoint_summary(cp, &blob)?;
         self.event(
             s,
             Some(&cp.step),

@@ -130,6 +130,8 @@ pub struct Store {
     history_cache: std::cell::RefCell<Option<HistoryCache>>,
     #[cfg(test)]
     pub(crate) history_materializations: std::cell::Cell<usize>,
+    #[cfg(test)]
+    pub(crate) checkpoint_decodes: std::cell::Cell<usize>,
     pub(crate) db: Connection,
     pub directory: PathBuf,
     pub(crate) directory_fd: crate::anchored_fs::Dir,
@@ -151,6 +153,8 @@ impl Store {
              id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, branch TEXT NOT NULL,
              step TEXT, kind TEXT NOT NULL, data TEXT NOT NULL,
              timestamp TEXT NOT NULL DEFAULT (datetime('now')));
+           CREATE TABLE IF NOT EXISTS checkpoint_summaries (
+             source TEXT PRIMARY KEY, payload TEXT NOT NULL, digest TEXT NOT NULL);
            CREATE TABLE IF NOT EXISTS artifacts (
              id INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, branch TEXT NOT NULL,
              event_id INTEGER NOT NULL, step TEXT NOT NULL, name TEXT NOT NULL,
@@ -237,6 +241,8 @@ impl Store {
             history_cache: std::cell::RefCell::new(None),
             #[cfg(test)]
             history_materializations: std::cell::Cell::new(0),
+            #[cfg(test)]
+            checkpoint_decodes: std::cell::Cell::new(0),
             db,
             directory,
             directory_fd,

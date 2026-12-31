@@ -282,6 +282,15 @@ async fn child_candidate_is_read_only_and_projection_roundtrips_with_exact_phase
         1,
         "Projected candidate/plan/provenance checks must reuse the observation history"
     );
+    f.engine.store.checkpoint_decodes.set(0);
+    f.engine.store.history_materializations.set(0);
+    assert!(f.engine.store.reviewer_overview(&f.s).unwrap().is_some());
+    assert_eq!(
+        f.engine.store.checkpoint_decodes.get(),
+        1,
+        "Compacted summaries retain native validation"
+    );
+    assert_eq!(f.engine.store.history_materializations.get(), 1);
     f.engine.validate_continuation(&f.s, &cp).unwrap();
     let reopened = Store::open(f.root.path()).unwrap();
     reopened

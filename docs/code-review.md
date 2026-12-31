@@ -1,4 +1,14 @@
+## Post-review lightweight reviewer summaries
+
+Checkpoint publication now atomically indexes bounded, versioned derived facts beside the authoritative reference. Routine reviewer/Inbox lists use those facts without constructing native conversations or executable frames. Source blob bytes remain anchored, bounded and checksummed on every observation; metadata also has its own checksum. Missing, damaged, unsupported or oversized metadata uses native reads without migration/backfill. Projection-bearing groups and all native inspections/commands keep their existing full validation paths.
+
+A shared borrowed-facts classifier replaces duplicate status logic. Live ownership, reply/guidance queues and status evidence remain fresh; no authority or live decision channel is cached. Ordinary pre-publication validation retains its previous transaction/cache behavior, avoiding a write-side history regression. The derived table is discardable and adds no activity records, checkpoint schema or summary-based command path. [Contract and limitations](69-chat-first-ui-boundary.md#post-review-lightweight-reviewer-summaries). R03's remaining work is broader refresh/config/catalog invalidation and measured cross-session reuse.
+
+**Verification:** 1040 ordinary tests pass (1028 unit, six boundary checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation. Nineteen opt-in tests remain ignored. New native regressions cover summary/native equivalence, fresh liveness, source integrity, legacy/damaged/unsupported/oversized fallbacks and atomic publication failure; compacted overview reads retain one native decode/history read. No merge or paid inference is included.
+
 ## Post-review reviewer controls: select records before materializing
+
+Delivery at `90a1384`, retained as the native inspection/fallback path.
 
 Reviewer observation now finds the newest workflow continuation/clear or archived group reference through the covering event-kind index. It shares the strict continuation parser, respects fork/historical cutoffs, and applies payload/count/materialization bounds before fetching required reference bodies. Ordinary groups read only the six relevant host status kinds in the captured step-attempt window. Status inference, addressed replies/guidance, owner liveness and native decision guards retain their existing policy. Unrelated output bodies cannot exhaust a control query; required-record failures remain errors.
 
@@ -7,6 +17,8 @@ Verified anchored checkpoint bytes decode directly into the native type without 
 **Verification:** 1036 ordinary tests pass (1024 unit, six architecture checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation. Nineteen opt-in cases remain ignored. Regressions cover pointer/parser equivalence, required-record limits, unrelated oversized outputs, current/historical capture identity and zero ordinary/one compacted-group full-history reads. No merge or paid inference is included.
 
 ## Post-review reviewer observation: remove repeated work
+
+Initial delivery at `45e6680`; subsequent control and summary slices above extend it.
 
 Reviewer reads now share one transaction-local history through pending-reference lookup, status assembly and compacted-child candidate/plan/provenance checks. Historical lists borrow event bodies. A covering event-kind index supplies branch/cutoff-aware absence checks before any body materialization. There is no transaction-cache relaxation, scheduler, decision-policy change or new notification table; existing stores build the additional index once on open.
 

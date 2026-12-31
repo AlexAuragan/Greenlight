@@ -26,7 +26,21 @@ The TUI adds **[>] Next requests**, **[<] Previous requests** and **[R] Refresh*
 
 This addresses R02's session-age cutoff and the inventory-ownership portion of R08. It does not replace existing prose-based blocker classification or terminal-letter decision transport, optimize reviewer history loading, or implement GL-039's chat-first frontend.
 
+## Post-review lightweight reviewer summaries
+
+New checkpoint publication writes a discardable `checkpoint_summaries` row keyed by the exact source-blob hash. Its versioned payload contains checkpoint scope, job IDs, report-presence flags, exact outstanding questions, command-state flags and whether child projections exist. It contains no conversations, report bodies, command plans, permissions or executable checkpoint frames. The payload checksum detects damaged derived records, while publication couples the row and authoritative continuation/review reference in the same SQLite transaction. Existing projection-link transaction boundaries stay intact; ordinary validation keeps its prior read/cache behavior before the publication transaction begins. Oversized derived metadata is omitted rather than preventing a native checkpoint save.
+
+Routine `Query::Reviewers`/Inbox discovery uses this metadata for newly published ordinary checkpoints. It still verifies the original anchored source bytes, size and checksum on every observation: blob I/O and hashing are retained, but native checkpoint/conversation decoding is avoided. Missing, damaged, unreadable, unsupported-version or over-budget derived records use the original native reader; they never imply an absent request or trigger a read-side repair. A missing or corrupt source remains an error. Existing checkpoints are not rewritten/backfilled on read, and older writers remain compatible by simply producing checkpoints without a summary row.
+
+Native and summary reads share one status classifier over borrowed job facts. Status/error events, saved replies, queued guidance and OS-lock liveness are queried freshly; no live owner/grant/availability decision is cached in the row. Compacted groups always use native candidate/plan/provenance validation. Native inspections and commands do not consume summaries and revalidate their captured targets/authority through their existing paths. A summary is never converted into a synthetic executable checkpoint.
+
+The index is derived private SQLite data, not a new audit/retention authority: deleting its rows only restores native reads; orphan summary rows do not make a checkpoint reachable. Legitimate native checkpoint publication can replace its own derived row; reads never mutate it. Checkpoint schemas, trace filenames/contents and recorded activity formats are unchanged. Existing stores gain the additional table on open, with no bulk migration.
+
+Regressions assert zero native checkpoint decodes for fresh ordinary overview reads, including a large non-review pending frame before an archived group. They compare native/summary statuses and identities, test owner loss with no database revision, preserve one native/history validation for compacted groups, exercise legacy/damaged/unsupported/oversized fallbacks, refuse corrupt source evidence, and roll back a derived row when reference publication fails. R03 remains open for broader project/config/catalog refresh and measured cross-session reuse; the summary slice does not claim zero source I/O or an end-to-end speedup.
+
 ## Post-review reviewer control reads
+
+Control-query delivery at `90a1384`; these native reads remain the inspection and compatibility fallback beneath the summary path above.
 
 Current reviewer observation uses indexed, branch-visible newest-reference queries rather than loading history to find pointers. A workflow continuation search parses newer manager references with the same strict parser, stops at the first workflow checkpoint or explicit clear, and respects inherited fork cutoffs. Archived/historical lookup loads only the latest visible review-snapshot reference. Searches preflight payload length, enforce aggregate materialization and inspected-reference counts, and stop once the selected reference is known. A malformed newer reference is an error; an oversized old record behind the selected pointer is not read. No resource failure is reported as “no group.”
 
@@ -34,7 +48,7 @@ Ordinary groups then load only six host child-status event kinds in the captured
 
 Selected checkpoint blobs keep their existing anchored-file, size, checksum and native serde-schema checks. Direct typed decoding removes an intermediate JSON tree, and selecting a pending parallel group moves its checkpoint instead of cloning its conversations. Compacted groups still take the single full-history validation path for memory/projection provenance; it is not replaced by a partial control history. Opening conversations and executing decisions continue through native validation and guards. There is no new persisted summary, checkpoint version, index, cache or scheduler in this slice.
 
-R03 remains open for avoiding selected execution-frame decoding in routine lists, plus broader refresh/config invalidation. Current or historical ordinary groups require **zero full-history materializations**; a compacted group retains **one**. A pending non-review checkpoint may still be decoded before the archived group is selected. This is a bounded control read path, not a fully lightweight checkpoint-summary API.
+These native reads require **zero full-history materializations** for ordinary groups and **one** for compacted groups. They still decode selected checkpoint frames; the summary path above removes that construction for newly published ordinary overview reads. Broader refresh/config invalidation remains open.
 
 ## Post-review reviewer observation
 

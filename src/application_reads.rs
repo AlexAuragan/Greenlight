@@ -2,35 +2,29 @@
 use super::*;
 impl LiveApplication<'_> {
     pub(super) fn read_reviewers(&self, session: &Session) -> Result<Option<Reviewers>> {
-        let Some(snapshot) = self.store.reviewer_snapshot(session)? else {
+        let Some(overview) = self.store.reviewer_overview(session)? else {
             return Ok(None);
         };
-        let jobs = snapshot
-            .jobs()
-            .iter()
-            .enumerate()
-            .map(|(index, job)| {
-                let status = &snapshot.states[index];
-                ReviewerSummary {
-                    target: ChildTarget {
-                        checkpoint: snapshot.checkpoint.id.clone(),
-                        job: job.id.clone(),
-                        attempt: snapshot.checkpoint.attempt.clone(),
-                        question: job
-                            .agent
-                            .as_ref()
-                            .and_then(|state| state.question.clone())
-                            .filter(|_| status.waiting_reply()),
-                    },
-                    status: *status,
-                    report_saved: job.report.is_some(),
-                    needs_input: status.needs_input(),
-                    error: snapshot.errors[index].clone(),
-                }
+        let jobs = overview
+            .jobs
+            .into_iter()
+            .zip(&overview.status.states)
+            .zip(overview.status.errors)
+            .map(|((job, status), error)| ReviewerSummary {
+                target: ChildTarget {
+                    checkpoint: overview.header.id.clone(),
+                    job: job.id,
+                    attempt: overview.header.attempt.clone(),
+                    question: job.question.filter(|_| status.waiting_reply()),
+                },
+                status: *status,
+                report_saved: job.report_saved,
+                needs_input: status.needs_input(),
+                error,
             })
             .collect();
         Ok(Some(Reviewers {
-            current: snapshot.current,
+            current: overview.status.current,
             jobs,
         }))
     }

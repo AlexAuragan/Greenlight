@@ -65,6 +65,17 @@ pub(crate) fn load_message(store: &Store, id: &str) -> Result<Value> {
 }
 /// Verify the same immutable bytes before decoding directly to the needed type.
 pub(crate) fn load_json<T: serde::de::DeserializeOwned>(store: &Store, id: &str) -> Result<T> {
+    let bytes = verified_bytes(store, id)?;
+    #[cfg(test)]
+    if std::any::type_name::<T>() == std::any::type_name::<crate::continuation::Checkpoint>() {
+        store
+            .checkpoint_decodes
+            .set(store.checkpoint_decodes.get() + 1);
+    }
+    Ok(serde_json::from_slice(&bytes)?)
+}
+/// Integrity verification also serves derived observations that do not decode a frame.
+pub(crate) fn verified_bytes(store: &Store, id: &str) -> Result<Vec<u8>> {
     if id.len() != 64
         || !id
             .bytes()
@@ -79,7 +90,7 @@ pub(crate) fn load_json<T: serde::de::DeserializeOwned>(store: &Store, id: &str)
     if hash(&bytes) != id {
         bail!("trace blob checksum mismatch");
     }
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(bytes)
 }
 pub fn record_request(
     store: &Store,

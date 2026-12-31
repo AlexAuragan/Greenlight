@@ -76,6 +76,7 @@ mod reviewer_guidance;
 mod reviewer_observation;
 mod reviewer_presentation;
 mod reviewer_state;
+mod reviewer_summary;
 mod sandbox;
 mod sandbox_job;
 mod sandbox_validation;

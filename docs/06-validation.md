@@ -1,6 +1,16 @@
 # Validation
 
+## Post-review lightweight checkpoint summaries
+
+**1040 ordinary tests pass**: 1028 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+New native regressions compare summary/native identities, current flags, statuses and errors, asserting zero native checkpoint decodes for fresh ordinary overview reads. They observe live-owner loss without a database revision, skip a large non-review pending frame when selecting an archived group, preserve native fallback after missing/damaged/unsupported metadata without read-side mutation, and reject corrupted source bytes. An oversized derived question summary is omitted without blocking native publication/readability. A failed authoritative-reference insert rolls back its summary row. The compacted-child regression additionally asserts one native checkpoint decode and one history materialization through the overview path, retaining complete provenance validation.
+
+The derived table is versioned/checksummed and published transactionally; all native inspections/commands bypass it. Existing status, queued-guidance, addressed reply, command, projection, continuation and permission/CLI cases exercise the shared classifier and native paths. Test-only counters have no production telemetry cost. These checks use scripted/disposable local data, no inference or external-service requests. Source blob I/O/hashing remains; this is a construction/work-removal proof, not an end-to-end speedup claim. [Contract, compatibility and remaining R03 scope](69-chat-first-ui-boundary.md#post-review-lightweight-reviewer-summaries).
+
 ## Post-review reviewer control queries
+
+Evidence at `90a1384`; this native path is retained beneath the summary delivery above.
 
 **1036 ordinary tests pass**: 1024 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
 
@@ -11,6 +21,8 @@ New native query tests compare selected-pointer lookup with the original history
 R03's selected-reference/control-history work is addressed. Full native checkpoint decoding remains in routine lists, including possible decoding of a pending non-review checkpoint before an archived group; compacted-group full-history validation and broader refresh/config invalidation also remain. [Current contract and limits](69-chat-first-ui-boundary.md#post-review-reviewer-control-reads). These tests use scripted/local inputs without inference or external-service requests; no end-to-end speedup is claimed.
 
 ## Post-review reviewer observation: transaction-local history reuse
+
+Initial evidence at `45e6680`; later control/summary deliveries above narrow ordinary reads further.
 
 **1032 ordinary tests pass**: 1020 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
 
