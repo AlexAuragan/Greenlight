@@ -662,7 +662,7 @@ impl Engine {
                     &job.model,
                     crate::engine::ModelRequest {
                         actor: Some(&actor),
-                        messages: &prepared,
+                        input: crate::prepared_input::Input::Values(&prepared),
                         interaction: None,
                     },
                     &provider,

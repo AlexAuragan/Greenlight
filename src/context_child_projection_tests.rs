@@ -524,7 +524,7 @@ async fn projected_phase_changes_and_retained_response_survive_reopen() {
             crate::parallel_review::PURPOSE,
             "fixture",
             crate::engine::ModelRequest {
-                messages: &messages,
+                input: crate::prepared_input::Input::Values(&messages),
                 actor: Some(&actor),
                 interaction: None,
             },

@@ -75,12 +75,26 @@ impl Transcript {
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
+        Ok(self.observe_hashes(hashes))
+    }
+    pub(crate) fn observe_prepared(
+        &mut self,
+        input: &crate::prepared_input::PreparedInput<'_>,
+    ) -> bool {
+        self.observe_hashes(
+            input
+                .encoded_messages()
+                .map(|(_, id)| id.to_owned())
+                .collect(),
+        )
+    }
+    fn observe_hashes(&mut self, hashes: Vec<String>) -> bool {
         let changed = self.hashes != hashes;
         if !hashes.starts_with(&self.hashes) {
             self.completed.clear();
         }
         self.hashes = hashes;
-        Ok(changed)
+        changed
     }
     /// Only call after a synchronous host action/result or repair chain has closed.
     pub fn complete(&mut self, messages: &[Value], start: usize) -> Result<()> {
@@ -157,11 +171,26 @@ impl Transcript {
 impl Store {
     /// Immutable diagnostic publication under the existing execution capability.
     /// No active projection/checkpoint is changed. Old binaries may ignore this event.
+    #[cfg(test)]
     pub(crate) fn record_context_plan(
         &self,
         s: &Session,
         step: &str,
         messages: &[Value],
+        transcript: &mut Transcript,
+    ) -> Result<i64> {
+        self.record_prepared_context_plan(
+            s,
+            step,
+            &crate::prepared_input::PreparedInput::new(messages)?,
+            transcript,
+        )
+    }
+    pub(crate) fn record_prepared_context_plan(
+        &self,
+        s: &Session,
+        step: &str,
+        input: &crate::prepared_input::PreparedInput<'_>,
         transcript: &mut Transcript,
     ) -> Result<i64> {
         let lease = self
@@ -195,17 +224,14 @@ impl Store {
         } else {
             Boundary::NewRequest
         };
-        transcript.observe(messages)?;
+        transcript.observe_prepared(input);
         let (candidates, protected) = transcript.ranges(&boundary);
         let event_cutoff = self.db.query_row(
             "SELECT coalesce(max(id),0) FROM events WHERE session=?1",
             [&s.id],
             |row| row.get(0),
         )?;
-        let refs = messages
-            .iter()
-            .map(|message| conversation_dump::save_message(self, message))
-            .collect::<Result<Vec<_>>>()?;
+        let refs = conversation_dump::save_prepared_messages(self, input)?;
         let plan = Plan {
             actor: None,
             retained_messages: None,
@@ -218,7 +244,7 @@ impl Store {
             attempt,
             owner: lease.record.token.clone(),
             event_cutoff,
-            messages_sha256: format!("{:x}", Sha256::digest(serde_json::to_vec(messages)?)),
+            messages_sha256: input.digest().into(),
             messages: refs,
             completed: transcript.completed.clone(),
             boundary,
@@ -571,6 +597,118 @@ mod tests {
             .protected
             .iter()
             .any(|span| span.start <= 4 && span.end >= 8));
+    }
+    #[tokio::test]
+    async fn prepared_plan_reuse_still_verifies_blobs_and_live_publication_authority() {
+        let (_root, engine, session, script) = fixture(vec![finish()]);
+        let owner = engine.store.claim_execution(&session.id, None).unwrap();
+        engine
+            .store
+            .begin_attempt(&session, "work", "fixture", "fixture")
+            .unwrap();
+        let values = messages();
+        let input = crate::prepared_input::PreparedInput::new(&values).unwrap();
+        let mut transcript = Transcript::default();
+        let event = engine
+            .store
+            .record_prepared_context_plan(&session, "work", &input, &mut transcript)
+            .unwrap();
+        let plan = engine.store.context_plan(&session, Some(event)).unwrap();
+        assert_eq!(plan.messages_sha256, input.digest());
+        assert_eq!(
+            plan.messages,
+            input
+                .encoded_messages()
+                .map(|(_, id)| id.to_owned())
+                .collect::<Vec<_>>()
+        );
+        fs::write(
+            engine
+                .store
+                .directory
+                .join("blobs")
+                .join(format!("trace-{}.json", plan.messages[0])),
+            "{}",
+        )
+        .unwrap();
+        let error = engine
+            .model_call_request(
+                &session,
+                "work",
+                "coding",
+                "fixture",
+                crate::engine::ModelRequest {
+                    actor: None,
+                    input: crate::prepared_input::Input::Prepared(&input),
+                    interaction: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(format!("{error:#}").contains("request not sent"));
+        assert!(script.lock().unwrap().requests.is_empty());
+        assert!(!engine
+            .store
+            .history(&session)
+            .unwrap()
+            .iter()
+            .any(|e| e.2 == "model.request"));
+        engine
+            .store
+            .finish_execution(&session.id, &owner, None)
+            .unwrap();
+        assert!(
+            engine
+                .store
+                .record_prepared_context_plan(&session, "work", &input, &mut transcript)
+                .is_err(),
+            "prepared bytes do not grant publication authority"
+        );
+    }
+
+    #[tokio::test]
+    async fn saved_request_values_override_a_different_prepared_caller_input() {
+        let (_root, engine, session, script) = fixture(vec!["returned saved input".into()]);
+        let _owner = engine.store.claim_execution(&session.id, None).unwrap();
+        engine
+            .store
+            .begin_attempt(&session, "work", "fixture", "fixture")
+            .unwrap();
+        let saved = messages();
+        *engine.frame.borrow_mut() = crate::continuation::Frame::Coding {
+            messages: saved.clone(),
+            response: None,
+            projection: None,
+        };
+        let checkpoint = engine
+            .checkpoint(&session, "work", "coding", "fixture", &saved, None)
+            .unwrap()
+            .unwrap();
+        *engine.continuation.borrow_mut() = Some(checkpoint);
+        let wrong =
+            vec![json!({"role":"user","content":"Caller replacement must never be dispatched"})];
+        let input = crate::prepared_input::PreparedInput::new(&wrong).unwrap();
+        let result = engine
+            .model_call_request(
+                &session,
+                "work",
+                "coding",
+                "fixture",
+                crate::engine::ModelRequest {
+                    actor: None,
+                    input: crate::prepared_input::Input::Prepared(&input),
+                    interaction: None,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(result, "returned saved input");
+        assert_eq!(script.lock().unwrap().requests, vec![saved]);
+        assert!(engine
+            .store
+            .pending_continuation(&session, false)
+            .unwrap()
+            .is_none());
     }
 }
 

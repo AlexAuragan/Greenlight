@@ -31,7 +31,7 @@ macro_rules! console_eprintln {
 
 pub(crate) struct ModelRequest<'a> {
     pub actor: Option<&'a crate::context_child::Actor>,
-    pub messages: &'a [serde_json::Value],
+    pub input: crate::prepared_input::Input<'a>,
     pub interaction: Option<(&'a str, &'a str)>,
 }
 
@@ -699,17 +699,26 @@ impl Engine {
         model: &str,
         messages: &[serde_json::Value],
     ) -> Result<String> {
-        self.model_call_with_message(s, step, purpose, model, messages, None)
-            .await
+        self.model_call_request(
+            s,
+            step,
+            purpose,
+            model,
+            ModelRequest {
+                actor: None,
+                input: crate::prepared_input::Input::Values(messages),
+                interaction: None,
+            },
+        )
+        .await
     }
-    pub(crate) async fn model_call_with_message(
+    pub(crate) async fn model_call_request(
         &self,
         s: &Session,
         step: &str,
         purpose: &str,
         model: &str,
-        messages: &[serde_json::Value],
-        interaction: Option<(&str, &str)>,
+        request: ModelRequest<'_>,
     ) -> Result<String> {
         let role_default = if matches!(purpose, "verification" | "deviation-detector")
             && self.step_profile(s, step)?.is_none()
@@ -768,14 +777,16 @@ impl Engine {
                     .context(crate::provider_failure::ModelCallFailed)?;
             }
         }
-        let messages = restored
-            .as_ref()
-            .map_or(messages, |cp| cp.messages.as_slice());
+        let input = match &restored {
+            Some(cp) => crate::prepared_input::Input::Values(&cp.messages),
+            None => request.input,
+        };
+        let messages = input.values();
         let interaction = restored
             .as_ref()
             .and_then(|cp| cp.interaction.as_ref())
             .map(|(a, b)| (a.as_str(), b.as_str()))
-            .or(interaction);
+            .or(request.interaction);
         let checkpoint = self
             .checkpoint(s, step, purpose, model, messages, interaction)
             .context(crate::provider_failure::ModelCallFailed)?;
@@ -786,7 +797,17 @@ impl Engine {
                     self.validate_pending_retry(s, purpose)?;
                 }
                 let error = match self
-                    .dispatch_model_call(s, step, purpose, model, messages, interaction)
+                    .dispatch_model_request(
+                        s,
+                        step,
+                        purpose,
+                        model,
+                        ModelRequest {
+                            actor: request.actor,
+                            input,
+                            interaction,
+                        },
+                    )
                     .await
                 {
                     Ok(text) => break Ok(text),
@@ -903,21 +924,31 @@ impl Engine {
         messages: &[serde_json::Value],
         interaction: Option<(&str, &str)>,
     ) -> Result<String> {
-        let profile = self.request_profile(s, step, purpose)?;
-        let transport = self.transport(profile.as_deref())?;
-        self.dispatch_prepared_call(
+        self.dispatch_model_request(
             s,
             step,
             purpose,
             model,
             ModelRequest {
                 actor: None,
-                messages,
+                input: crate::prepared_input::Input::Values(messages),
                 interaction,
             },
-            &transport,
         )
         .await
+    }
+    async fn dispatch_model_request(
+        &self,
+        s: &Session,
+        step: &str,
+        purpose: &str,
+        model: &str,
+        request: ModelRequest<'_>,
+    ) -> Result<String> {
+        let profile = self.request_profile(s, step, purpose)?;
+        let transport = self.transport(profile.as_deref())?;
+        self.dispatch_prepared_call(s, step, purpose, model, request, &transport)
+            .await
     }
     pub(crate) async fn dispatch_prepared_call(
         &self,
@@ -928,7 +959,7 @@ impl Engine {
         request: ModelRequest<'_>,
         transport: &Provider,
     ) -> Result<String> {
-        let messages = request.messages;
+        let messages = request.input.values();
         let interaction = request.interaction;
         let mut prepared = None;
         use crate::provider_failure::{Failure, Kind};
@@ -1002,12 +1033,17 @@ impl Engine {
             let provider = reqwest::Url::parse(&transport.cfg.base_url)
                 .map(|url| url.origin().ascii_serialization())
                 .unwrap_or_else(|_| "unknown provider".into());
-            if prepared.is_none() {
-                prepared = Some(crate::prepared_input::PreparedInput::new(messages)?);
-            }
-            let input = prepared
-                .as_ref()
-                .expect("prepared at the first active attempt");
+            let input = match request.input {
+                crate::prepared_input::Input::Prepared(input) => input,
+                crate::prepared_input::Input::Values(_) => {
+                    if prepared.is_none() {
+                        prepared = Some(crate::prepared_input::PreparedInput::new(messages)?);
+                    }
+                    prepared
+                        .as_ref()
+                        .expect("prepared at the first active attempt")
+                }
+            };
             let mut call = crate::usage::Call::from_prepared(
                 s, step, purpose, model, &provider, metadata, input,
             );
@@ -1663,13 +1699,15 @@ impl Engine {
                 ));
             }
             let frozen_retry = self.continuation.borrow().is_some();
-            if replay.is_none() && !frozen_retry {
+            let refreshed = replay.is_none() && !frozen_retry;
+            if refreshed {
                 self.store
                     .refresh_guidance_messages(s, &step.id, &mut messages)?;
-                if provenance.observe(&messages)? {
-                    // Guidance additions/withdrawals interrupt any unfinished repair chain.
-                    exchange_start = None;
-                }
+            }
+            let mut input = crate::prepared_input::PreparedInput::new(&messages)?;
+            if refreshed && provenance.observe_prepared(&input) {
+                // Guidance additions/withdrawals interrupt any unfinished repair chain.
+                exchange_start = None;
             }
             let mut plan_recorded = false;
             if self.cfg.context_compaction.is_some()
@@ -1677,12 +1715,15 @@ impl Engine {
                 && !frozen_retry
                 && active_projection.is_none()
             {
-                let plan =
-                    self.store
-                        .record_context_plan(s, &step.id, &messages, &mut provenance)?;
+                let plan = self.store.record_prepared_context_plan(
+                    s,
+                    &step.id,
+                    &input,
+                    &mut provenance,
+                )?;
                 plan_recorded = true;
                 match self
-                    .compact_root_boundary(s, &step.id, model, &messages, plan)
+                    .compact_root_boundary(s, &step.id, model, &input, plan)
                     .await?
                 {
                     crate::context_controller::Outcome::Original => {}
@@ -1691,14 +1732,16 @@ impl Engine {
                         messages: prepared,
                         projection,
                     } => {
+                        drop(input);
                         messages = prepared;
+                        input = crate::prepared_input::PreparedInput::new(&messages)?;
                         active_projection = Some(projection);
-                        provenance.observe(&messages)?;
+                        provenance.observe_prepared(&input);
                         exchange_start = None;
                     }
                 }
             }
-            let bytes = serde_json::to_vec(&messages)?.len();
+            let bytes = input.json().len();
             if bytes > self.cfg.session.max_conversation_bytes {
                 let reason = format!("Prepared conversation is {bytes} bytes, exceeding session.max_conversation_bytes={}. Execution paused before another provider request; saved artifacts and applied edits remain available. Review inputs/drafts or increase the configured byte budget before continuing.", self.cfg.session.max_conversation_bytes);
                 self.store
@@ -1707,7 +1750,7 @@ impl Engine {
             }
             if !plan_recorded && replay.is_none() && !frozen_retry {
                 self.store
-                    .record_context_plan(s, &step.id, &messages, &mut provenance)?;
+                    .record_prepared_context_plan(s, &step.id, &input, &mut provenance)?;
             }
             let replaying = replay.is_some();
             let (raw, model_event) = if let Some(response) = replay.take() {
@@ -1731,7 +1774,17 @@ impl Engine {
                     response: None,
                 };
                 let raw = match self
-                    .model_call(s, &step.id, "coding", model, &messages)
+                    .model_call_request(
+                        s,
+                        &step.id,
+                        "coding",
+                        model,
+                        ModelRequest {
+                            actor: None,
+                            input: crate::prepared_input::Input::Prepared(&input),
+                            interaction: None,
+                        },
+                    )
                     .await
                 {
                     Ok(raw) => raw,

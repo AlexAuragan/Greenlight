@@ -10,6 +10,22 @@ thread_local! {
     pub(crate) static CONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// A request has either raw values or their matching immutable encoding, never
+/// two independently supplied versions that could disagree.
+#[derive(Clone, Copy)]
+pub(crate) enum Input<'a> {
+    Values(&'a [Value]),
+    Prepared(&'a PreparedInput<'a>),
+}
+impl Input<'_> {
+    pub fn values(&self) -> &[Value] {
+        match self {
+            Self::Values(values) => values,
+            Self::Prepared(input) => input.values(),
+        }
+    }
+}
+
 pub(crate) struct PreparedInput<'a> {
     values: &'a [Value],
     json: String,

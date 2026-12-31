@@ -477,7 +477,7 @@ impl Engine {
                 &s, &s.current_step, PURPOSE, &model,
                 crate::engine::ModelRequest {
                     actor: scoped_actor,
-                    messages: &messages,
+                    input: crate::prepared_input::Input::Values(&messages),
                     interaction: None,
                 },
                 &transport,

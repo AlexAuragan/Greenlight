@@ -142,13 +142,7 @@ pub(crate) fn record_prepared_request(
     model: &str,
     input: &crate::prepared_input::PreparedInput<'_>,
 ) -> Result<()> {
-    let refs = input
-        .encoded_messages()
-        .map(|(bytes, id)| {
-            save_encoded_message(store, bytes, id)?;
-            Ok(id.to_owned())
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let refs = save_prepared_messages(store, input)?;
     store.event(
         s,
         Some(step),
@@ -157,6 +151,20 @@ pub(crate) fn record_prepared_request(
             .to_string(),
     )?;
     Ok(())
+}
+/// Reuse exact locally encoded bytes, but revalidate durable stored content at
+/// each publication boundary. A plan receipt never substitutes for dispatch checks.
+pub(crate) fn save_prepared_messages(
+    store: &Store,
+    input: &crate::prepared_input::PreparedInput<'_>,
+) -> Result<Vec<String>> {
+    input
+        .encoded_messages()
+        .map(|(bytes, id)| {
+            save_encoded_message(store, bytes, id)?;
+            Ok(id.to_owned())
+        })
+        .collect::<Result<Vec<_>>>()
 }
 pub fn record_response(
     store: &Store,

@@ -1,5 +1,13 @@
 # Validation
 
+## Post-review root planning-to-dispatch reuse
+
+**1066 ordinary tests pass**: 1054 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Two new native regressions reject a stored trace blob corrupted after successful prepared-plan publication, retain live plan-publication authority checks, and prove validated saved request values override a different caller-prepared conversation. Extended scripted compaction on/off coverage asserts one root-boundary preparation per unchanged coding request, with independent summary preparation and one additional encoding only when compaction replaces input. Without compaction, plan/request references and measurement digests match exactly. Existing source drift, guidance, byte-limit, actor, saved/manual/automatic retry, registration and provider/CLI cases continue to pass.
+
+Immutable root preparation supplies provenance observation, plan publication, threshold/size checks and dispatch. A request represents either raw or matching prepared input. Native integrity/publication checks still run at each consequential boundary; no plan receipt grants authority or skips trace verification. Schema/checkpoint/wire formats and compaction policy are unchanged. Tests use disposable stores/scripted responses without inference or external-service requests. R05 remains open for child sharing, synchronization batching and checkpoint message references; no whole-app latency or memory claim is made. [Current contract](72-context-measurement-and-compaction.md#root-planning-to-dispatch-reuse).
+
 ## Post-review dispatch-local prepared input reuse
 
 **1064 ordinary tests pass**: 1052 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

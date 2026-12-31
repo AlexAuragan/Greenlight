@@ -74,7 +74,7 @@ impl Member {
                 &self.model,
                 ModelRequest {
                     actor: Some(&actor),
-                    messages: &self.messages,
+                    input: crate::prepared_input::Input::Values(&self.messages),
                     interaction: None,
                 },
                 &transport,

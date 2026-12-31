@@ -142,6 +142,7 @@ async fn scripted_on_off_comparison_preserves_work_and_constraints_and_reports_b
     let mut reports = Vec::new();
     for enabled in [false, true] {
         let mut f = Fixture::new(enabled);
+        crate::prepared_input::CONSTRUCTIONS.with(|count| count.set(0));
         f.engine.run(&f.session.id, None, None).await.unwrap();
         let s = f.engine.store.session(&f.session.id).unwrap();
         assert_eq!(s.status, "completed");
@@ -154,6 +155,34 @@ async fn scripted_on_off_comparison_preserves_work_and_constraints_and_reports_b
             .iter()
             .filter(|c| c.purpose == crate::context_memory::PURPOSE)
             .count();
+        assert_eq!(crate::prepared_input::CONSTRUCTIONS.with(|count| count.get()), coding + memory + usize::from(enabled), "one root-boundary encoding, plus independent summary input and changed compacted input");
+        if !enabled {
+            let history = f.engine.store.history(&s).unwrap();
+            let plans = history
+                .iter()
+                .filter(|e| e.2 == "context.plan")
+                .map(|e| serde_json::from_str::<Value>(&e.3).unwrap())
+                .collect::<Vec<_>>();
+            let requests = history
+                .iter()
+                .filter(|e| e.2 == "model.request")
+                .map(|e| serde_json::from_str::<Value>(&e.3).unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(plans.len(), coding);
+            assert_eq!(requests.len(), coding);
+            for (plan, request) in plans.iter().zip(&requests) {
+                assert_eq!(plan["messages"], request["messages"]);
+                let call = usage
+                    .calls
+                    .iter()
+                    .find(|call| Some(call.id.as_str()) == request["call_id"].as_str())
+                    .unwrap();
+                assert_eq!(
+                    plan["messages_sha256"].as_str().unwrap(),
+                    call.context.as_ref().unwrap().messages_sha256
+                );
+            }
+        }
         assert_eq!(coding, 5);
         assert_eq!(memory, usize::from(enabled));
         assert_eq!(f.count("context.projection-linked"), usize::from(enabled));

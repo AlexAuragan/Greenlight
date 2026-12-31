@@ -780,13 +780,16 @@ impl Engine {
             json!({"role":"user","content":input}),
         ];
         let raw = self
-            .model_call_with_message(
+            .model_call_request(
                 s,
                 &snapshot.session.current_step,
                 "manager",
                 &snapshot.model,
-                &messages,
-                Some((message_id, &snapshot.snapshot_id)),
+                crate::engine::ModelRequest {
+                    actor: None,
+                    input: crate::prepared_input::Input::Values(&messages),
+                    interaction: Some((message_id, &snapshot.snapshot_id)),
+                },
             )
             .await?;
         self.store.event(s, None, "manager.output", &raw)?;

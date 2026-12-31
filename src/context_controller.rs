@@ -44,9 +44,10 @@ impl Engine {
         s: &Session,
         step: &str,
         model: &str,
-        messages: &[Value],
+        input: &crate::prepared_input::PreparedInput<'_>,
         plan_event: i64,
     ) -> Result<Outcome> {
+        let messages = input.values();
         let Some(threshold) = self
             .cfg
             .context_compaction
@@ -55,7 +56,7 @@ impl Engine {
         else {
             return Ok(Outcome::Original);
         };
-        if serde_json::to_vec(messages)?.len() < threshold
+        if input.json().len() < threshold
             || self.continuation.borrow().is_some()
             || matches!(
                 &*self.frame.borrow(),

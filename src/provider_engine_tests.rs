@@ -731,7 +731,7 @@ async fn prepared_dispatch_accounts_for_its_transport_without_default_provider_l
                     "fixture",
                     ModelRequest {
                         actor: None,
-                        messages: &[],
+                        input: crate::prepared_input::Input::Values(&[]),
                         interaction: None
                     },
                     &transport

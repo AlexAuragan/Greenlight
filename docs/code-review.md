@@ -1,3 +1,11 @@
+## Post-review root planning-to-dispatch preparation
+
+The fresh root boundary now carries one immutable prepared input through provenance, advisory plan publication, byte/compaction checks and dispatch. Compaction that changes values constructs a new input. A request represents either raw values or their matching prepared encoding, avoiding two independent message versions. The common request router retains provider selection/failure behavior; saved continuations select validated saved values ahead of caller preparation.
+
+Plan and request publication share the encoded-message publisher but independently revalidate stored content and native authority. Existing schemas, checkpoint recovery, guidance admission, limits and provider envelopes remain unchanged. Two new native tests cover corrupted-after-plan blob refusal and saved-input priority; extended root on/off comparisons assert construction work and plan/request/measurement identity. [Contract and remaining child/sync/storage R05 scope](72-context-measurement-and-compaction.md#root-planning-to-dispatch-reuse). No inference, format migration or merge is included.
+
+**Verification:** 1066 ordinary tests pass (1054 unit, six boundary checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation; nineteen opt-in cases remain ignored. Prepared-plan integrity/authority and saved-input-priority cases pass alongside extended root compaction/work-count and existing recovery/dispatch checks. No inference or merge is included.
+
 ## Post-review dispatch-local prepared input reuse
 
 One immutable borrowed encoding now supplies the dispatcher’s usage estimate, context-measurement facts and exact trace message slices/hashes. Its array encoding is byte-compatible with existing compact serde messages; no raw messages or role/measurement semantics change. The automatic retry loop retains this representation, while provider metadata/pricing, estimates, call IDs/reservations, permission/retry checks and durable registration remain per-attempt. Existing blob verification, resource bounds and publication ordering remain in the shared private publisher.
