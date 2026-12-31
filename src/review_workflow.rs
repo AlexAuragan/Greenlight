@@ -7,7 +7,7 @@ use std::{
 };
 
 pub(crate) fn expand(
-    root: &Path,
+    reader: &crate::workflow_observation::Reader<'_>,
     folder: &Path,
     ancestry: &[String],
     definition: &mut Workflow,
@@ -50,8 +50,7 @@ pub(crate) fn expand(
             .workflow
             .as_deref()
             .context("review_workflow requires workflow: ID")?;
-        let child =
-            config::load_workflow_inner(root, child_id, ancestry, config::WorkflowUse::Root)?;
+        let child = reader.load(child_id, ancestry, config::WorkflowUse::Root)?;
         if child.steps.len() > 16 {
             bail!("Sequential review imports support at most sixteen expanded steps");
         }
@@ -107,7 +106,7 @@ pub(crate) fn expand(
         {
             bail!("Sequential review children must end with a parallel_review report group");
         }
-        let policy = config::render_includes(&wrapper.prompt, root, folder)?;
+        let policy = reader.render(&wrapper.prompt, folder)?;
         let mut names = BTreeMap::new();
         for name in &chain {
             let expanded = format!("{id}--{name}");
@@ -128,9 +127,9 @@ pub(crate) fn expand(
         for (index, name) in chain.iter().enumerate() {
             let mut step = child.steps[name].clone();
             step.id = names[name].clone();
-            let child_policy = config::render_includes(&step.prompt, root, &child.folder)?;
-            step.prompt = config::render_includes(
-                &format!("Sequential review workflow: {child_id}\nParent instructions:\n{policy}\nChild instructions:\n{child_policy}"), root, &child.folder)?;
+            let child_policy = reader.render(&step.prompt, &child.folder)?;
+            step.prompt = reader.render(
+                &format!("Sequential review workflow: {child_id}\nParent instructions:\n{policy}\nChild instructions:\n{child_policy}"), &child.folder)?;
             step.model = step.model.or_else(|| wrapper.model.clone());
             if let Some(review) = step.review.as_mut() {
                 for task in &mut review.tasks {

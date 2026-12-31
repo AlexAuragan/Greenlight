@@ -14,7 +14,17 @@ pub struct WorkflowChoice {
     pub child_only: bool,
     pub summary: String,
 }
+#[cfg(test)]
 pub fn discover(root: &Path) -> Result<Vec<WorkflowChoice>> {
+    discover_using(root, |id, usage| {
+        let workflow = config::load_workflow_inner(root, id, &[], usage)?;
+        Ok((workflow.definition.title, workflow.definition.steps))
+    })
+}
+pub(crate) fn discover_using(
+    root: &Path,
+    mut load: impl FnMut(&str, config::WorkflowUse) -> Result<(String, Vec<String>)>,
+) -> Result<Vec<WorkflowChoice>> {
     let directory = crate::paths::workflows_directory(root)?;
     let mut workflows = Vec::new();
     match std::fs::read_dir(&directory) {
@@ -27,21 +37,12 @@ pub fn discover(root: &Path) -> Result<Vec<WorkflowChoice>> {
                 let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
                     continue;
                 };
-                let (title, error, summary, child_only) = match config::load_workflow(root, &id) {
-                    Ok(wf) => (
-                        wf.definition.title,
-                        None,
-                        wf.definition.steps.join(" → "),
-                        false,
-                    ),
-                    Err(error) => match config::load_workflow_inner(
-                        root,
-                        &id,
-                        &[],
-                        config::WorkflowUse::ExecutableChild,
-                    ) {
-                        Ok(wf) => (
-                            wf.definition.title,
+                let (title, error, summary, child_only) = match load(&id, config::WorkflowUse::Root)
+                {
+                    Ok((title, steps)) => (title, None, steps.join(" → "), false),
+                    Err(error) => match load(&id, config::WorkflowUse::ExecutableChild) {
+                        Ok((title, _)) => (
+                            title,
                             Some(
                                 "Reusable child definition; start its parent workflow instead."
                                     .into(),

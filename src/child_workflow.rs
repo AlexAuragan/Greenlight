@@ -5,12 +5,13 @@ use crate::{
     parallel_review::Task,
 };
 use anyhow::{bail, Context, Result};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Result<()> {
+pub(crate) fn resolve(
+    reader: &crate::workflow_observation::Reader<'_>,
+    ancestors: &[String],
+    task: &mut Task,
+) -> Result<()> {
     let Some(spec) = &mut task.agent else {
         return Ok(());
     };
@@ -20,7 +21,7 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
     if !spec.tools.is_empty() {
         bail!("Child workflow references cannot override tools; declare the profile in the child step");
     }
-    let child = config::load_workflow_inner(root, id, ancestors, WorkflowUse::ExecutableChild)?;
+    let child = reader.load(id, ancestors, WorkflowUse::ExecutableChild)?;
     if child.steps.len() > 16 {
         bail!("Executable child chains support at most sixteen expanded steps");
     }
@@ -109,7 +110,7 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
         {
             bail!("Required child inputs must be selected from earlier steps");
         }
-        let prompt = config::render_includes(&step.prompt, root, &child.folder)?;
+        let prompt = reader.render(&step.prompt, &child.folder)?;
         let prompt=format!("Child workflow: {id} · step: {} · local output: {local}\nChild instructions:\n{prompt}\nParent task instructions:\n{}",step.id,task.prompt);
         if prompt.len() > 8192 {
             bail!("Each child step prompt supports at most 8192 bytes");
@@ -131,7 +132,7 @@ pub(crate) fn resolve(root: &Path, ancestors: &[String], task: &mut Task) -> Res
                     resolved: None,
                 }),
             };
-            resolve(root, &ancestry, &mut nested)?;
+            resolve(reader, &ancestry, &mut nested)?;
             let source = nested
                 .agent
                 .as_mut()

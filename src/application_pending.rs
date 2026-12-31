@@ -231,7 +231,7 @@ impl LiveApplication<'_> {
                     page.incomplete = true;
                 }
             }
-            match crate::workspace_view::SessionWorkspace::load(self.store, &session, &history) {
+            match self.workspace_observation(&session, &history, revision) {
                 Ok(workspace) => {
                     if let Some(state) =
                         crate::attention_state::project(&session, &workspace, &history, false, &[])

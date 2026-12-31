@@ -1,5 +1,13 @@
 # Validation
 
+## Post-review workflow and workspace observation reuse
+
+**1052 ordinary tests pass**: 1040 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Six native regressions cover unchanged compilation/projection work counts, equal-size source edits with restored mtimes, configuration limits, imported definitions/includes, missing or invalid sources and repair, outside-root symlinks, directory membership/precedence, oversized exact uncached displays, and admission beyond cache capacity. Workspace checks compare native and observed projections, retain recorded attempt definitions after source edits, avoid transaction/rollback cache pollution, and observe owner loss at an unchanged database revision.
+
+The adapter retains bounded display definitions and recorded workspace facts only. Source bytes and path restrictions are rechecked before reuse; ownership, pending writes and action selection remain fresh. Native execution uses the uncached compiler. Tests use disposable local stores/files without inference or external-service requests. These are work-count and invalidation checks, not a measured whole-app speedup. [Contract and remaining composite-read R03 scope](69-chat-first-ui-boundary.md#post-review-workflow-and-workspace-observations).
+
 ## Post-review catalog and viewer-config refresh reuse
 
 **1046 ordinary tests pass**: 1034 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

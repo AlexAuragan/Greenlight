@@ -68,21 +68,44 @@ fn observed_state(kind: &str) -> Option<StepState> {
     })
 }
 
+#[derive(Clone)]
+pub(crate) struct RecordedWorkspace {
+    base: SessionWorkspace,
+    current_state: Option<StepState>,
+    restore_failed: bool,
+}
 impl SessionWorkspace {
     pub fn load(store: &Store, s: &Session, history: &[HistoryEntry]) -> Result<Self> {
-        let attempts = store.attempts(s)?;
         let root = store
             .directory
             .parent()
-            .and_then(|p| p.parent())
+            .and_then(|path| path.parent())
             .context("project root unavailable")?;
-        let workflow = config::load_workflow(root, &s.workflow);
+        let workflow = config::load_workflow(root, &s.workflow)
+            .map(crate::workflow_observation::Definition::from);
+        RecordedWorkspace::capture(
+            store,
+            s,
+            history,
+            workflow.as_ref().map_err(|error| format!("{error:#}")),
+        )?
+        .observe(store, s)
+    }
+}
+impl RecordedWorkspace {
+    pub(crate) fn capture(
+        store: &Store,
+        s: &Session,
+        history: &[HistoryEntry],
+        workflow: Result<&crate::workflow_observation::Definition, String>,
+    ) -> Result<Self> {
+        let attempts = store.attempts(s)?;
         let mut warning = workflow
             .as_ref()
             .err()
-            .map(|e| format!("Workflow configuration unavailable: {e:#}"));
+            .map(|error| format!("Workflow configuration unavailable: {error}"));
         let mut ids = match &workflow {
-            Ok(wf) => wf.definition.steps.clone(),
+            Ok(wf) => wf.steps.clone(),
             Err(_) => {
                 let mut ids = Vec::new();
                 for (_, step, kind, _) in history {
@@ -106,12 +129,11 @@ impl SessionWorkspace {
                 ids.push(id.clone());
             }
         }
-        let owner = store.execution_state(&s.id)?;
-        let writes = store.pending_write_count()?;
+        let mut current_state = None;
         let mut steps = Vec::new();
         for id in ids {
             let records: Vec<_> = attempts.iter().filter(|a| a.step == id).collect();
-            let mut state = if let Some(a) = records.last() {
+            let state = if let Some(a) = records.last() {
                 match a.status.as_str() {
                     "running" => StepState::Running,
                     "completed" => StepState::Completed,
@@ -134,13 +156,7 @@ impl SessionWorkspace {
                     .unwrap_or(StepState::Pending)
             };
             if id == s.current_step {
-                state = match (owner, s.status.as_str()) {
-                    (ExecutionState::Interrupted, _) => StepState::Interrupted,
-                    (_, "blocked") => StepState::Blocked,
-                    (_, "ready") => StepState::Ready,
-                    (ExecutionState::Live, "running") => StepState::Running,
-                    _ => state,
-                };
+                current_state = Some(state);
             }
             steps.push(StepProgress {
                 id,
@@ -155,28 +171,31 @@ impl SessionWorkspace {
             .cloned();
         let count = attempts.iter().filter(|a| a.step == s.current_step).count();
         let next_attempt = s.status == "ready";
-        let definition: Option<Step> = if next_attempt || attempt.is_none() {
-            workflow
-                .as_ref()
-                .ok()
-                .and_then(|wf| wf.steps.get(&s.current_step))
-                .cloned()
-        } else {
-            attempt
-                .as_ref()
-                .and_then(|a| {
-                    history
-                        .iter()
-                        .find(|(id, _, _, _)| *id == a.definition_event)
-                })
-                .and_then(|(_, _, _, raw)| match serde_yaml::from_str(raw) {
-                    Ok(definition) => Some(definition),
-                    Err(error) => {
-                        warning = Some(format!("Recorded step definition invalid: {error}"));
-                        None
-                    }
-                })
-        };
+        let definition: Option<crate::workflow_observation::StepDisplay> =
+            if next_attempt || attempt.is_none() {
+                workflow
+                    .as_ref()
+                    .ok()
+                    .and_then(|wf| wf.contexts.get(&s.current_step))
+                    .cloned()
+            } else {
+                attempt
+                    .as_ref()
+                    .and_then(|a| {
+                        history
+                            .iter()
+                            .find(|(id, _, _, _)| *id == a.definition_event)
+                    })
+                    .and_then(|(_, _, _, raw)| match serde_yaml::from_str::<Step>(raw) {
+                        Ok(definition) => {
+                            Some(crate::workflow_observation::StepDisplay::from(&definition))
+                        }
+                        Err(error) => {
+                            warning = Some(format!("Recorded step definition invalid: {error}"));
+                            None
+                        }
+                    })
+            };
         let context_source = if next_attempt || attempt.is_none() {
             "next-run workflow configuration"
         } else {
@@ -185,17 +204,9 @@ impl SessionWorkspace {
         .into();
         let objective = definition
             .as_ref()
-            .and_then(|step| {
-                step.prompt
-                    .lines()
-                    .map(str::trim)
-                    .find(|line| !line.is_empty())
-            })
-            .map(|line| line.trim_start_matches('#').trim().to_string())
+            .map(|step| step.objective.clone())
             .unwrap_or_else(|| "Step objective unavailable; inspect workflow/history".into());
-        let outputs = definition
-            .as_ref()
-            .map(|step| step.outputs.required.clone());
+        let outputs = definition.as_ref().map(|step| step.outputs.clone());
         let manifest = if next_attempt {
             None
         } else {
@@ -293,39 +304,90 @@ impl SessionWorkspace {
                     raw.clone()
                 },
             });
+        Ok(Self {
+            base: SessionWorkspace {
+                goal: s.goal.clone(),
+                steps,
+                attempt,
+                attempt_number: if next_attempt { count + 1 } else { count },
+                next_attempt,
+                objective,
+                outputs,
+                context_source,
+                inputs,
+                approval_events,
+                verification,
+                blocker,
+                primary: PrimaryAction::Inspect,
+                warning,
+            },
+            current_state,
+            restore_failed,
+        })
+    }
+    pub(crate) fn retainable(&self) -> bool {
+        let base = &self.base;
+        let mut bytes = base.goal.len()
+            + base.objective.len()
+            + base.context_source.len()
+            + base.verification.len();
+        for step in &base.steps {
+            bytes = bytes.saturating_add(step.id.len() + 64);
+        }
+        if let Some(attempt) = &base.attempt {
+            bytes = bytes
+                .saturating_add(attempt.id.len() + attempt.step.len() + attempt.status.len() + 128);
+        }
+        for output in base.outputs.iter().flatten() {
+            bytes = bytes.saturating_add(output.len() + 32);
+        }
+        for (name, _) in base.inputs.iter().flatten() {
+            bytes = bytes.saturating_add(name.len() + 32);
+        }
+        bytes = bytes.saturating_add(base.approval_events.len().saturating_mul(8));
+        if let Some(blocker) = &base.blocker {
+            bytes = bytes.saturating_add(blocker.reason.len() + 32);
+        }
+        bytes = bytes.saturating_add(base.warning.as_ref().map_or(0, String::len));
+        bytes <= 1024 * 1024
+    }
+    pub(crate) fn observe(mut self, store: &Store, s: &Session) -> Result<SessionWorkspace> {
+        let owner = store.execution_state(&s.id)?;
+        let writes = store.pending_write_count()?;
+        if let Some(step) = self
+            .base
+            .steps
+            .iter_mut()
+            .find(|step| step.id == s.current_step)
+        {
+            let state = self.current_state.unwrap_or(step.state);
+            step.state = match (owner, s.status.as_str()) {
+                (ExecutionState::Interrupted, _) => StepState::Interrupted,
+                (_, "blocked") => StepState::Blocked,
+                (_, "ready") => StepState::Ready,
+                (ExecutionState::Live, "running") => StepState::Running,
+                _ => state,
+            };
+        }
         let primary = if owner == ExecutionState::Live {
             PrimaryAction::Observe
         } else if owner == ExecutionState::Interrupted {
             PrimaryAction::RecoverOwner
         } else if writes > 0 {
             PrimaryAction::RecoverWrites
-        } else if restore_failed {
+        } else if self.restore_failed {
             PrimaryAction::Inspect
         } else if s.status == "completed" {
             PrimaryAction::Review
-        } else if warning.is_some() {
+        } else if self.base.warning.is_some() {
             PrimaryAction::Inspect
         } else if matches!(s.status.as_str(), "ready" | "blocked") {
             PrimaryAction::Resume
         } else {
             PrimaryAction::Inspect
         };
-        Ok(Self {
-            goal: s.goal.clone(),
-            steps,
-            attempt,
-            attempt_number: if next_attempt { count + 1 } else { count },
-            next_attempt,
-            objective,
-            outputs,
-            context_source,
-            inputs,
-            approval_events,
-            verification,
-            blocker,
-            primary,
-            warning,
-        })
+        self.base.primary = primary;
+        Ok(self.base)
     }
 }
 

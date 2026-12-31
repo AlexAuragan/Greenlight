@@ -17,16 +17,84 @@ struct ParsedSettings {
     digest: [u8; 32],
     settings: DisplaySettings,
 }
+struct WorkspaceEntry {
+    session: Session,
+    revision: (u64, i64),
+    definition: u64,
+    record: crate::workspace_view::RecordedWorkspace,
+}
 #[derive(Default)]
 pub(super) struct Observations {
     catalog: RefCell<Option<((u64, i64), SessionCatalog)>>,
     config: RefCell<Option<ParsedSettings>>,
+    pub(super) workflows: RefCell<crate::workflow_observation::Workflows>,
+    workspace: RefCell<Option<WorkspaceEntry>>,
+    #[cfg(test)]
+    workspace_builds: std::cell::Cell<usize>,
     #[cfg(test)]
     catalog_loads: std::cell::Cell<usize>,
     #[cfg(test)]
     config_parses: std::cell::Cell<usize>,
 }
 impl LiveApplication<'_> {
+    pub(super) fn workspace_observation(
+        &self,
+        session: &Session,
+        history: &crate::store::History,
+        revision: (u64, i64),
+    ) -> Result<crate::workspace_view::SessionWorkspace> {
+        let root = self
+            .store
+            .directory
+            .parent()
+            .and_then(Path::parent)
+            .context("Application project root unavailable")?;
+        let workflow = self.observations.workflows.borrow_mut().observe(
+            root,
+            &session.workflow,
+            crate::config::WorkflowUse::Root,
+        );
+        let source_revision = workflow
+            .as_ref()
+            .ok()
+            .and_then(|workflow| workflow.revision);
+        let cacheable = self.store.db.is_autocommit() && self.store.data_revision()? == revision;
+        if cacheable {
+            if let Some(entry) = self.observations.workspace.borrow().as_ref() {
+                if entry.session == *session
+                    && entry.revision == revision
+                    && source_revision == Some(entry.definition)
+                {
+                    return entry.record.clone().observe(self.store, session);
+                }
+            }
+        }
+        self.observations.workspace.borrow_mut().take();
+        #[cfg(test)]
+        self.observations
+            .workspace_builds
+            .set(self.observations.workspace_builds.get() + 1);
+        let record = crate::workspace_view::RecordedWorkspace::capture(
+            self.store,
+            session,
+            history,
+            workflow
+                .as_ref()
+                .map(|workflow| workflow.definition.as_ref())
+                .map_err(|error| format!("{error:#}")),
+        )?;
+        if cacheable && record.retainable() && self.store.data_revision()? == revision {
+            if let Some(definition) = source_revision {
+                *self.observations.workspace.borrow_mut() = Some(WorkspaceEntry {
+                    session: session.clone(),
+                    revision,
+                    definition,
+                    record: record.clone(),
+                });
+            }
+        }
+        record.observe(self.store, session)
+    }
     pub(super) fn session_catalog(&self) -> Result<SessionCatalog> {
         let cacheable = self.store.db.is_autocommit();
         let revision = self.store.data_revision()?;
@@ -307,5 +375,157 @@ mod tests {
         assert_eq!(store.data_revision().unwrap(), revision);
         assert_eq!(application.observations.config_parses.get(), 1);
         assert_eq!(application.observations.catalog_loads.get(), 1);
+    }
+    fn definition(root: &Path, id: &str, title: &str) {
+        let folder = crate::paths::workflows_directory(root).unwrap().join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("workflow.yaml"),
+            format!("id: {id}\ntitle: {title}\nstart: work\nsteps: [work]\n"),
+        )
+        .unwrap();
+        fs::write(
+            folder.join("work.md"),
+            "---\nid: work\nverification: {type: none}\n---\n# First objective\n",
+        )
+        .unwrap();
+    }
+    fn workspace(
+        application: &LiveApplication<'_>,
+        session: &Session,
+    ) -> crate::workspace_view::SessionWorkspace {
+        let Value::Workspace(workspace) = application
+            .query(&Target::from(session), Query::Workspace)
+            .unwrap()
+            .value
+        else {
+            panic!("workspace response")
+        };
+        *workspace
+    }
+    #[test]
+    fn workflow_discovery_reuses_successes_but_observes_directory_and_precedence_changes() {
+        let root = tempfile::tempdir().unwrap();
+        settings(root.path(), "one");
+        definition(root.path(), "demo", "Legacy");
+        let store = Store::open(root.path()).unwrap();
+        let application = LiveApplication::new(&store);
+        assert_eq!(application.workflows().unwrap()[0].title, "Legacy");
+        application.workflows().unwrap();
+        assert_eq!(application.observations.workflows.borrow().compiles, 1);
+        definition(root.path(), "second", "Second");
+        assert_eq!(application.workflows().unwrap().len(), 2);
+        assert_eq!(application.observations.workflows.borrow().compiles, 2);
+        fs::remove_dir_all(root.path().join("workflows/second")).unwrap();
+        assert_eq!(application.workflows().unwrap().len(), 1);
+        let private = root.path().join(".greenlight/workflows");
+        fs::create_dir_all(&private).unwrap();
+        assert!(application.workflows().unwrap().is_empty());
+        definition(root.path(), "demo", "Private");
+        assert_eq!(application.workflows().unwrap()[0].title, "Private");
+        fs::remove_dir_all(private).unwrap();
+        assert_eq!(application.workflows().unwrap()[0].title, "Legacy");
+    }
+    #[test]
+    fn recorded_workspace_reuse_keeps_liveness_and_source_changes_fresh() {
+        let root = tempfile::tempdir().unwrap();
+        settings(root.path(), "one");
+        definition(root.path(), "demo", "Demo");
+        let store = Store::open(root.path()).unwrap();
+        let session = store.create("demo", "Goal", "work").unwrap();
+        let application = LiveApplication::new(&store);
+        let first = workspace(&application, &session);
+        let native = crate::workspace_view::SessionWorkspace::load(
+            &store,
+            &session,
+            &store.history(&session).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(format!("{first:?}"), format!("{native:?}"));
+        workspace(&application, &session);
+        assert_eq!(application.observations.workspace_builds.get(), 1);
+        let owner = store.claim_execution(&session.id, None).unwrap();
+        assert_eq!(
+            workspace(&application, &session).primary,
+            crate::workspace_view::PrimaryAction::Observe
+        );
+        let builds = application.observations.workspace_builds.get();
+        let revision = store.data_revision().unwrap();
+        drop(owner);
+        let interrupted = workspace(&application, &session);
+        assert_eq!(
+            interrupted.primary,
+            crate::workspace_view::PrimaryAction::RecoverOwner
+        );
+        assert_eq!(
+            interrupted.steps[0].state,
+            crate::workspace_view::StepState::Interrupted
+        );
+        assert_eq!(store.data_revision().unwrap(), revision);
+        assert_eq!(application.observations.workspace_builds.get(), builds);
+        fs::write(
+            root.path().join("workflows/demo/work.md"),
+            "---\nid: work\nverification: {type: none}\n---\n# Changed objective\n",
+        )
+        .unwrap();
+        assert_eq!(
+            workspace(&application, &session).objective,
+            "Changed objective"
+        );
+        assert_eq!(application.observations.workspace_builds.get(), builds + 1);
+    }
+    #[test]
+    fn recorded_definitions_survive_source_edits_errors_and_transaction_rollback() {
+        let root = tempfile::tempdir().unwrap();
+        settings(root.path(), "one");
+        definition(root.path(), "demo", "Demo");
+        let store = Store::open(root.path()).unwrap();
+        let mut session = store.create("demo", "Goal", "work").unwrap();
+        let attempt = store
+            .begin_attempt(
+                &session,
+                "work",
+                "id: work\nprompt: Saved objective\noutputs:\n  required: [saved.md]\n",
+                "fixture",
+            )
+            .unwrap();
+        session.status = "blocked".into();
+        store.save(&session).unwrap();
+        let application = LiveApplication::new(&store);
+        assert_eq!(
+            workspace(&application, &session).objective,
+            "Saved objective"
+        );
+        let path = root.path().join("workflows/demo/work.md");
+        let source = fs::read_to_string(&path).unwrap();
+        fs::write(
+            &path,
+            source.replace("First objective", "Changed objective"),
+        )
+        .unwrap();
+        let view = workspace(&application, &session);
+        assert_eq!(view.objective, "Saved objective");
+        assert_eq!(view.outputs.unwrap(), vec!["saved.md"]);
+        fs::remove_file(&path).unwrap();
+        assert!(workspace(&application, &session).warning.is_some());
+        fs::write(&path, source).unwrap();
+        assert!(workspace(&application, &session).warning.is_none());
+        store.db.execute_batch("BEGIN").unwrap();
+        store
+            .db
+            .execute(
+                "UPDATE step_attempts SET status='interrupted' WHERE id=?1",
+                [&attempt],
+            )
+            .unwrap();
+        assert_eq!(
+            workspace(&application, &session).attempt.unwrap().status,
+            "interrupted"
+        );
+        store.db.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(
+            workspace(&application, &session).attempt.unwrap().status,
+            "running"
+        );
     }
 }

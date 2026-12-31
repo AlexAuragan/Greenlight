@@ -94,6 +94,7 @@ mod usage;
 mod verification_export;
 mod verification_storage;
 mod verification_workspace;
+mod workflow_observation;
 mod workspace;
 mod workspace_audit;
 mod workspace_presentation;

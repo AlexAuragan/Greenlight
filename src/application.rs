@@ -524,8 +524,25 @@ impl Application for LiveApplication<'_> {
             .parent()
             .and_then(std::path::Path::parent)
             .context("Application project root unavailable")?;
-        crate::session_picker::discover(root)
+        let choices = crate::session_picker::discover_using(root, |id, usage| {
+            let observed = self
+                .observations
+                .workflows
+                .borrow_mut()
+                .observe(root, id, usage)?;
+            Ok((
+                observed.definition.title.clone(),
+                observed.definition.steps.clone(),
+            ))
+        });
+        self.observations.workflows.borrow_mut().retain(|id| {
+            choices
+                .as_ref()
+                .is_ok_and(|choices| choices.iter().any(|choice| choice.id == id))
+        });
+        choices
     }
+
     fn create_session(&self, workflow: &str, goal: &str) -> Result<Session> {
         let root = self
             .store
@@ -760,13 +777,11 @@ impl Application for LiveApplication<'_> {
                 self.store
                     .usage_report(&session, crate::usage::Scope::Session)?,
             )),
-            Query::Workspace => {
-                Value::Workspace(Box::new(crate::workspace_view::SessionWorkspace::load(
-                    self.store,
-                    &session,
-                    &self.store.history(&session)?,
-                )?))
-            }
+            Query::Workspace => Value::Workspace(Box::new(self.workspace_observation(
+                &session,
+                &self.store.history(&session)?,
+                revision,
+            )?)),
             Query::ExecutionState => {
                 Value::ExecutionState(self.store.execution_state(&session.id)?)
             }

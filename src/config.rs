@@ -590,6 +590,15 @@ pub(crate) fn load_workflow_inner(
     ancestors: &[String],
     usage: WorkflowUse,
 ) -> Result<LoadedWorkflow> {
+    crate::workflow_observation::Reader::native(root).load(id, ancestors, usage)
+}
+pub(crate) fn load_workflow_from(
+    reader: &crate::workflow_observation::Reader<'_>,
+    id: &str,
+    ancestors: &[String],
+    usage: WorkflowUse,
+) -> Result<LoadedWorkflow> {
+    let root = reader.root;
     let review_child = usage == WorkflowUse::ReviewImport;
     if ancestors.len() >= 4 || ancestors.iter().any(|parent| parent == id) {
         bail!("Review workflow import cycle or nesting limit exceeded at {id}");
@@ -600,10 +609,8 @@ pub(crate) fn load_workflow_inner(
         bail!("invalid workflow name");
     }
     let folder = crate::paths::workflows_directory(root)?.join(id);
-    let mut definition: Workflow = serde_yaml::from_str(&crate::paths::read_project_file(
-        root,
-        &folder.join("workflow.yaml"),
-    )?)?;
+    let mut definition: Workflow =
+        serde_yaml::from_str(&reader.read(&folder.join("workflow.yaml"))?)?;
     if definition.id != id {
         bail!("workflow id does not match directory");
     }
@@ -617,7 +624,8 @@ pub(crate) fn load_workflow_inner(
         if name.contains('/') || name.contains('\\') || name.contains("..") {
             bail!("invalid step filename {name}");
         }
-        let source = crate::paths::read_project_file(root, &folder.join(format!("{name}.md")))
+        let source = reader
+            .read(&folder.join(format!("{name}.md")))
             .with_context(|| format!("missing step {name}.md"))?;
         let (header, body) = frontmatter(&source)?;
         let mut step: Step = serde_yaml::from_str(header)?;
@@ -688,15 +696,10 @@ pub(crate) fn load_workflow_inner(
                 bail!("Review-only workflow imports cannot contain executable child agents");
             }
             for task in &mut review.tasks {
-                crate::child_agent::resolve(root, &ancestry, task)?;
+                crate::child_agent::resolve(reader, &ancestry, task)?;
             }
             for import in review.children.clone() {
-                let child = load_workflow_inner(
-                    root,
-                    &import.workflow,
-                    &ancestry,
-                    WorkflowUse::ReviewImport,
-                )?;
+                let child = reader.load(&import.workflow, &ancestry, WorkflowUse::ReviewImport)?;
                 let child_step = child
                     .steps
                     .get(&child.definition.start)
@@ -708,7 +711,7 @@ pub(crate) fn load_workflow_inner(
                 if review.tasks.len() + specification.tasks.len() > 4 {
                     bail!("Expanded review imports exceed the four-task group limit");
                 }
-                let prompt = render_includes(&child_step.prompt, root, &child.folder)?;
+                let prompt = reader.render(&child_step.prompt, &child.folder)?;
                 for mut task in specification.tasks.clone() {
                     task.id = format!("{}--{}", import.namespace, task.id);
                     task.output = format!("{}/{}", import.namespace, task.output);
@@ -802,7 +805,7 @@ pub(crate) fn load_workflow_inner(
     if steps.len() != definition.steps.len() {
         bail!("duplicate step name");
     }
-    crate::review_workflow::expand(root, &folder, &ancestry, &mut definition, &mut steps)?;
+    crate::review_workflow::expand(reader, &folder, &ancestry, &mut definition, &mut steps)?;
     let ids: HashSet<_> = steps.keys().collect();
     for step in steps.values() {
         if let Some(next) = &step.transitions.success {
@@ -851,6 +854,16 @@ pub fn render_includes(text: &str, root: &Path, folder: &Path) -> Result<String>
     let limits = load_config(root)
         .map(|config| config.limits)
         .unwrap_or_default();
+    render_includes_using(text, folder, &limits, |path, limit| {
+        crate::paths::read_project_file_limit(root, path, limit)
+    })
+}
+pub(crate) fn render_includes_using(
+    text: &str,
+    folder: &Path,
+    limits: &crate::resource_limits::Limits,
+    mut read: impl FnMut(&Path, usize) -> Result<String>,
+) -> Result<String> {
     if text.len() > limits.expanded_prompt_bytes {
         bail!("Prompt exceeds limits.expanded_prompt_bytes; it was not truncated");
     }
@@ -863,8 +876,7 @@ pub fn render_includes(text: &str, root: &Path, folder: &Path) -> Result<String>
         let at = start + "{{ include \"".len();
         let end = result[at..].find("\" }}").context("unterminated include")? + at;
         let name = &result[at..end];
-        let content = crate::paths::read_project_file_limit(
-            root,
+        let content = read(
             &folder.join(name),
             limits.source_bytes.min(limits.expanded_prompt_bytes),
         )
