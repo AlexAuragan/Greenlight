@@ -215,8 +215,20 @@ fn estimate(model: &str, metadata: &ModelMetadata, text: &str) -> TokenCount {
 }
 
 impl Counts {
+    #[cfg(test)]
     pub fn estimated(model: &str, metadata: &ModelMetadata, messages: &[Value]) -> Self {
-        Self {input:estimate(model,metadata,&serde_json::to_string(messages).unwrap_or_default()),cached_input:TokenCount::unknown(),cache_creation:TokenCount::unknown(),output:TokenCount::unknown(),reasoning:None,raw:None,notes:vec!["Fallback counts tokenize serialized messages; model chat templates and billing may differ. Cache usage cannot be inferred.".into()]}
+        Self::estimated_serialized(
+            model,
+            metadata,
+            &serde_json::to_string(messages).unwrap_or_default(),
+        )
+    }
+    pub(crate) fn estimated_serialized(
+        model: &str,
+        metadata: &ModelMetadata,
+        messages: &str,
+    ) -> Self {
+        Self {input:estimate(model,metadata,messages),cached_input:TokenCount::unknown(),cache_creation:TokenCount::unknown(),output:TokenCount::unknown(),reasoning:None,raw:None,notes:vec!["Fallback counts tokenize serialized messages; model chat templates and billing may differ. Cache usage cannot be inferred.".into()]}
     }
     pub fn finish(&mut self, model: &str, metadata: &ModelMetadata, response: &Completion) {
         if let Ok(content) = &response.content {
@@ -332,6 +344,7 @@ pub struct Call {
 }
 
 impl Call {
+    #[cfg(test)]
     pub fn new(
         s: &Session,
         step: &str,
@@ -341,7 +354,30 @@ impl Call {
         metadata: ModelMetadata,
         messages: &[Value],
     ) -> Self {
-        let mut counts = Counts::estimated(model, &metadata, messages);
+        let counts = Counts::estimated(model, &metadata, messages);
+        Self::with_counts(s, step, purpose, model, provider, metadata, counts)
+    }
+    pub(crate) fn from_prepared(
+        s: &Session,
+        step: &str,
+        purpose: &str,
+        model: &str,
+        provider: &str,
+        metadata: ModelMetadata,
+        input: &crate::prepared_input::PreparedInput<'_>,
+    ) -> Self {
+        let counts = Counts::estimated_serialized(model, &metadata, input.json());
+        Self::with_counts(s, step, purpose, model, provider, metadata, counts)
+    }
+    fn with_counts(
+        s: &Session,
+        step: &str,
+        purpose: &str,
+        model: &str,
+        provider: &str,
+        metadata: ModelMetadata,
+        mut counts: Counts,
+    ) -> Self {
         if let Some(p) = &metadata.pricing {
             counts.notes.push(p.freshness(chrono::Utc::now()));
         }

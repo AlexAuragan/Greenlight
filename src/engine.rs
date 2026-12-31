@@ -930,6 +930,7 @@ impl Engine {
     ) -> Result<String> {
         let messages = request.messages;
         let interaction = request.interaction;
+        let mut prepared = None;
         use crate::provider_failure::{Failure, Kind};
         for attempt in 1..=5 {
             self.store.ensure_no_pending_mcp()?;
@@ -1001,15 +1002,22 @@ impl Engine {
             let provider = reqwest::Url::parse(&transport.cfg.base_url)
                 .map(|url| url.origin().ascii_serialization())
                 .unwrap_or_else(|_| "unknown provider".into());
-            let mut call =
-                crate::usage::Call::new(s, step, purpose, model, &provider, metadata, messages);
+            if prepared.is_none() {
+                prepared = Some(crate::prepared_input::PreparedInput::new(messages)?);
+            }
+            let input = prepared
+                .as_ref()
+                .expect("prepared at the first active attempt");
+            let mut call = crate::usage::Call::from_prepared(
+                s, step, purpose, model, &provider, metadata, input,
+            );
             call.actor = request.actor.cloned();
-            call.context = Some(crate::context_measurement::Measurement::capture(
-                messages,
+            call.context = Some(crate::context_measurement::Measurement::from_prepared(
+                input,
                 &call.counts.input,
                 &call.metadata,
                 u64::from(transport.cfg.max_tokens),
-            )?);
+            ));
             call.provider_profile = Some(
                 transport
                     .cfg
@@ -1061,14 +1069,14 @@ impl Engine {
                     })
                     .to_string(),
                 )?;
-                crate::conversation_dump::record_request(
+                crate::conversation_dump::record_prepared_request(
                     &self.store,
                     s,
                     step,
                     &call.id,
                     purpose,
                     model,
-                    messages,
+                    input,
                 )?;
                 if purpose == "coding" {
                     self.store

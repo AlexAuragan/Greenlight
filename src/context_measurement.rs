@@ -2,7 +2,9 @@
 use crate::usage::{ModelMetadata, TokenCount};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use serde_json::Value;
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -52,31 +54,26 @@ pub struct Measurement {
     pub allowance_note: String,
 }
 impl Measurement {
+    #[cfg(test)]
     pub fn capture(
         messages: &[Value],
         estimate: &TokenCount,
         metadata: &ModelMetadata,
         output: u64,
     ) -> Result<Self> {
-        let bytes = serde_json::to_vec(messages)?;
-        let mut roles = BTreeMap::<String, usize>::new();
-        let mut message_bytes = 0;
-        for message in messages {
-            let size = serde_json::to_vec(message)?.len();
-            // Fixed vocabulary avoids promoting arbitrary role strings into report headings.
-            let role = message
-                .get("role")
-                .and_then(Value::as_str)
-                .filter(|role| {
-                    matches!(
-                        *role,
-                        "system" | "developer" | "user" | "assistant" | "tool"
-                    )
-                })
-                .unwrap_or("other");
-            *roles.entry(role.into()).or_default() += size;
-            message_bytes += size;
-        }
+        Ok(Self::from_prepared(
+            &crate::prepared_input::PreparedInput::new(messages)?,
+            estimate,
+            metadata,
+            output,
+        ))
+    }
+    pub(crate) fn from_prepared(
+        input: &crate::prepared_input::PreparedInput<'_>,
+        estimate: &TokenCount,
+        metadata: &ModelMetadata,
+        output: u64,
+    ) -> Self {
         let window = metadata.context_window.clone();
         let allowance = window.as_ref().and_then(|w| {
             w.operating_cap
@@ -92,20 +89,20 @@ impl Measurement {
         } else {
             "Estimated occupancy only; chat templates and server settings may differ. Cached input still occupies context."
         };
-        Ok(Self {
+        Self {
             schema_version: 1,
             serialization: "serde_json:compact-message-array:v1".into(),
-            messages_sha256: format!("{:x}", Sha256::digest(&bytes)),
-            message_count: messages.len(),
-            serialized_bytes: bytes.len(),
-            message_bytes_by_role: roles,
-            array_overhead_bytes: bytes.len() - message_bytes,
+            messages_sha256: input.digest().into(),
+            message_count: input.values().len(),
+            serialized_bytes: input.json().len(),
+            message_bytes_by_role: input.roles().clone(),
+            array_overhead_bytes: input.json().len() - input.roles().values().sum::<usize>(),
             input_estimate: estimate.clone(),
             requested_output_tokens: output,
             context_window: window,
             input_allowance: allowance,
             allowance_note: note.into(),
-        })
+        }
     }
     pub fn display(&self) -> String {
         let estimate = self

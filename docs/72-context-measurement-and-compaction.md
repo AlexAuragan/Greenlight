@@ -28,6 +28,16 @@ Reopen automatic-policy work only with a bounded evaluation plan that specifies:
 
 No new paid repetitions or model tuning are required to progress other backlog items. Literal retrieval already works without an index; add one only if a measured freshness-safe need appears. GL-041 is the next concrete provider issue; GL-038 remains the prerequisite for broad UI experiments. This policy changes no runtime defaults or existing user configuration.
 
+## Dispatch-local prepared input reuse
+
+R05 now gives one `dispatch_prepared_call` invocation a private immutable `PreparedInput` over its already selected ordered message values. Each value is compact-serialized once into one array buffer; byte ranges provide exact per-message encodings, hashes and role-size totals without separate message copies. The array digest and serialization remain `serde_json:compact-message-array:v1`. The snapshot has no deserializer or mutable accessors and borrows the source values, so it cannot silently rewrite the request while consumers use it.
+
+Usage input estimation reads the same compact array text, context measurement reuses the captured digest/size/role facts, and request tracing publishes the exact encoded message slices with their locally computed hashes. Automatic retries in that invocation reuse this encoding. Each attempt still resolves provider/model metadata, derives its estimate, records distinct usage/reservation/measurement/request events and validates retry/cancellation/authority freshly. No provider settings, permissions, prices or budget decisions are cached in the snapshot. Trace publication still enforces the current per-blob bound, verifies existing content and completes durably before request registration/HTTP dispatch. Partial blob publication cannot produce a successful request event.
+
+The provider receives the original message values and still constructs its supported HTTP envelope; this is local evidence/measurement reuse, not a change to wire payloads, provider chat templates or token-count accuracy. Saved/manual retry selection remains authoritative and creates a fresh dispatch snapshot from its exact selected values. Root/child context planning and provenance, conversation-byte guards and persisted checkpoint representation have not yet adopted cross-boundary reuse. They remain explicit R05 work, as do synchronization batching and message-reference checkpoint storage. There is no global content cache, stored new format, compaction-policy change or end-to-end speedup claim.
+
+Native regressions compare array/per-message encodings and hashes with independent serde serialization for Unicode, escapes, nested/unknown-role values and empty arrays. Trace checks preserve per-blob limits, exact references and failure-before-request semantics; an automatic-retry regression asserts one dispatch-local encoding with distinct durable calls and identical measured/dispatched messages. Test-only construction counting has no production telemetry cost.
+
 ## Purpose and current evidence
 
 Long steps repeatedly send accumulated instructions, model actions, tool results and corrections. Compaction should let useful work continue within a model's context window while retaining an inspectable account of what was actually seen and done. It must not turn a model's compressed interpretation into permission, user intent or verified success.
@@ -36,7 +46,7 @@ The repository currently provides:
 
 | Existing mechanism | What it establishes | Missing for compaction |
 | --- | --- | --- |
-| `usage::Counts::estimated` | Tiktoken estimate over serialized messages, explicitly labelled; returned provider counts replace estimates when available | Qwen/DeepSeek chat templates are not model-exact; serving capacity is configured rather than discovered, and semantic section labels remain pending |
+| `usage::Counts::estimated_serialized` | Tiktoken estimate over serialized messages, explicitly labelled; returned provider counts replace estimates when available | Qwen/DeepSeek chat templates are not model-exact; serving capacity is configured rather than discovered, and semantic section labels remain pending |
 | `Engine::dispatch_prepared_call` | Actual selected transport, accounting, reservations, immutable request trace before HTTP | Context measurements are implemented; projection identity lives in the coding frame/history rather than directly in usage |
 | Root coding and child conversation guards | Serialized-byte bounds, including projected child phase guidance | Bytes are not model tokens; retained state and outgoing context need distinct limits |
 | `conversation_dump` | Content-addressed exact message values and correlated request/response events | Original-to-prepared mapping and local candidate inspection are implemented; activation UX remains pending |

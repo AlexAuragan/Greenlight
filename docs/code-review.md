@@ -1,3 +1,11 @@
+## Post-review dispatch-local prepared input reuse
+
+One immutable borrowed encoding now supplies the dispatcher’s usage estimate, context-measurement facts and exact trace message slices/hashes. Its array encoding is byte-compatible with existing compact serde messages; no raw messages or role/measurement semantics change. The automatic retry loop retains this representation, while provider metadata/pricing, estimates, call IDs/reservations, permission/retry checks and durable registration remain per-attempt. Existing blob verification, resource bounds and publication ordering remain in the shared private publisher.
+
+Two new native regressions cover independent encoding/hash equivalence, Unicode/empty/non-role values, changed inputs, exact references and partial-publication/resource refusal. The existing scripted retry regression additionally counts one preparation across two calls and compares original/dispatched/measured identity. [Contract and remaining R05 work](72-context-measurement-and-compaction.md#dispatch-local-prepared-input-reuse). Root/child plans, provenance and byte guards still prepare independently; cross-boundary reuse, synchronization batching and checkpoint message references remain open. No global cache, format migration, inference or merge is included.
+
+**Verification:** 1064 ordinary tests pass (1052 unit, six boundary checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation; nineteen opt-in cases remain ignored. Two new native encoding/trace regressions and extended retry construction counting pass alongside existing dispatch/recovery/accounting checks. No inference or merge is included.
+
 ## Post-review atomic trace/checkpoint publication
 
 `save_message` now reuses the anchored atomic no-replace publisher instead of creating the final hash path before writing. A private staging file is fully written/synced before rename and parent synchronization. Existing matching bytes retain a fast verified read/sync path; a publication loser verifies the winning complete blob without replacement. Corrupt/symlink/oversized targets remain errors. No hash, JSON, filename, checkpoint format or model-dispatch ordering changes.

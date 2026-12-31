@@ -58,6 +58,7 @@ mod model_budget;
 mod observation_records;
 mod parallel_review;
 mod paths;
+mod prepared_input;
 mod pricing;
 mod project;
 mod project_execution;

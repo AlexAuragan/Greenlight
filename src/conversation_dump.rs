@@ -38,6 +38,14 @@ fn hash(bytes: &[u8]) -> String {
 pub(crate) fn save_message(store: &Store, message: &Value) -> Result<String> {
     let bytes = crate::resource_limits::json_bytes(message, store.limits.blob_bytes)?;
     let id = hash(&bytes);
+    save_encoded_message(store, &bytes, &id)?;
+    Ok(id)
+}
+// Only callers with locally computed hashes reach this private publisher.
+fn save_encoded_message(store: &Store, bytes: &[u8], id: &str) -> Result<()> {
+    if bytes.len() > store.limits.blob_bytes {
+        bail!("JSON exceeds configured byte budget; no full export was produced");
+    }
     let name = format!("trace-{id}.json");
     let directory = store.directory_fd.create_dirs(Path::new("blobs"))?;
     // Existing bytes remain independently verified. Avoid writing/syncing a
@@ -49,7 +57,7 @@ pub(crate) fn save_message(store: &Store, message: &Value) -> Result<String> {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
-            match directory.target(Path::new(&name))?.publish_new(&bytes) {
+            match directory.target(Path::new(&name))?.publish_new(bytes) {
                 Ok(()) => None,
                 Err(error)
                     if error
@@ -71,7 +79,7 @@ pub(crate) fn save_message(store: &Store, message: &Value) -> Result<String> {
         // referring event is recorded. New publication already synced its parent.
         directory.sync()?;
     }
-    Ok(id)
+    Ok(())
 }
 pub(crate) fn load_message(store: &Store, id: &str) -> Result<Value> {
     load_json(store, id)
@@ -105,6 +113,7 @@ pub(crate) fn verified_bytes(store: &Store, id: &str) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+#[cfg(test)]
 pub fn record_request(
     store: &Store,
     s: &Session,
@@ -114,9 +123,31 @@ pub fn record_request(
     model: &str,
     messages: &[Value],
 ) -> Result<()> {
-    let refs = messages
-        .iter()
-        .map(|m| save_message(store, m))
+    record_prepared_request(
+        store,
+        s,
+        step,
+        call,
+        purpose,
+        model,
+        &crate::prepared_input::PreparedInput::new(messages)?,
+    )
+}
+pub(crate) fn record_prepared_request(
+    store: &Store,
+    s: &Session,
+    step: &str,
+    call: &str,
+    purpose: &str,
+    model: &str,
+    input: &crate::prepared_input::PreparedInput<'_>,
+) -> Result<()> {
+    let refs = input
+        .encoded_messages()
+        .map(|(bytes, id)| {
+            save_encoded_message(store, bytes, id)?;
+            Ok(id.to_owned())
+        })
         .collect::<Result<Vec<_>>>()?;
     store.event(
         s,

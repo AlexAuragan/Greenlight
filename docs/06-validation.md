@@ -1,5 +1,13 @@
 # Validation
 
+## Post-review dispatch-local prepared input reuse
+
+**1064 ordinary tests pass**: 1052 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Two new native regressions compare compact array/per-message bytes and hashes with independent serde serialization for Unicode, escapes, nested/non-role values and empty arrays; changed inputs produce a new digest. Trace checks retain exact references, per-blob limits and no request event after partial publication failure. The extended scripted automatic-retry regression counts one dispatch encoding across two distinct durable calls, with identical original/dispatched values and measurement digests. Existing trace-failure-before-HTTP, saved/manual retry, actor/compactor routing, source integrity, budget/pricing and CLI cases continue to pass.
+
+The immutable borrowed snapshot supplies estimation, measurement and trace encoding only. Provider metadata/pricing, estimates, call identity/reservations and native checks remain per-attempt. Construction counting is test-only. No schema, checkpoint/wire format, compaction policy, inference or external-service test change is included. This is a work-count/equivalence proof, not an end-to-end speedup claim. R05 still needs cross-plan/provenance/byte-guard reuse, synchronization batching and checkpoint message references. [Current contract](72-context-measurement-and-compaction.md#dispatch-local-prepared-input-reuse).
+
 ## Post-review atomic trace/checkpoint publication
 
 **1062 ordinary tests pass**: 1050 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

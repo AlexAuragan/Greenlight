@@ -5,6 +5,7 @@ use crate::{
     provider_failure::Kind,
     usage::Scope,
 };
+use sha2::Digest;
 use std::{
     fs,
     sync::{atomic::Ordering, Arc, Mutex},
@@ -45,14 +46,43 @@ fn success() -> Completion {
 #[tokio::test]
 async fn rate_limit_retries_have_distinct_durable_usage_records() {
     let (_root, engine, s) = fixture(vec![rate(0), success()]);
+    let messages = vec![
+        serde_json::json!({"role":"system","content":"Rules"}),
+        serde_json::json!({"role":"user","content":"工具 🦀\nexact retry"}),
+    ];
+    crate::prepared_input::CONSTRUCTIONS.with(|count| count.set(0));
     assert_eq!(
         engine
-            .model_call(&s, "work", "coding", "fixture", &[])
+            .model_call(&s, "work", "coding", "fixture", &messages)
             .await
             .unwrap(),
         "done"
     );
+    assert_eq!(
+        crate::prepared_input::CONSTRUCTIONS.with(|count| count.get()),
+        1,
+        "automatic retries reuse one immutable encoding"
+    );
+    assert_eq!(
+        engine
+            .provider
+            .script
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .requests,
+        vec![messages.clone(), messages.clone()]
+    );
     let report = engine.store.usage_report(&s, Scope::Session).unwrap();
+    let digest = format!(
+        "{:x}",
+        sha2::Sha256::digest(serde_json::to_vec(&messages).unwrap())
+    );
+    assert!(report
+        .calls
+        .iter()
+        .all(|call| call.context.as_ref().unwrap().messages_sha256 == digest));
     assert_eq!(report.totals.requests, 2);
     assert_ne!(report.calls[0].id, report.calls[1].id);
     assert!(report.calls.iter().all(|c| c.attempt.is_some()));
