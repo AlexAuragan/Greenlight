@@ -55,6 +55,7 @@ mod markdown;
 mod mcp;
 mod mcp_journal;
 mod model_budget;
+mod observation_records;
 mod parallel_review;
 mod paths;
 mod pricing;

@@ -7,6 +7,31 @@ use crate::{
 };
 use anyhow::{Context, Result};
 
+// Read-model dependencies: bodies are exact; marker consumers inspect only kind,
+// step and event identity. Keep these beside the projection that consumes them.
+pub(crate) const BODY_KINDS: &[&str] = &[
+    "step.definition",
+    "context.inputs",
+    "workspace.restore-failed",
+    "step.blocked",
+    "step.error",
+    "runner.error",
+    "runner.recovered",
+];
+pub(crate) const MARKER_KINDS: &[&str] = &[
+    "step.started",
+    "step.completed",
+    "step.deviation",
+    "verification.passed",
+    "verification.failed",
+    "verification.none",
+    "verification.workspace",
+    "verification.command",
+    "verification.agent",
+    "verification.human",
+    "workspace.restore-completed",
+];
+
 type HistoryEntry = (i64, String, String, String);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

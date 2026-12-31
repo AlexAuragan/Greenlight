@@ -1,6 +1,16 @@
 # Validation
 
+## Post-review selective session observations
+
+**1060 ordinary tests pass**: 1048 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Five new native regressions cover selected exact UTF-8 bodies/markers, fork cutoffs, transaction/rollback visibility, independent body/count/materialization bounds, workspace/attention equivalence through recorded context and status changes, cold Inbox questions beside oversized tool/model output, and unchanged manager control fingerprint identity from SQL metadata. The multi-session Inbox regression now asserts zero full-history materializations across repeated reads, owner loss and peer answers. Cold reopen excludes warm-cache reuse from the notification proof. Invalid manager JSON remains visible as a failure and does not become a workspace dependency; exact history still refuses over-budget bodies.
+
+Read-model markers deliberately omit bodies but never enter native `History`, checkpoint or command paths. Required bodies stay exact; legacy/compacted reviewer provenance, source integrity, owner/request liveness and native delivery/approval guards remain. Tests use disposable stores/scripted fixtures with no inference or external-service requests. This completes the targeted R03 observation work, not a measured whole-app speedup or a hard latency bound. [Current contract and intentional native I/O](69-chat-first-ui-boundary.md#post-review-selective-session-observations).
+
 ## Post-review cross-session history reuse
+
+Evidence at `5b79a16`; the selective observations above subsequently remove ordinary Inbox full-history reads entirely.
 
 **1055 ordinary tests pass**: 1043 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
 

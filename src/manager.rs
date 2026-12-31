@@ -71,8 +71,13 @@ pub(crate) struct Clarification {
     pub automatic: bool,
     pub answered: bool,
 }
+pub(crate) const CLARIFICATION_KINDS: &[&str] = &[
+    "manager.message",
+    "manager.routing-requested",
+    "manager.result",
+];
 pub(crate) fn clarifications(store: &Store, session: &Session) -> Result<Vec<Clarification>> {
-    clarifications_from(&store.history(session)?)
+    clarifications_from(&store.observation_records(session, CLARIFICATION_KINDS, &[])?)
 }
 /// Use the caller's captured history when assembling one composite observation.
 pub(crate) fn clarifications_from(
@@ -266,31 +271,26 @@ pub(crate) fn control(store: &Store, s: &Session, wf: &config::LoadedWorkflow) -
     let last = attempts
         .last()
         .map(|a| json!({"id":a.id,"start":a.start_event,"end":a.end_event,"status":a.status}));
-    let evidence_cutoff = store
-        .history(s)?
-        .iter()
-        .filter(|e| {
-            matches!(
-                e.2.as_str(),
-                "artifact.created"
-                    | "human.approved"
-                    | "human.declined"
-                    | "verification.human"
-                    | "verification.command"
-                    | "verification.workspace"
-                    | "verification.diagnostic"
-                    | "verification.imported"
-                    | "dependency.prepared"
-                    | "dependency.cleared"
-                    | "verification.aggregate"
-                    | "file.changed"
-                    | "workspace.restored"
-                    | "context.inputs"
-                    | "user.artifact_edited"
-            )
-        })
-        .map(|e| e.0)
-        .max();
+    let evidence_cutoff = store.latest_evidence(
+        s,
+        &[
+            "artifact.created",
+            "human.approved",
+            "human.declined",
+            "verification.human",
+            "verification.command",
+            "verification.workspace",
+            "verification.diagnostic",
+            "verification.imported",
+            "dependency.prepared",
+            "dependency.cleared",
+            "verification.aggregate",
+            "file.changed",
+            "workspace.restored",
+            "context.inputs",
+            "user.artifact_edited",
+        ],
+    )?;
     Ok(hash(&serde_json::to_vec(
         &json!({"session":s,"definition":definition,"owner":token,"attempt":last,"native_recovery_clear":store.ensure_no_pending_writes().is_ok(),"evidence_cutoff":evidence_cutoff}),
     )?))

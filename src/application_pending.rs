@@ -117,6 +117,17 @@ impl LiveApplication<'_> {
             incomplete: false,
             covers_scope: true,
         };
+        let bodies: Vec<_> = crate::workspace_view::BODY_KINDS
+            .iter()
+            .chain(crate::attention_state::BODY_KINDS)
+            .chain(crate::manager::CLARIFICATION_KINDS)
+            .copied()
+            .collect();
+        let markers: Vec<_> = crate::workspace_view::MARKER_KINDS
+            .iter()
+            .chain(crate::attention_state::MARKER_KINDS)
+            .copied()
+            .collect();
         for (rowid, session) in sessions {
             let start = page.rows.len();
             page.scanned += 1;
@@ -152,7 +163,7 @@ impl LiveApplication<'_> {
             if execution == crate::session_execution::ExecutionState::Live {
                 add("remote-decisions".into(), "Another process owns live decisions".into(), "Live tool permissions belong to the owning TUI/CLI and cannot be reconstructed here; their count is unknown.".into(), PendingTarget::LiveOwner);
             }
-            let history = match self.store.history(&session) {
+            let history = match self.store.observation_records(&session, &bodies, &markers) {
                 Ok(history) => history,
                 Err(error) => {
                     add(
@@ -334,7 +345,7 @@ mod tests {
             .unwrap()
     }
     #[test]
-    fn repeated_project_inbox_reuses_histories_but_observes_answers_and_owner_loss() {
+    fn repeated_project_inbox_avoids_full_histories_but_observes_answers_and_owner_loss() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).unwrap();
         let sessions: Vec<_> = (0..4)
@@ -362,7 +373,7 @@ mod tests {
                 .iter()
                 .any(|row| matches!(row.target, PendingTarget::LiveOwner)));
         }
-        assert_eq!(store.history_materializations.get(), 4);
+        assert_eq!(store.history_materializations.get(), 0);
         let revision = store.data_revision().unwrap();
         drop(owner);
         let page = backend.pending_interactions(None, None).unwrap();
@@ -371,7 +382,7 @@ mod tests {
             .iter()
             .any(|row| matches!(row.target, PendingTarget::LiveOwner)));
         assert_eq!(store.data_revision().unwrap(), revision);
-        assert_eq!(store.history_materializations.get(), 4);
+        assert_eq!(store.history_materializations.get(), 0);
         let peer = Store::open(root.path()).unwrap();
         peer.event(
             &sessions[1],
@@ -392,7 +403,71 @@ mod tests {
         assert!(!page.rows.iter().any(
             |row| matches!(row.target, PendingTarget::Clarification(id) if id == questions[1])
         ));
-        assert_eq!(store.history_materializations.get(), 8);
+        assert_eq!(store.history_materializations.get(), 0);
+    }
+    #[test]
+    fn cold_inbox_and_clarifications_ignore_large_conversation_bodies_but_keep_errors_visible() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let session = store.create("demo", "Question", "work").unwrap();
+        let question = ask(&store, &session);
+        store
+            .event(&session, Some("work"), "tool.output", &"t".repeat(8192))
+            .unwrap();
+        store
+            .event(&session, Some("work"), "model.output", &"m".repeat(8192))
+            .unwrap();
+        let full = store.history(&session).unwrap();
+        let expected = crate::manager::clarifications_from(&full).unwrap();
+        // Reopen to exclude warm full-history reuse from this proof.
+        drop(store);
+        let mut store = Store::open(root.path()).unwrap();
+        store.limits.blob_bytes = 1024;
+        store.limits.materialized_bytes = 4096;
+        let backend = LiveApplication::new(&store);
+        let page = backend.pending_interactions(None, None).unwrap();
+        assert!(!page.incomplete);
+        assert!(page
+            .rows
+            .iter()
+            .any(|row| matches!(row.target, PendingTarget::Clarification(id) if id == question)));
+        assert!(matches!(
+            backend
+                .query(&Target::from(&session), Query::Workspace)
+                .unwrap()
+                .value,
+            Value::Workspace(_)
+        ));
+        let requests = crate::manager::clarifications(&store, &session).unwrap();
+        assert_eq!(requests.len(), expected.len());
+        assert_eq!(requests[0].content, expected[0].content);
+        assert_eq!(requests[0].answered, expected[0].answered);
+        assert_eq!(requests[0].automatic, expected[0].automatic);
+        assert_eq!(store.history_materializations.get(), 0);
+        assert!(
+            store.history(&session).is_err(),
+            "exact history still enforces native limits"
+        );
+        store
+            .event(&session, None, "manager.message", "invalid-json")
+            .unwrap();
+        assert!(
+            matches!(
+                backend
+                    .query(&Target::from(&session), Query::Workspace)
+                    .unwrap()
+                    .value,
+                Value::Workspace(_)
+            ),
+            "invalid manager JSON is not a workspace dependency"
+        );
+        assert!(crate::manager::clarifications(&store, &session).is_err());
+        let page = backend.pending_interactions(None, None).unwrap();
+        assert!(page.incomplete);
+        assert!(page
+            .rows
+            .iter()
+            .any(|row| row.title.contains("Manager requests unavailable")));
     }
     #[test]
     fn project_pages_reach_old_requests_without_duplicates_or_effects() {

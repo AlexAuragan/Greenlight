@@ -1,3 +1,11 @@
+## Post-review selective session observations
+
+Cold Inbox/workspace observations now use bounded indexed required-body/marker records rather than full conversations. Read dependencies live beside their existing classifiers; exact bodies retain native size/count/byte checks, while marker bodies are deliberately absent. Standalone manager clarifications select only their three kinds. Manager control fingerprints aggregate the same visible evidence IDs in SQL, avoiding a second full-history materialization during context capture. No marker projection becomes native `History`, an executable checkpoint or a decision authority.
+
+Current branch/fork cutoffs, transaction-local reads, malformed/oversized required bodies, partial Inbox failures, native command validation and liveness/integrity checks retain their semantics. Exact history caching remains independent; ordinary Inbox regression now asserts zero full-history reads even on cold reopen. [Current R03 contract and deliberate remaining I/O](69-chat-first-ui-boundary.md#post-review-selective-session-observations). The targeted R03 cleanup is implemented; storage/accounting/resource/API review findings remain separate.
+
+**Verification:** 1060 ordinary tests pass (1048 unit, six boundary checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation; nineteen opt-in cases remain ignored. Five new native regressions cover selected/full equivalence, cold notification visibility, resource refusal, branch/transaction semantics and metadata fingerprint identity. No inference or merge is included.
+
 ## Post-review cross-session history reuse
 
 The existing store history cache now has a bounded admitted working set beside its original recent-materialization slot. Repeated project Inbox scans no longer replace the only entry for each successive session, while large conversations preserve their original warm-read reuse. Working-set admission uses event/string allocation estimates, a 64-entry/eight-MiB bound capped by the materialization limit, and stable admission rather than over-capacity scan eviction. One shared local/peer revision invalidates both tiers; session/branch keys retain lineage cutoffs. Transaction-local reads bypass both reuse and publication; failed reads are not retained.

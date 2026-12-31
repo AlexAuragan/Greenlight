@@ -40,7 +40,7 @@ impl LiveApplication<'_> {
     pub(super) fn workspace_observation(
         &self,
         session: &Session,
-        history: &crate::store::History,
+        history: &[(i64, String, String, String)],
         revision: (u64, i64),
     ) -> Result<crate::workspace_view::SessionWorkspace> {
         let root = self

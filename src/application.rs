@@ -779,7 +779,11 @@ impl Application for LiveApplication<'_> {
             )),
             Query::Workspace => Value::Workspace(Box::new(self.workspace_observation(
                 &session,
-                &self.store.history(&session)?,
+                &self.store.observation_records(
+                    &session,
+                    crate::workspace_view::BODY_KINDS,
+                    crate::workspace_view::MARKER_KINDS,
+                )?,
                 revision,
             )?)),
             Query::ExecutionState => {

@@ -658,3 +658,41 @@ async fn manager_role_default_and_existing_explicit_override_are_preserved() {
         .calls;
     assert_eq!(calls.last().unwrap().model, "manager-role");
 }
+
+#[test]
+fn control_fingerprint_uses_visible_metadata_without_materializing_large_bodies() {
+    let mut f = Fixture::new();
+    let wf = config::load_workflow(f.root.path(), "demo").unwrap();
+    let evidence = f
+        .engine
+        .store
+        .event(&f.s, Some("work"), "context.inputs", "recorded inputs")
+        .unwrap();
+    let expected = hash(&serde_json::to_vec(&json!({"session":f.s,"definition":workflow_digest(&wf).unwrap(),"owner":Option::<String>::None,"attempt":Option::<Value>::None,"native_recovery_clear":true,"evidence_cutoff":Some(evidence)})).unwrap());
+    assert_eq!(control(&f.engine.store, &f.s, &wf).unwrap(), expected);
+    f.engine
+        .store
+        .event(&f.s, Some("work"), "tool.output", &"x".repeat(8192))
+        .unwrap();
+    f.engine.store.limits.blob_bytes = 1024;
+    f.engine.store.limits.materialized_bytes = 4096;
+    assert_eq!(control(&f.engine.store, &f.s, &wf).unwrap(), expected);
+    let changed = f
+        .engine
+        .store
+        .event(&f.s, Some("work"), "file.changed", &"e".repeat(8192))
+        .unwrap();
+    assert!(changed > evidence);
+    let next = control(&f.engine.store, &f.s, &wf).unwrap();
+    assert_ne!(next, expected);
+    let tx = f.engine.store.db.unchecked_transaction().unwrap();
+    f.engine
+        .store
+        .event(&f.s, Some("work"), "artifact.created", "uncommitted")
+        .unwrap();
+    assert_ne!(control(&f.engine.store, &f.s, &wf).unwrap(), next);
+    tx.rollback().unwrap();
+    assert_eq!(control(&f.engine.store, &f.s, &wf).unwrap(), next);
+    assert_eq!(f.engine.store.history_materializations.get(), 0);
+    assert!(f.engine.store.history(&f.s).is_err());
+}

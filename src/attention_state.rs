@@ -1,6 +1,21 @@
 //! Shared read-only attention classification; never authorizes recovery.
 use crate::provider_failure::{Failure, Kind as ProviderKind};
 use crate::store::Session;
+// Bodies read by this classifier beyond the workspace projection. In particular,
+// model.output is only a supersession marker, never display text or authority.
+pub(crate) const BODY_KINDS: &[&str] = &[
+    "continuation.state",
+    "provider.failure",
+    "provider.retry",
+    "budget.blocked",
+    "model.call-started",
+];
+pub(crate) const MARKER_KINDS: &[&str] = &[
+    "model.output",
+    "provider.retry-cancelled",
+    "provider.retry-stopped",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     ChangedInputs,
