@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
-    io::Write,
     path::Path,
 };
 
@@ -41,23 +40,37 @@ pub(crate) fn save_message(store: &Store, message: &Value) -> Result<String> {
     let id = hash(&bytes);
     let name = format!("trace-{id}.json");
     let directory = store.directory_fd.create_dirs(Path::new("blobs"))?;
-    match directory.create_new(Path::new(&name)) {
-        Ok(mut file) => {
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-        }
+    // Existing bytes remain independently verified. Avoid writing/syncing a
+    // temporary duplicate on this common path; publication races verify below.
+    let existing = match directory.read(Path::new(&name), store.limits.blob_bytes as u64) {
+        Ok(existing) => Some(existing),
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists) =>
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
-            if directory.read(Path::new(&name), store.limits.blob_bytes as u64)? != bytes {
-                bail!("invalid existing trace blob");
+            match directory.target(Path::new(&name))?.publish_new(&bytes) {
+                Ok(()) => None,
+                Err(error)
+                    if error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists) =>
+                {
+                    Some(directory.read(Path::new(&name), store.limits.blob_bytes as u64)?)
+                }
+                Err(error) => return Err(error),
             }
         }
         Err(error) => return Err(error),
+    };
+    if let Some(existing) = existing {
+        if existing != bytes {
+            bail!("invalid existing trace blob");
+        }
+        // Also makes a concurrently published matching entry durable before any
+        // referring event is recorded. New publication already synced its parent.
+        directory.sync()?;
     }
-    directory.sync()?;
     Ok(id)
 }
 pub(crate) fn load_message(store: &Store, id: &str) -> Result<Value> {
@@ -605,6 +618,69 @@ mod tests {
         assert_eq!(parsed["events"][1]["data"], text);
         assert_eq!(store.history(&s).unwrap().len(), 2);
     }
+    #[test]
+    fn concurrent_trace_publication_keeps_complete_private_stable_content() {
+        use std::{
+            os::unix::fs::MetadataExt,
+            sync::{Arc, Barrier},
+        };
+        let (root, store, _) = fixture();
+        let message = json!({"role":"user","content":"shared complete message".repeat(4096)});
+        let workers: Vec<_> = (0..8).map(|_| Store::open(root.path()).unwrap()).collect();
+        let barrier = Arc::new(Barrier::new(workers.len()));
+        let workers: Vec<_> = workers
+            .into_iter()
+            .map(|worker| {
+                let barrier = barrier.clone();
+                let message = message.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let id = save_message(&worker, &message).unwrap();
+                    assert_eq!(load_message(&worker, &id).unwrap(), message);
+                    id
+                })
+            })
+            .collect();
+        let ids: Vec<_> = workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect();
+        assert!(ids.iter().all(|id| id == &ids[0]));
+        let path = store
+            .directory
+            .join("blobs")
+            .join(format!("trace-{}.json", ids[0]));
+        let before = std::fs::metadata(&path).unwrap();
+        assert_eq!(before.mode() & 0o777, 0o600);
+        for _ in 0..3 {
+            assert_eq!(save_message(&store, &message).unwrap(), ids[0]);
+        }
+        let after = std::fs::metadata(&path).unwrap();
+        assert_eq!(
+            (
+                before.dev(),
+                before.ino(),
+                before.mtime(),
+                before.mtime_nsec()
+            ),
+            (after.dev(), after.ino(), after.mtime(), after.mtime_nsec())
+        );
+        assert_eq!(load_message(&store, &ids[0]).unwrap(), message);
+        assert!(
+            store
+                .directory_fd
+                .open_dir(Path::new("blobs"))
+                .unwrap()
+                .entries()
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .unwrap()
+                .iter()
+                .all(|entry| entry.name.as_encoded_bytes().starts_with(b"trace-")),
+            "successful and losing publishers leave no staging files"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn trace_blobs_reject_symlinks_and_corruption() {

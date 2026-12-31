@@ -1,5 +1,13 @@
 # Validation
 
+## Post-review atomic trace/checkpoint publication
+
+**1062 ordinary tests pass**: 1050 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Two new native regressions cover concurrent publication and real partial-write failures. Isolated subprocesses impose a 128-byte OS file-size limit: handled failure cleans staging and publishes no final blob; another subprocess stops at the failed write and is killed, leaving only an unreferenced staging file. Parent retry publishes and loads the exact complete message in both cases. Concurrent stores return one content hash with private final mode and no leftover temporary files; repeated reuse preserves inode and mtime. Existing corruption/symlink, resource-limit, checkpoint, request/dump and provider/CLI cases continue to pass.
+
+The shared anchored atomic no-replace publisher is reused, with no production test hooks, format migration or overwrite repair. Existing matching content keeps verified reuse and synchronization before referring events. These are write-failure/process-death checks, not power-loss/filesystem-fault simulation or a measured speedup. No inference or external-service requests were used. R05 remains open for shared prepared inputs, batched synchronization and versioned checkpoint message references. [Publication contract and orphan limitations](35-conversation-dump.md#blob-publication-and-interrupted-writers).
+
 ## Post-review selective session observations
 
 **1060 ordinary tests pass**: 1048 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

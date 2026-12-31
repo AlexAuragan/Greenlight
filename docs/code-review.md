@@ -1,3 +1,11 @@
+## Post-review atomic trace/checkpoint publication
+
+`save_message` now reuses the anchored atomic no-replace publisher instead of creating the final hash path before writing. A private staging file is fully written/synced before rename and parent synchronization. Existing matching bytes retain a fast verified read/sync path; a publication loser verifies the winning complete blob without replacement. Corrupt/symlink/oversized targets remain errors. No hash, JSON, filename, checkpoint format or model-dispatch ordering changes.
+
+Two native regressions cover real OS-limited partial writes, handled cleanup, process death before publication, successful retry despite an orphan staging file, concurrent writers, private mode and stable reused inode/mtime. No production fault-injection hooks were added. [Contract and limitations](35-conversation-dump.md#blob-publication-and-interrupted-writers). R05 remains open for shared prepared inputs, batched synchronization and versioned checkpoint message references; no automatic corruption repair/garbage collection or merge is included.
+
+**Verification:** 1062 ordinary tests pass (1050 unit, six boundary checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation; nineteen opt-in cases remain ignored. Real partial-write failure/process-death and concurrent-writer cases pass alongside existing corruption/permission/recovery checks. No inference or merge is included.
+
 ## Post-review selective session observations
 
 Cold Inbox/workspace observations now use bounded indexed required-body/marker records rather than full conversations. Read dependencies live beside their existing classifiers; exact bodies retain native size/count/byte checks, while marker bodies are deliberately absent. Standalone manager clarifications select only their three kinds. Manager control fingerprints aggregate the same visible evidence IDs in SQL, avoiding a second full-history materialization during context capture. No marker projection becomes native `History`, an executable checkpoint or a decision authority.

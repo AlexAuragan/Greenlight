@@ -409,6 +409,121 @@ mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
     #[test]
+    fn trace_publication_survives_write_failure_and_process_death() {
+        use std::{
+            os::unix::process::ExitStatusExt,
+            process::{Command, Stdio},
+            time::{Duration, Instant},
+        };
+        let message = serde_json::json!({"role":"user","content":"x".repeat(8192)});
+        if let Some(root) = std::env::var_os("GREENLIGHT_TEST_TRACE_PUBLICATION_ROOT") {
+            let store = crate::store::Store::open(Path::new(&root)).unwrap();
+            let crash = std::env::var_os("GREENLIGHT_TEST_TRACE_PUBLICATION_CRASH").is_some();
+            extern "C" fn stop_on_limit(_: libc::c_int) {
+                // Only the isolated test subprocess changes signal behavior.
+                unsafe {
+                    libc::raise(libc::SIGSTOP);
+                }
+            }
+            unsafe {
+                let handler = if crash {
+                    stop_on_limit as *const () as libc::sighandler_t
+                } else {
+                    libc::SIG_IGN
+                };
+                assert_ne!(libc::signal(libc::SIGXFSZ, handler), libc::SIG_ERR);
+                let mut limit = std::mem::zeroed::<libc::rlimit>();
+                assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit), 0);
+                limit.rlim_cur = 128;
+                assert_eq!(libc::setrlimit(libc::RLIMIT_FSIZE, &limit), 0);
+            }
+            assert!(crate::conversation_dump::save_message(&store, &message).is_err());
+            return;
+        }
+        for crash in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let store = crate::store::Store::open(root.path()).unwrap();
+            let blobs = store.directory_fd.create_dirs(Path::new("blobs")).unwrap();
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command.args(["--exact", "anchored_fs::tests::trace_publication_survives_write_failure_and_process_death", "--nocapture"])
+                .env("GREENLIGHT_TEST_TRACE_PUBLICATION_ROOT", root.path())
+                .stdout(Stdio::null());
+            if crash {
+                command.env("GREENLIGHT_TEST_TRACE_PUBLICATION_CRASH", "1");
+            } else {
+                command.env_remove("GREENLIGHT_TEST_TRACE_PUBLICATION_CRASH");
+            }
+            let mut child = command.spawn().unwrap();
+            if crash {
+                let stopped = (|| -> Result<()> {
+                    let deadline = Instant::now() + Duration::from_secs(10);
+                    loop {
+                        let mut status = 0;
+                        let result = unsafe {
+                            libc::waitpid(
+                                child.id() as i32,
+                                &mut status,
+                                libc::WNOHANG | libc::WUNTRACED,
+                            )
+                        };
+                        if result > 0 {
+                            if libc::WIFSTOPPED(status) && libc::WSTOPSIG(status) == libc::SIGSTOP {
+                                return Ok(());
+                            }
+                            bail!("writer exited before the staged-write interruption");
+                        }
+                        if result < 0 {
+                            return Err(io::Error::last_os_error().into());
+                        }
+                        if Instant::now() >= deadline {
+                            bail!("writer did not reach the staged-write interruption");
+                        }
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                })();
+                let _ = child.kill();
+                let status = child.wait();
+                stopped.unwrap();
+                assert_eq!(status.unwrap().signal(), Some(libc::SIGKILL));
+            } else {
+                assert!(child.wait().unwrap().success());
+            }
+            let entries = blobs
+                .entries()
+                .unwrap()
+                .collect::<Result<Vec<_>>>()
+                .unwrap();
+            assert!(
+                entries
+                    .iter()
+                    .all(|entry| !entry.name.as_bytes().starts_with(b"trace-")),
+                "no partial final blob may be visible"
+            );
+            if crash {
+                assert_eq!(
+                    entries.len(),
+                    1,
+                    "process death may leave only an unreferenced staging file"
+                );
+                assert_eq!(
+                    blobs.read(Path::new(&entries[0].name), 8192).unwrap().len(),
+                    128
+                );
+            } else {
+                assert!(
+                    entries.is_empty(),
+                    "ordinary failure cleans up its staging file"
+                );
+            }
+            let id = crate::conversation_dump::save_message(&store, &message).unwrap();
+            assert_eq!(
+                crate::conversation_dump::load_message(&store, &id).unwrap(),
+                message
+            );
+        }
+    }
+
+    #[test]
     fn pinned_parent_never_follows_a_replacement_link() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
