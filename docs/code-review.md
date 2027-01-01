@@ -1,3 +1,11 @@
+## Post-review versioned checkpoint message storage
+
+A dedicated storage codec now publishes immutable message-prefix graphs plus a small native-metadata envelope. All native checkpoint reads share dual-format loading; existing inline records remain unchanged, and bounded preparation can retain inline storage for legacy-valid data. Every new dependency is verified under explicit limits, native schemas/policies remain intact, and publication I/O failures never fall back to another record. Reviewer summaries verify graph closure without native frame construction; raw message loading does not interpret checkpoint-shaped user content.
+
+Child compaction retains the exact recorded supervisor reference, including older inline sources. Full supervisor exports retain actual stored hashes and reachable node/payload values. Native decode instrumentation now counts previously untracked source-frame conversions as well as overview decoding; compacted coverage counts all three native reads instead of hiding two. No source checks were removed. Seven new storage regressions plus the existing compatibility/recovery/permission suite validate the format. [Contract, costs, bounds and retention roots](79-checkpoint-message-storage.md). R05 targeted work is implemented; no garbage collection, provider inference or merge is included.
+
+**Verification:** 1079 ordinary tests pass (1067 unit, six boundary checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation; nineteen opt-in cases remain ignored. Seven new storage/export/publication cases and the existing full recovery/compatibility/permission matrix pass. No inference or merge is included.
+
 ## Post-review grouped publication durability
 
 The anchored filesystem publisher now supports immutable leaf-file groups with one directory barrier after all data-synced no-replace publications/verified existing content. The public single-file API retains immediate durability; unsynced operations remain private to the group implementation. Staging cleanup joins the group barrier, including concurrent publication losers. A touched prefix still attempts synchronization on failure, and no caller receives successful references if any item/barrier fails.

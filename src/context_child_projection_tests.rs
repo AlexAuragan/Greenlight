@@ -287,8 +287,8 @@ async fn child_candidate_is_read_only_and_projection_roundtrips_with_exact_phase
     assert!(f.engine.store.reviewer_overview(&f.s).unwrap().is_some());
     assert_eq!(
         f.engine.store.checkpoint_decodes.get(),
-        1,
-        "Compacted summaries retain native validation"
+        3,
+        "Overview plus candidate and plan source frames retain native validation"
     );
     assert_eq!(f.engine.store.history_materializations.get(), 1);
     f.engine.validate_continuation(&f.s, &cp).unwrap();

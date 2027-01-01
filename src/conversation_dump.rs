@@ -43,7 +43,7 @@ pub(crate) fn save_message(store: &Store, message: &Value) -> Result<String> {
 }
 // Only callers with locally computed hashes reach this private publisher.
 // Return references only after the complete group's directory barrier succeeds.
-fn save_encoded_messages<'a>(
+pub(crate) fn save_encoded_messages<'a>(
     store: &Store,
     messages: impl Iterator<Item = (&'a [u8], &'a str)>,
 ) -> Result<Vec<String>> {
@@ -68,15 +68,9 @@ fn save_encoded_messages<'a>(
 pub(crate) fn load_message(store: &Store, id: &str) -> Result<Value> {
     load_json(store, id)
 }
-/// Verify the same immutable bytes before decoding directly to the needed type.
+/// Raw stored JSON. Executable checkpoints use Store::load_checkpoint for format-aware decoding.
 pub(crate) fn load_json<T: serde::de::DeserializeOwned>(store: &Store, id: &str) -> Result<T> {
     let bytes = verified_bytes(store, id)?;
-    #[cfg(test)]
-    if std::any::type_name::<T>() == std::any::type_name::<crate::continuation::Checkpoint>() {
-        store
-            .checkpoint_decodes
-            .set(store.checkpoint_decodes.get() + 1);
-    }
     Ok(serde_json::from_slice(&bytes)?)
 }
 /// Integrity verification also serves derived observations that do not decode a frame.
@@ -293,6 +287,21 @@ impl Dump {
                                             budget.remaining(),
                                         )?;
                                         budget.charge(bytes.len())?;
+                                        if event.kind == "context.child-plan"
+                                            && value["supervisor"].as_str() == Some(id)
+                                        {
+                                            if let Err(error) =
+                                                crate::checkpoint_storage::export_graph(
+                                                    store,
+                                                    &m,
+                                                    &mut messages,
+                                                    &mut budget,
+                                                )
+                                            {
+                                                if error.downcast_ref::<crate::resource_limits::Exceeded>().is_some() { return Err(error); }
+                                                diagnostics.push(format!("Event #{}: checkpoint graph {id} unavailable: {error:#}", event.id));
+                                            }
+                                        }
                                         messages.insert(id.into(), m);
                                     }
                                     Err(e) => diagnostics.push(format!(

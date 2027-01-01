@@ -359,13 +359,11 @@ pub(crate) fn validate_plan(
                 .then_some(e.0)
         })
         .context("Child plan has no matching run/attempt record")?;
-    let cp: crate::continuation::Checkpoint =
-        serde_json::from_value(crate::conversation_dump::load_message(
-            store,
-            plan.supervisor
-                .as_deref()
-                .context("Missing child supervisor reference")?,
-        )?)?;
+    let cp = store.load_checkpoint(
+        plan.supervisor
+            .as_deref()
+            .context("Missing child supervisor reference")?,
+    )?;
     if !matches!(cp.schema_version, 3..=14 | 16)
         || cp.session != plan.session
         || cp.branch != plan.branch

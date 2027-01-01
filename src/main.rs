@@ -13,6 +13,7 @@ mod artifact_review;
 mod attention_state;
 mod changes;
 mod check_dependencies;
+mod checkpoint_storage;
 mod child_agent;
 mod child_command;
 mod child_conversation;

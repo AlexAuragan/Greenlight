@@ -1452,6 +1452,9 @@ async fn reviewer_summary_handles_nonreview_pending_and_omits_oversized_derived_
         messages: vec![json!({"role":"user","content":"large".repeat(10_000)})],
         response: None,
     };
+    // Exercise the bounded encoder's legacy fallback, so native large records
+    // remain publishable when derived observations have a smaller budget.
+    engine.store.limits.materialized_bytes = 32 * 1024;
     engine.store.save_continuation(&session, &other).unwrap();
     engine.store.checkpoint_decodes.set(0);
     let archived = engine.store.reviewer_overview(&session).unwrap().unwrap();

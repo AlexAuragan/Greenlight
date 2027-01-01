@@ -100,8 +100,7 @@ impl Store {
         let Some(reference) = pending_reference(&self.history(session)?, manager)? else {
             return Ok(None);
         };
-        let checkpoint: Checkpoint =
-            serde_json::from_value(crate::conversation_dump::load_message(self, &reference)?)?;
+        let checkpoint: Checkpoint = self.load_checkpoint(&reference)?;
         if checkpoint.session != session.id
             || checkpoint.branch != session.active_branch
             || (checkpoint.purpose == "manager") != manager
@@ -127,9 +126,7 @@ impl Store {
         if self.saved_request(session, expected.manager)?.as_ref() != Some(expected) {
             bail!("Saved checkpoint changed; refresh without retrying a replacement")
         }
-        let checkpoint: Checkpoint = serde_json::from_value(
-            crate::conversation_dump::load_message(self, &expected.reference)?,
-        )?;
+        let checkpoint = self.load_checkpoint(&expected.reference)?;
         Ok(checkpoint)
     }
     pub(crate) fn manager_lock(&self, id: &str) -> Result<crate::locks::LockGuard> {
@@ -144,13 +141,13 @@ impl Store {
     pub fn pending_continuation(&self, s: &Session, manager: bool) -> Result<Option<Checkpoint>> {
         pending_reference(&self.history(s)?, manager)?
             .map(|id| {
-                serde_json::from_value(crate::conversation_dump::load_message(self, &id)?)
+                self.load_checkpoint(&id)
                     .context("Invalid saved continuation")
             })
             .transpose()
     }
     pub fn save_continuation(&self, s: &Session, cp: &Checkpoint) -> Result<()> {
-        let blob = crate::conversation_dump::save_message(self, &serde_json::to_value(cp)?)?;
+        let blob = crate::checkpoint_storage::save(self, cp)?;
         let grouped = matches!(&cp.frame, Frame::ParallelReview { .. });
         let projected = matches!(
             &cp.frame,

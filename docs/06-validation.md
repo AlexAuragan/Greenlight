@@ -1,5 +1,15 @@
 # Validation
 
+## Post-review versioned checkpoint message storage
+
+**1079 ordinary tests pass**: 1067 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Seven new native regressions cover inline/reference round trips and real saved-slot reopen across frame kinds; Unicode, literal envelope-shaped values and nested data; shared message/prefix storage across growing checkpoints; missing/corrupt messages and links, malformed versions/paths/counts and byte bounds; original-hash full export and overflow; and failed durability before active-slot/summary publication with verified retry. The append fixture writes eight message payloads, eight prefix links and eight small checkpoints, with materially fewer serialized file bytes than repeated inline vectors. This is not a filesystem-block or whole-app speedup measurement.
+
+The full suite retains exact saved/manual retries, retained responses, older fingerprint/memory versions, root/child compaction, questions, private writers, source drift, stop and permission behavior. The large-native-metadata regression also covers bounded inline fallback when derived/storage preparation has a smaller budget. Native decode instrumentation now counts previously untracked source-frame conversions: the compacted fixture records one overview and two source-frame reads, while ordinary summary reads still construct zero native frames. No source integrity checks were removed.
+
+New storage envelopes and immutable message-prefix links are separate from native execution schemas. All native readers share the codec; summary verification checks all declared dependencies, and exports retain actual stored hashes. Existing inline records are not rewritten; new reference records require the updated build. No migration/deletion/GC, inference or external-service test is introduced. This completes targeted R05 work; remaining review findings retain their scope. [Format, bounds, compatibility and retention contract](79-checkpoint-message-storage.md).
+
 ## Post-review grouped publication durability
 
 **1072 ordinary tests pass**: 1060 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.

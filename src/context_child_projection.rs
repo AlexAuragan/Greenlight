@@ -4,7 +4,6 @@ use crate::{
     context_memory::{load_messages, project, Candidate},
     context_plan::{Boundary, Plan},
     continuation::{Checkpoint, Frame},
-    conversation_dump,
     store::{Session, Store},
 };
 use anyhow::{bail, Context, Result};
@@ -34,8 +33,7 @@ pub(crate) fn validate_candidate(store: &Store, candidate: &Candidate, plan: &Pl
         .source_checkpoint
         .as_ref()
         .context("Missing child source checkpoint")?;
-    let cp: Checkpoint =
-        serde_json::from_value(conversation_dump::load_message(store, &source.blob)?)?;
+    let cp: Checkpoint = store.load_checkpoint(&source.blob)?;
     if plan.supervisor.as_deref() != Some(source.blob.as_str())
         || cp.id != source.id
         || cp.fingerprint != candidate.fingerprint
@@ -305,8 +303,7 @@ impl Store {
                 bail!("Cancelled child cannot publish a projection");
             }
             let source = candidate.source_checkpoint.as_ref().unwrap();
-            let original: Checkpoint =
-                serde_json::from_value(conversation_dump::load_message(self, &source.blob)?)?;
+            let original: Checkpoint = self.load_checkpoint(&source.blob)?;
             let old = self
                 .pending_continuation(s, false)?
                 .context("Missing current child supervisor")?;
@@ -369,6 +366,8 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+use crate::conversation_dump;
 #[cfg(test)]
 #[path = "context_child_projection_tests.rs"]
 mod tests;

@@ -1432,7 +1432,7 @@ impl crate::store::Store {
         let pending: Option<crate::continuation::Checkpoint> = if through.is_none() {
             self.reviewer_reference(selected, &lineage, None, Reference::Pending)?
                 .map(|reference| {
-                    crate::conversation_dump::load_json(self, &reference)
+                    self.load_checkpoint(&reference)
                         .context("Invalid saved continuation")
                 })
                 .transpose()?
@@ -1452,7 +1452,7 @@ impl crate::store::Store {
             else {
                 return Ok(None);
             };
-            crate::conversation_dump::load_json(self, &reference)?
+            self.load_checkpoint(&reference)?
         };
         if !matches!(cp.schema_version, 3..=14 | 16)
             || cp.session != selected.id

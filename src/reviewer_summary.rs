@@ -230,7 +230,7 @@ impl Store {
             };
             // Verify original bytes on every observation, including non-review
             // pending checkpoints. Derived rows cannot mask missing/corrupt sources.
-            crate::conversation_dump::verified_bytes(self, &source)?;
+            self.verify_checkpoint_storage(&source)?;
             pending_id = Some(summary.header.id.clone());
             if matches!(summary.frame, FrameSummary::Review { .. }) {
                 selected_summary = Some(summary);
@@ -258,7 +258,7 @@ impl Store {
                 drop(tx);
                 return self.native_reviewer_overview(selected);
             };
-            crate::conversation_dump::verified_bytes(self, &source)?;
+            self.verify_checkpoint_storage(&source)?;
             summary
         };
         let Summary { header, frame, .. } = summary;

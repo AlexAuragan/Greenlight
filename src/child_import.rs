@@ -25,8 +25,7 @@ fn proposal_set(store: &Store, s: &Session, id: &str) -> Result<Vec<Proposals>> 
         let blob = reference["blob"]
             .as_str()
             .context("Missing child snapshot blob")?;
-        let checkpoint: crate::continuation::Checkpoint =
-            serde_json::from_value(crate::conversation_dump::load_message(store, blob)?)?;
+        let checkpoint: crate::continuation::Checkpoint = store.load_checkpoint(blob)?;
         if checkpoint.attempt.as_deref() == Some(&target.attempt) && checkpoint.step == target.step
         {
             selected_checkpoint = Some(checkpoint);

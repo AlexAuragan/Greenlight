@@ -1034,8 +1034,7 @@ pub(crate) async fn historical_candidate(
         .find(|call| call.purpose == PURPOSE)
         .unwrap();
     let source = if let Some(blob) = &plan.supervisor {
-        serde_json::from_value(conversation_dump::load_message(&engine.store, blob).unwrap())
-            .unwrap()
+        engine.store.load_checkpoint(blob).unwrap()
     } else {
         engine
             .store
@@ -1130,11 +1129,13 @@ pub(crate) async fn historical_candidate(
         ),
         source_checkpoint: Some(SourceCheckpoint {
             id: source.id.clone(),
-            blob: conversation_dump::save_message(
-                &engine.store,
-                &serde_json::to_value(source).unwrap(),
-            )
-            .unwrap(),
+            blob: plan.supervisor.clone().unwrap_or_else(|| {
+                conversation_dump::save_message(
+                    &engine.store,
+                    &serde_json::to_value(source).unwrap(),
+                )
+                .unwrap()
+            }),
         }),
     };
     let blob =

@@ -421,10 +421,7 @@ impl Engine {
             });
             if let Some(actor) = &plan.actor {
                 crate::context_child_projection::eligible(&plan)?;
-                let cp: Checkpoint = serde_json::from_value(conversation_dump::load_message(
-                    &self.store,
-                    plan.supervisor.as_deref().context("Missing child source")?,
-                )?)?;
+                let cp: Checkpoint = self.store.load_checkpoint(plan.supervisor.as_deref().context("Missing child source")?)?;
                 let Frame::ParallelReview { jobs, .. } = &cp.frame else {
                     bail!("Missing child supervisor");
                 };
@@ -546,7 +543,10 @@ impl Engine {
                 .map(|cp| {
                     Ok::<_, anyhow::Error>(SourceCheckpoint {
                         id: cp.id.clone(),
-                        blob: conversation_dump::save_message(&self.store, &serde_json::to_value(cp)?)?,
+                        blob: if let Some(supervisor) = &plan.supervisor {
+                            self.store.verify_checkpoint_storage(supervisor)?;
+                            supervisor.clone()
+                        } else { crate::checkpoint_storage::save(&self.store, &cp)? },
                     })
                 })
                 .transpose()?;
@@ -771,8 +771,7 @@ impl Store {
         if candidate.actor.is_some() {
             crate::context_child_projection::validate_candidate(self, &candidate, &plan)?;
         } else if let Some(source) = &candidate.source_checkpoint {
-            let cp: Checkpoint =
-                serde_json::from_value(conversation_dump::load_message(self, &source.blob)?)?;
+            let cp: Checkpoint = self.load_checkpoint(&source.blob)?;
             if cp.id != source.id
                 || cp.session != candidate.session
                 || cp.branch != candidate.branch
@@ -894,9 +893,9 @@ impl Store {
             let Some(blob) = reference["blob"].as_str() else {
                 break;
             };
-            let value = conversation_dump::load_message(self, blob)?;
+            let value = self.load_checkpoint(blob)?;
             budget.charge(crate::resource_limits::json_bytes(&value, budget.remaining())?.len())?;
-            if value["id"] != source.id {
+            if value.id != source.id {
                 break;
             }
             source_event = Some(entry.0);
