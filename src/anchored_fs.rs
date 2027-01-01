@@ -12,6 +12,12 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DIRECTORY_SYNCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static FAIL_DIRECTORY_SYNC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 #[derive(Debug)]
 pub struct Dir {
     file: File,
@@ -183,7 +189,68 @@ impl Dir {
         Ok(file)
     }
     pub fn sync(&self) -> Result<()> {
+        #[cfg(test)]
+        {
+            DIRECTORY_SYNCS.with(|count| count.set(count.get() + 1));
+            if FAIL_DIRECTORY_SYNC.with(|fail| fail.replace(false)) {
+                bail!("injected directory synchronization failure");
+            }
+        }
         Ok(self.file.sync_all()?)
+    }
+
+    /// Publish exact immutable leaf files, then sync this directory once. File
+    /// data is synced before each no-replace rename. This is not a transaction:
+    /// on failure, a complete prefix may remain, but no success is returned.
+    pub(crate) fn publish_immutable<'a>(
+        &self,
+        entries: impl Iterator<Item = Result<(PathBuf, &'a [u8])>>,
+    ) -> Result<()> {
+        let mut touched = false;
+        let result = (|| -> Result<()> {
+            for entry in entries {
+                let (name, bytes) = entry?;
+                if parts(&name)?.len() != 1 {
+                    bail!("immutable batch requires leaf filenames");
+                }
+                touched = true;
+                let existing = match self.read(&name, bytes.len() as u64) {
+                    Ok(existing) => Some(existing),
+                    Err(error)
+                        if error
+                            .downcast_ref::<io::Error>()
+                            .is_some_and(|error| error.kind() == io::ErrorKind::NotFound) =>
+                    {
+                        match self.target(&name)?.publish_new_inner(bytes, false) {
+                            Ok(()) => None,
+                            Err(error)
+                                if error.downcast_ref::<io::Error>().is_some_and(|error| {
+                                    error.kind() == io::ErrorKind::AlreadyExists
+                                }) =>
+                            {
+                                Some(self.read(&name, bytes.len() as u64)?)
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
+                    Err(error) => return Err(error),
+                };
+                if existing.is_some_and(|existing| existing != bytes) {
+                    bail!("invalid existing immutable file");
+                }
+            }
+            Ok(())
+        })();
+        // Flush even a successful prefix before returning an item failure.
+        // A matching concurrent publisher also gets this durability barrier.
+        let sync = if touched { self.sync() } else { Ok(()) };
+        match (result, sync) {
+            (Ok(()), sync) => sync,
+            (Err(error), Ok(())) => Err(error),
+            (Err(error), Err(sync)) => {
+                Err(error.context(format!("Partial publication sync failed: {sync:#}")))
+            }
+        }
     }
     pub fn path(&self) -> PathBuf {
         PathBuf::from(format!("/proc/self/fd/{}", self.file.as_raw_fd()))
@@ -312,11 +379,17 @@ impl Target {
         })?)
     }
     pub fn unlink(&self) -> Result<()> {
+        self.unlink_inner(true)
+    }
+    fn unlink_inner(&self, sync_parent: bool) -> Result<()> {
         let name = cstring(&self.name)?;
         if unsafe { libc::unlinkat(self.parent.file.as_raw_fd(), name.as_ptr(), 0) } < 0 {
             return Err(io::Error::last_os_error().into());
         }
-        self.parent.sync()
+        if sync_parent {
+            self.parent.sync()?;
+        }
+        Ok(())
     }
     pub fn rename_to(&self, destination: &Target) -> Result<()> {
         let from = cstring(&self.name)?;
@@ -345,6 +418,10 @@ impl Target {
         Ok(())
     }
     pub fn publish_new(&self, content: &[u8]) -> Result<()> {
+        self.publish_new_inner(content, true)
+    }
+    // Only the directory batch may defer parent sync; public publication stays durable.
+    fn publish_new_inner(&self, content: &[u8], sync_parent: bool) -> Result<()> {
         let temp = self.parent.target(Path::new(&format!(
             ".greenlight-export-{}.tmp",
             uuid::Uuid::new_v4()
@@ -369,11 +446,13 @@ impl Target {
             {
                 return Err(io::Error::last_os_error().into());
             }
-            self.parent.sync()?;
+            if sync_parent {
+                self.parent.sync()?;
+            }
             self.check_file(&file)
         })();
         if result.is_err() {
-            let _ = temp.unlink();
+            let _ = temp.unlink_inner(sync_parent);
         }
         result
     }
@@ -408,6 +487,84 @@ impl Target {
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+    #[test]
+    fn immutable_batch_syncs_once_and_preserves_partial_failure_and_leaf_guards() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = Dir::open(root.path()).unwrap();
+        fs::write(root.path().join("existing"), b"kept").unwrap();
+        DIRECTORY_SYNCS.with(|count| count.set(0));
+        dir.publish_immutable(
+            [
+                ("existing", b"kept".as_slice()),
+                ("new", b"complete".as_slice()),
+            ]
+            .into_iter()
+            .map(|(name, bytes)| Ok((PathBuf::from(name), bytes))),
+        )
+        .unwrap();
+        assert_eq!(DIRECTORY_SYNCS.with(|count| count.get()), 1);
+        assert_eq!(dir.read(Path::new("new"), 100).unwrap(), b"complete");
+        DIRECTORY_SYNCS.with(|count| count.set(0));
+        assert!(dir
+            .publish_immutable(
+                [
+                    Ok((PathBuf::from("prefix"), b"durable prefix".as_slice())),
+                    Err(anyhow::anyhow!("late item failure"))
+                ]
+                .into_iter()
+            )
+            .is_err());
+        assert_eq!(DIRECTORY_SYNCS.with(|count| count.get()), 1);
+        assert_eq!(
+            dir.read(Path::new("prefix"), 100).unwrap(),
+            b"durable prefix"
+        );
+        assert!(dir
+            .publish_immutable(std::iter::once(Ok((
+                PathBuf::from("existing"),
+                b"wrong".as_slice()
+            ))))
+            .is_err());
+        assert_eq!(dir.read(Path::new("existing"), 100).unwrap(), b"kept");
+        for name in ["../escape", "nested/file", "/absolute"] {
+            assert!(dir
+                .publish_immutable(std::iter::once(Ok((
+                    PathBuf::from(name),
+                    b"never".as_slice()
+                ))))
+                .is_err());
+        }
+        DIRECTORY_SYNCS.with(|count| count.set(0));
+        dir.publish_immutable(std::iter::empty()).unwrap();
+        assert_eq!(DIRECTORY_SYNCS.with(|count| count.get()), 0);
+    }
+
+    #[test]
+    fn immutable_batch_propagates_a_real_final_directory_sync_error() {
+        use std::os::unix::fs::OpenOptionsExt;
+        let root = tempfile::tempdir().unwrap();
+        // O_PATH supports anchored lookups/publication but cannot be fsynced.
+        let dir = Dir {
+            file: fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+                .open(root.path())
+                .unwrap(),
+        };
+        assert!(dir
+            .publish_immutable(std::iter::once(Ok((
+                PathBuf::from("complete"),
+                b"fully written".as_slice()
+            ))))
+            .is_err());
+        assert_eq!(
+            fs::read(root.path().join("complete")).unwrap(),
+            b"fully written"
+        );
+        // The group did not claim durability or roll back an already complete file.
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    }
+
     #[test]
     fn trace_publication_survives_write_failure_and_process_death() {
         use std::{

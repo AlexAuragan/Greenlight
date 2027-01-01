@@ -900,3 +900,64 @@ async fn token_and_unpriced_cost_budgets_refuse_the_first_request_without_a_phan
             .is_empty());
     }
 }
+
+#[tokio::test]
+async fn failed_group_sync_prevents_request_publication_and_http_then_retries_safely() {
+    use crate::anchored_fs::{DIRECTORY_SYNCS, FAIL_DIRECTORY_SYNC};
+    let (_root, engine, session) = fixture(vec![success()]);
+    engine
+        .store
+        .directory_fd
+        .create_dirs(std::path::Path::new("blobs"))
+        .unwrap();
+    let messages = vec![
+        json!({"role":"system","content":"rules"}),
+        json!({"role":"user","content":"exact conversation"}),
+    ];
+    DIRECTORY_SYNCS.with(|count| count.set(0));
+    FAIL_DIRECTORY_SYNC.with(|fail| fail.set(true));
+    let error = engine
+        .dispatch_model_call(&session, "work", "coding", "fixture", &messages, None)
+        .await
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("synchronization failure"));
+    assert!(!FAIL_DIRECTORY_SYNC.with(|fail| fail.get()));
+    assert_eq!(DIRECTORY_SYNCS.with(|count| count.get()), 1);
+    assert!(engine
+        .provider
+        .script
+        .as_ref()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .requests
+        .is_empty());
+    let history = engine.store.history(&session).unwrap();
+    assert!(!history.iter().any(|e| e.2 == "model.request"));
+    let usage = engine.store.usage_report(&session, Scope::Session).unwrap();
+    assert_eq!(usage.calls.len(), 1);
+    assert_eq!(usage.calls[0].status, "not-sent");
+    assert_eq!(
+        engine
+            .dispatch_model_call(&session, "work", "coding", "fixture", &messages, None)
+            .await
+            .unwrap(),
+        "done"
+    );
+    assert_eq!(
+        DIRECTORY_SYNCS.with(|count| count.get()),
+        3,
+        "failed request, successful request and successful response keep separate barriers"
+    );
+    assert_eq!(
+        engine
+            .provider
+            .script
+            .as_ref()
+            .unwrap()
+            .lock()
+            .unwrap()
+            .requests,
+        vec![messages]
+    );
+}

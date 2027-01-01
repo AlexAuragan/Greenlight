@@ -1,3 +1,11 @@
+## Post-review grouped publication durability
+
+The anchored filesystem publisher now supports immutable leaf-file groups with one directory barrier after all data-synced no-replace publications/verified existing content. The public single-file API retains immediate durability; unsynced operations remain private to the group implementation. Staging cleanup joins the group barrier, including concurrent publication losers. A touched prefix still attempts synchronization on failure, and no caller receives successful references if any item/barrier fails.
+
+Trace and plan publication share the group helper; child retained/prepared arrays retain their original ordering under one confirmation. Request and response remain separate barriers, with durable request registration before HTTP and existing no-replay rules after uncertain dispatch. Four native regressions plus extended concurrent-publisher work counts cover grouped reference identity, real final fsync failure, partial/error/empty paths and failed-barrier-before-HTTP/retry behavior. [Contract](35-conversation-dump.md#grouped-durability-confirmations). R05 now remains open for checkpoint message-reference storage. No schema migration, inference or merge is included.
+
+**Verification:** 1072 ordinary tests pass (1060 unit, six boundary checks, six real-CLI integrations), plus strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation; nineteen opt-in cases remain ignored. Four new filesystem/grouped-reference/native-dispatch cases and extended concurrent-publisher work counts pass with existing recovery/trace/permission checks. No inference or merge is included.
+
 ## Post-review child planning-to-dispatch preparation
 
 Child capture now pairs its validated actor with an immutable owned encoding of the exact stage-prepared values. The plan, provenance, threshold/current-size checks and actual dispatch share those facts. Distinct retained messages remain separate; identical frozen/retained input shares one encoding/publication within a plan. Compaction recaptures changed jobs, and native scope/owner/source/retry checks and request-time blob verification remain fresh. No persisted cache or schema/phase transformation changes.

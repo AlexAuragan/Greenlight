@@ -38,48 +38,32 @@ fn hash(bytes: &[u8]) -> String {
 pub(crate) fn save_message(store: &Store, message: &Value) -> Result<String> {
     let bytes = crate::resource_limits::json_bytes(message, store.limits.blob_bytes)?;
     let id = hash(&bytes);
-    save_encoded_message(store, &bytes, &id)?;
+    save_encoded_messages(store, std::iter::once((bytes.as_slice(), id.as_str())))?;
     Ok(id)
 }
 // Only callers with locally computed hashes reach this private publisher.
-fn save_encoded_message(store: &Store, bytes: &[u8], id: &str) -> Result<()> {
-    if bytes.len() > store.limits.blob_bytes {
+// Return references only after the complete group's directory barrier succeeds.
+fn save_encoded_messages<'a>(
+    store: &Store,
+    messages: impl Iterator<Item = (&'a [u8], &'a str)>,
+) -> Result<Vec<String>> {
+    let mut messages = messages.peekable();
+    let Some((first, _)) = messages.peek() else {
+        return Ok(Vec::new());
+    };
+    if first.len() > store.limits.blob_bytes {
         bail!("JSON exceeds configured byte budget; no full export was produced");
     }
-    let name = format!("trace-{id}.json");
     let directory = store.directory_fd.create_dirs(Path::new("blobs"))?;
-    // Existing bytes remain independently verified. Avoid writing/syncing a
-    // temporary duplicate on this common path; publication races verify below.
-    let existing = match directory.read(Path::new(&name), store.limits.blob_bytes as u64) {
-        Ok(existing) => Some(existing),
-        Err(error)
-            if error
-                .downcast_ref::<std::io::Error>()
-                .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
-        {
-            match directory.target(Path::new(&name))?.publish_new(bytes) {
-                Ok(()) => None,
-                Err(error)
-                    if error
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(|error| error.kind() == std::io::ErrorKind::AlreadyExists) =>
-                {
-                    Some(directory.read(Path::new(&name), store.limits.blob_bytes as u64)?)
-                }
-                Err(error) => return Err(error),
-            }
+    let mut refs = Vec::new();
+    directory.publish_immutable(messages.map(|(bytes, id)| {
+        if bytes.len() > store.limits.blob_bytes {
+            bail!("JSON exceeds configured byte budget; no full export was produced");
         }
-        Err(error) => return Err(error),
-    };
-    if let Some(existing) = existing {
-        if existing != bytes {
-            bail!("invalid existing trace blob");
-        }
-        // Also makes a concurrently published matching entry durable before any
-        // referring event is recorded. New publication already synced its parent.
-        directory.sync()?;
-    }
-    Ok(())
+        refs.push(id.to_owned());
+        Ok((std::path::PathBuf::from(format!("trace-{id}.json")), bytes))
+    }))?;
+    Ok(refs)
 }
 pub(crate) fn load_message(store: &Store, id: &str) -> Result<Value> {
     load_json(store, id)
@@ -158,13 +142,23 @@ pub(crate) fn save_prepared_messages(
     store: &Store,
     input: &crate::prepared_input::PreparedInput<'_>,
 ) -> Result<Vec<String>> {
-    input
-        .encoded_messages()
-        .map(|(bytes, id)| {
-            save_encoded_message(store, bytes, id)?;
-            Ok(id.to_owned())
-        })
-        .collect::<Result<Vec<_>>>()
+    save_encoded_messages(store, input.encoded_messages())
+}
+/// A child plan can reference both retained and phase-prepared conversations;
+/// keep both ordered groups while sharing their final directory barrier.
+pub(crate) fn save_prepared_inputs(
+    store: &Store,
+    inputs: &[&crate::prepared_input::PreparedInput<'_>],
+) -> Result<Vec<Vec<String>>> {
+    let refs = save_encoded_messages(
+        store,
+        inputs.iter().flat_map(|input| input.encoded_messages()),
+    )?;
+    let mut refs = refs.into_iter();
+    Ok(inputs
+        .iter()
+        .map(|input| refs.by_ref().take(input.values().len()).collect())
+        .collect())
 }
 pub fn record_response(
     store: &Store,
@@ -658,6 +652,43 @@ mod tests {
         assert_eq!(store.history(&s).unwrap().len(), 2);
     }
     #[test]
+    fn grouped_prepared_inputs_share_one_barrier_without_changing_reference_order() {
+        use crate::anchored_fs::DIRECTORY_SYNCS;
+        let (_root, store, _) = fixture();
+        store.directory_fd.create_dirs(Path::new("blobs")).unwrap();
+        let first = [
+            json!({"role":"system","content":"shared"}),
+            json!({"role":"user","content":"工具 🦀"}),
+        ];
+        let second = [
+            first[0].clone(),
+            json!({"role":"user","content":"phase changed"}),
+        ];
+        let first = crate::prepared_input::PreparedInput::new(&first).unwrap();
+        let second = crate::prepared_input::PreparedInput::new(&second).unwrap();
+        let empty = crate::prepared_input::PreparedInput::new(&[]).unwrap();
+        for _ in 0..2 {
+            DIRECTORY_SYNCS.with(|count| count.set(0));
+            let refs = save_prepared_inputs(&store, &[&first, &empty, &second]).unwrap();
+            assert_eq!(DIRECTORY_SYNCS.with(|count| count.get()), 1);
+            for (refs, input) in refs.iter().zip([&first, &empty, &second]) {
+                assert_eq!(
+                    refs,
+                    &input
+                        .encoded_messages()
+                        .map(|(_, id)| id.to_owned())
+                        .collect::<Vec<_>>()
+                );
+                let loaded = refs
+                    .iter()
+                    .map(|id| load_message(&store, id).unwrap())
+                    .collect::<Vec<_>>();
+                assert_eq!(loaded, input.values());
+            }
+        }
+    }
+
+    #[test]
     fn concurrent_trace_publication_keeps_complete_private_stable_content() {
         use std::{
             os::unix::fs::MetadataExt,
@@ -665,6 +696,7 @@ mod tests {
         };
         let (root, store, _) = fixture();
         let message = json!({"role":"user","content":"shared complete message".repeat(4096)});
+        store.directory_fd.create_dirs(Path::new("blobs")).unwrap();
         let workers: Vec<_> = (0..8).map(|_| Store::open(root.path()).unwrap()).collect();
         let barrier = Arc::new(Barrier::new(workers.len()));
         let workers: Vec<_> = workers

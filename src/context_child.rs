@@ -245,7 +245,8 @@ impl Engine {
             job.messages.as_slice()
         };
         let prepared = crate::prepared_input::PreparedInput::owned(actor.prepare(retained))?;
-        let original = if prepared.values() == retained {
+        let unchanged = prepared.values() == retained;
+        let original = if unchanged {
             None
         } else {
             Some(crate::prepared_input::PreparedInput::new(retained)?)
@@ -281,11 +282,19 @@ impl Engine {
             }
         }
         let (candidates, protected) = projected.ranges(&boundary);
-        let refs = crate::conversation_dump::save_prepared_messages(&self.store, &prepared)?;
-        let retained_refs = if prepared.values() == retained {
-            refs.clone()
+        let (refs, retained_refs) = if unchanged {
+            let refs = crate::conversation_dump::save_prepared_messages(&self.store, &prepared)?;
+            (refs.clone(), refs)
         } else {
-            crate::conversation_dump::save_prepared_messages(&self.store, original)?
+            let mut groups = crate::conversation_dump::save_prepared_inputs(
+                &self.store,
+                &[&prepared, original],
+            )?
+            .into_iter();
+            (
+                groups.next().context("Missing prepared child references")?,
+                groups.next().context("Missing retained child references")?,
+            )
         };
         let cutoff = self.store.db.query_row(
             "SELECT coalesce(max(id),0) FROM events WHERE session=?1",

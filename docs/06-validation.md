@@ -1,5 +1,13 @@
 # Validation
 
+## Post-review grouped publication durability
+
+**1072 ordinary tests pass**: 1060 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+Four new native regressions cover grouped exact references/order, mixed existing/new files, empty/error prefixes, leaf-only names, a real final fsync failure through an O_PATH directory, and an injected barrier failure through native registration. Failed confirmation produces no request event or HTTP call; a fresh retry safely verifies/publishes the conversation and keeps a separate response confirmation. Extended concurrent-publisher checks assert one directory barrier per group, including loser staging cleanup. Existing per-blob limits, corrupt/symlink refusal, real partial-write/process-death recovery, root/child plan identity and provider/CLI cases continue to pass.
+
+Each new file retains full data synchronization before atomic no-replace rename. Parent directory synchronization is shared only within one logical message-publication group. A partial set of complete unreferenced files can remain on failure; no group references escape as successful before the barrier. A touched prefix still attempts directory synchronization when an item fails. Request/response/checkpoint boundaries and native SQLite registration/authority remain distinct. Counters/injected failure compile only in tests; no background flush mode, schema migration, inference or external-service test is introduced. Work counts are not a whole-app speedup or power-loss simulation. R05 remains open for checkpoint message-reference storage. [Contract](35-conversation-dump.md#grouped-durability-confirmations).
+
 ## Post-review child planning-to-dispatch reuse
 
 **1068 ordinary tests pass**: 1056 unit, six source-boundary checks and six real-CLI integrations; nineteen opt-in cases remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
