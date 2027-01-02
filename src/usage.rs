@@ -740,6 +740,35 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+    /// Request-only enforcement reads ledger status, without materializing accounting reports.
+    /// The caller holds the immediate dispatch transaction, including the subsequent insert.
+    pub(crate) fn session_request_count(&self, s: &Session) -> Result<u64> {
+        let (count, bytes, largest, requests, invalid): (usize, usize, usize, u64, usize) =
+            self.db.query_row(
+                "SELECT count(*), coalesce(sum(octet_length(payload)+96),0),
+                 coalesce(max(octet_length(payload)),0),
+                 coalesce(sum(CASE WHEN json_valid(payload) THEN
+                   CASE WHEN json_type(payload,'$.status')='text'
+                     THEN json_extract(payload,'$.status') != 'not-sent' ELSE 0 END
+                   ELSE 0 END),0),
+                 coalesce(sum(CASE WHEN json_valid(payload) THEN
+                   CASE WHEN json_type(payload,'$.status')='text' THEN 0 ELSE 1 END
+                   ELSE 1 END),0)
+                 FROM model_calls WHERE session=?1",
+                [&s.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?;
+        if count > self.limits.history_events || largest > self.limits.blob_bytes {
+            bail!(
+                "Usage exceeds limits.history_events/blob_bytes; no partial totals were computed"
+            );
+        }
+        crate::resource_limits::Budget::new(self.limits.materialized_bytes).charge(bytes)?;
+        if invalid != 0 {
+            bail!("invalid persisted usage request status");
+        }
+        Ok(requests)
+    }
     pub fn usage_report(&self, s: &Session, scope: Scope) -> Result<Report> {
         let history = if matches!(scope, Scope::Visible) {
             Some(self.history(s)?)

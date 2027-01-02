@@ -188,10 +188,24 @@ impl Store {
         if !limits.enabled() {
             return Ok(());
         }
-        let usage = self
-            .usage_report(s, Scope::Session)
-            .map_err(|error| Blocked(format!("session accounting unavailable: {error:#}")))?;
-        let total = totals(&usage.calls);
+        let total = if limits.input_tokens.is_none()
+            && limits.output_tokens.is_none()
+            && limits.estimated_cost_usd.is_none()
+        {
+            Totals {
+                requests: self.session_request_count(s).map_err(|error| {
+                    Blocked(format!("session accounting unavailable: {error:#}"))
+                })?,
+                input: None,
+                output: None,
+                cost: None,
+            }
+        } else {
+            let usage = self
+                .usage_report(s, Scope::Session)
+                .map_err(|error| Blocked(format!("session accounting unavailable: {error:#}")))?;
+            totals(&usage.calls)
+        };
         if limits.requests.is_some_and(|limit| total.requests >= limit) {
             return Err(Blocked(format!(
                 "request limit reached ({} reserved/sent)",
@@ -315,6 +329,92 @@ mod tests {
         assert_eq!(used.output, Some(2));
         assert!((used.cost.unwrap() - 0.0000116).abs() < 1e-12);
     }
+    #[test]
+    fn request_count_matches_accounting_across_statuses_retries_and_branches() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let mut s = store.create("demo", "goal", "work").unwrap();
+        for status in [
+            "pending",
+            "failed-response",
+            "response-received",
+            "not-sent",
+            "future-status",
+        ] {
+            let mut call = pending(&s);
+            call.status = status.into();
+            store.begin_model_call(&s, &mut call).unwrap();
+            store.finish_model_call(&s, &call).unwrap();
+            store.finish_model_call(&s, &call).unwrap();
+            let expected = totals(&store.usage_report(&s, Scope::Session).unwrap().calls).requests;
+            assert_eq!(store.session_request_count(&s).unwrap(), expected);
+            let cutoff = store.history(&s).unwrap().last().unwrap().0;
+            store.fork(&mut s, cutoff, "work").unwrap();
+            for limit in [expected, expected + 1] {
+                let mut next = pending(&s);
+                let tx = rusqlite::Transaction::new_unchecked(
+                    &store.db,
+                    rusqlite::TransactionBehavior::Immediate,
+                )
+                .unwrap();
+                let result = store.reserve_model_budget(
+                    &s,
+                    &Config {
+                        session: Limits {
+                            requests: Some(limit),
+                            ..Default::default()
+                        },
+                    },
+                    &mut next,
+                    100,
+                    false,
+                );
+                assert_eq!(result.is_ok(), expected < limit);
+                tx.rollback().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn request_count_rejects_invalid_status_and_preserves_resource_limits() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let s = store.create("demo", "goal", "work").unwrap();
+        assert_eq!(store.session_request_count(&s).unwrap(), 0);
+        let mut call = pending(&s);
+        store.begin_model_call(&s, &mut call).unwrap();
+        let original = store.limits.clone();
+        store.limits.history_events = 0;
+        assert!(store.session_request_count(&s).is_err());
+        store.limits = original.clone();
+        store.limits.blob_bytes = 1;
+        assert!(store.session_request_count(&s).is_err());
+        store.limits = original.clone();
+        store.limits.materialized_bytes = 1;
+        assert!(store.session_request_count(&s).is_err());
+        store.limits = original;
+        for payload in ["{", "{}", "null", r#"{"status":null}"#, r#"{"status":3}"#] {
+            store
+                .db
+                .execute(
+                    "UPDATE model_calls SET payload=?1 WHERE id=?2",
+                    rusqlite::params![payload, call.id],
+                )
+                .unwrap();
+            assert!(store.session_request_count(&s).is_err(), "{payload}");
+        }
+        // Request-only policy deliberately needs no token/pricing payload.
+        store
+            .db
+            .execute(
+                "UPDATE model_calls SET payload=?1 WHERE id=?2",
+                rusqlite::params![r#"{"status":"pending"}"#, call.id],
+            )
+            .unwrap();
+        assert_eq!(store.session_request_count(&s).unwrap(), 1);
+        assert!(store.usage_report(&s, Scope::Session).is_err());
+    }
+
     #[test]
     fn reservations_use_maximum_rates_and_unknown_cost_currency_and_history_fail_closed() {
         let root = tempfile::tempdir().unwrap();

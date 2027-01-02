@@ -119,9 +119,14 @@ In a later storage-version change, reference message blobs from checkpoints and 
 
 ### R06 — Budget enforcement pays for a full accounting report
 
+**Request-only slice implemented:** reservation uses a session-indexed SQLite aggregate over ledger statuses, excluding exactly `not-sent`. It does not construct calls, grouped reports or Rust payload vectors. All branches/purposes and separate retry IDs count; repeated finishes update the same row. The existing immediate transaction still covers checking and insertion. Ledger count/blob/materialization policy bounds remain enforced, and malformed JSON or missing/non-text status fails closed. Request-only checks intentionally do not validate unrelated token/pricing fields; detailed inspection and richer limits still deserialize the complete records.
+
+This remains an O(N) status scan (SQLite parses the JSON), not a constant-time counter or a measured whole-app speedup. Token/cost budgets and explicit budget-status displays still use full accounting. **R06 remains open for richer-limit aggregation.** The measurements below describe the original full-report path.
+
+
 Sources: [reservation](../src/model_budget.rs#L166), [complete ledger read](../src/usage.rs#L707).
 
-When any session budget is enabled, dispatch reservation calls `usage_report`, deserializes every ledger payload and builds grouped reports/call vectors before checking limits. Even a request-count-only budget takes that path. The probe measured **2.03 ms / 20.28 ms / 105.41 ms** for 100 / 1,000 / 5,000 synthetic calls. Repeating an O(N) ledger reconstruction for every new call gives quadratic cumulative checking work. Its immediate transaction also holds the write lock while doing this work.
+At review time, when any session budget was enabled, dispatch reservation called `usage_report`, deserializes every ledger payload and builds grouped reports/call vectors before checking limits. Even a request-count-only budget takes that path. The probe measured **2.03 ms / 20.28 ms / 105.41 ms** for 100 / 1,000 / 5,000 synthetic calls. Repeating an O(N) ledger reconstruction for every new call gives quadratic cumulative checking work. Its immediate transaction also holds the write lock while doing this work.
 
 **Simplification:** start with a lightweight count query for request-only limits, using exactly the existing `not-sent`/failed/reserved semantics. For richer limits, use bounded aggregate reservation data or an idempotent materialized ledger projection updated in the same transaction. Keep full accounting as an explicit inspection query. Preserve unknown amounts, all-branch spending, failed dispatch reservations, captured pricing, concurrency exclusion and no double billing on repeated finish reports. No historical repricing and no “unknown = zero.”
 

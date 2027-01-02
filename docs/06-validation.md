@@ -1,4 +1,12 @@
+## Post-review request-only budget enforcement
+
+Request-count-only budgets now use a session-indexed SQL aggregate over ledger status instead of constructing the full accounting report. All branches and purposes count, retries retain separate dispatch IDs, `not-sent` is excluded, and repeated finishes do not add charges. Checking and insertion remain inside the existing immediate transaction. Ledger count/blob/materialization policy limits are retained; malformed JSON or missing/non-text status blocks dispatch. Only the status is interpreted on this path; unrelated token/pricing payload validation remains with full accounting.
+
+Two new regressions compare counts and allow/block decisions with the accounting oracle across statuses and branches, and cover empty/corrupt/limited ledgers. Existing failed-reservation and two-connection exclusion tests exercise the new path. This avoids report allocation but still scans/parses ledger JSON; no constant-time or whole-app speedup claim is made. R06 remains open for token/cost aggregation; explicit status displays retain full accounting. No schema migration, inference or merge is included.
+
 # Validation
+
+**Verification:** 1081 ordinary tests pass (1069 unit, six source-boundary checks, six real-CLI integrations); nineteen opt-in tests remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
 
 ## Post-review versioned checkpoint message storage
 
