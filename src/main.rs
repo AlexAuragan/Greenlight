@@ -1252,7 +1252,14 @@ async fn main() -> Result<()> {
                     store.child_conversation(&store.session(&session)?, &snapshot, selected)?
                 );
             } else {
-                print!("{}", snapshot.display(selected, job.is_some()));
+                print!(
+                    "{}",
+                    snapshot.display_with_limit(
+                        selected,
+                        job.is_some(),
+                        store.limits.materialized_bytes
+                    )?
+                );
             }
         }
         Commands::ChildWorkspacePrepare { session, child } => {

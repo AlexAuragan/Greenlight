@@ -28,7 +28,17 @@ impl std::fmt::Display for ReviewerState {
 
 impl crate::application::ReviewerInspection {
     pub fn display(&self, selected: usize, report: bool) -> String {
-        let mut out = format!(
+        self.display_with_limit(selected, report, self.materialized_limit)
+            .unwrap_or_else(|error| format!("Reviewer evidence unavailable: {error:#}"))
+    }
+    pub fn display_with_limit(
+        &self,
+        selected: usize,
+        report: bool,
+        limit: usize,
+    ) -> anyhow::Result<String> {
+        let mut out = crate::resource_limits::Text::new(limit);
+        out.push_fmt(format_args!(
             "Reviewers · {}\n{}\nReports are model-authored advice, not verification.\n\n",
             self.checkpoint.step,
             if self.current {
@@ -36,7 +46,7 @@ impl crate::application::ReviewerInspection {
             } else {
                 "Retained group · read-only; reviewer retry unavailable"
             }
-        );
+        ));
         if report {
             if let Some(job) = self.jobs().get(selected) {
                 use crate::application::CommandObservation;
@@ -51,16 +61,16 @@ impl crate::application::ReviewerInspection {
                     });
                 }
                 if let Some(command) = &job.details.declared_command {
-                    out.push_str(&format!("Declared command: {command}\n\n"));
+                    out.push_fmt(format_args!("Declared command: {command}\n\n"));
                 }
                 if let Some(members) = &job.details.review {
-                    out.push_str(&format!(
+                    out.push_fmt(format_args!(
                         "Review group: {} of {} reports saved\n",
                         members.iter().filter(|member| member.report_saved).count(),
                         members.len()
                     ));
                     for member in members {
-                        out.push_str(&format!(
+                        out.push_fmt(format_args!(
                             "  {} · {} · model {}\n",
                             member.id,
                             if member.report_saved {
@@ -79,24 +89,24 @@ impl crate::application::ReviewerInspection {
                 }
                 if let Some(command) = &job.details.command {
                     match command {
-                        CommandObservation::Returned {exit_code, output} => out.push_str(&format!("Confirmed command exit: {exit_code}\n{output}\n\n")),
+                        CommandObservation::Returned {exit_code, output} => out.push_fmt(format_args!("Confirmed command exit: {exit_code}\n{output}\n\n")),
                         CommandObservation::Uncertain => out.push_str("Command outcome uncertain. Replay is refused; inspect recorded evidence and sandbox recovery, then start a fresh attempt after resolving uncertainty.\n\n"),
                     }
                 }
                 if let Some(definition) = &job.details.definition {
-                    out.push_str(&format!(
+                    out.push_fmt(format_args!(
                         "Nested definition: {} / {} · local output {}\n\n",
                         definition.workflow, definition.step, definition.output
                     ));
                 }
                 if let Some(source) = &job.details.source {
-                    out.push_str(&format!(
+                    out.push_fmt(format_args!(
                         "Definition: {} · step {} · {} → {}\n\n",
                         source.workflow, source.step, source.output, job.output
                     ));
                 }
                 if let Some((completed, total)) = job.details.progress {
-                    out.push_str(&format!(
+                    out.push_fmt(format_args!(
                         "Child progress: {completed} of {total} steps completed\n\n"
                     ));
                 }
@@ -111,13 +121,13 @@ impl crate::application::ReviewerInspection {
                     } else {
                         "[r] Reply to this child · literal text, not tool permission."
                     };
-                    out.push_str(&format!(
+                    out.push_fmt(format_args!(
                         "{} · {}\n\n{}\n\nQuestion ID: {}\n{action}\n",
                         job.id, self.states[selected], question.text, question.id
                     ));
-                    return out;
+                    return out.finish();
                 }
-                out.push_str(&format!(
+                out.push_fmt(format_args!(
                     "{} · {}\nModel: {}\nOutput: {}\n\n{}",
                     job.id,
                     self.states[selected],
@@ -131,34 +141,51 @@ impl crate::application::ReviewerInspection {
             }
         } else {
             for (i, job) in self.jobs().iter().enumerate() {
-                out.push_str(&format!(
-                    "{} {} · {}\n    {} · {}{}\n",
+                out.push_fmt(format_args!(
+                    "{} {} · {}\n    {} · {}",
                     if selected == i { "›" } else { " " },
                     job.id,
                     self.states[i],
                     job.model,
                     job.output,
-                    job.agent
-                        .as_ref()
-                        .and_then(|state| state.stage.as_ref())
-                        .map(|source| format!(" · step {}", source))
-                        .unwrap_or_default()
                 ));
+                if let Some(stage) = job.agent.as_ref().and_then(|state| state.stage.as_ref()) {
+                    out.push_fmt(format_args!(" · step {stage}"));
+                }
+                out.push_str("\n");
                 if let Some(error) = &self.errors[i] {
-                    out.push_str(&format!(
+                    out.push_fmt(format_args!(
                         "    {}\n",
-                        error.chars().take(240).collect::<String>()
+                        &error[..error
+                            .char_indices()
+                            .nth(240)
+                            .map_or(error.len(), |(offset, _)| offset)]
                     ));
                 }
             }
             out.push_str("\nArrows select · Enter reads a retained report · Refresh updates this snapshot.\nRetry selected runs one unfinished reviewer; earlier reports remain saved.\nStop active execution before retrying. No report is applied as code.\n");
         }
-        out
+        out.finish()
     }
 }
 
 impl crate::parallel_review::Snapshot {
+    pub fn display_with_limit(
+        &self,
+        selected: usize,
+        report: bool,
+        limit: usize,
+    ) -> anyhow::Result<String> {
+        crate::application::reviewer_inspection(self, limit)?
+            .display_with_limit(selected, report, limit)
+    }
+    #[cfg(test)]
     pub fn display(&self, selected: usize, report: bool) -> String {
-        crate::application::reviewer_inspection(self).display(selected, report)
+        self.display_with_limit(
+            selected,
+            report,
+            crate::resource_limits::Limits::default().materialized_bytes,
+        )
+        .unwrap()
     }
 }

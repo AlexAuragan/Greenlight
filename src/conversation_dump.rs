@@ -396,10 +396,10 @@ impl Dump {
     }
     fn render(&self, preview: bool) -> Result<String> {
         let mut out = crate::resource_limits::Text::new(self.output_limit);
-        out.push_str(&format!("# Conversation dump\n\nSession: {}\nWorkflow: {}\nGoal: {}\nScope: {}\nCaptured: {}\n\n",self.session.id,self.session.workflow,self.session.goal,self.scope,self.captured_at));
+        out.push_fmt(format_args!("# Conversation dump\n\nSession: {}\nWorkflow: {}\nGoal: {}\nScope: {}\nCaptured: {}\n\n",self.session.id,self.session.workflow,self.session.goal,self.scope,self.captured_at));
         out.push_str("## Diagnostics and limitations\n\n");
         for d in &self.diagnostics {
-            out.push_str(&format!("- {d}\n"));
+            out.push_fmt(format_args!("- {d}\n"));
         }
         if let Some(live) = &self.live_preview {
             out.push_str("\n## Ephemeral live preview (not validated or executed evidence)\n\n");
@@ -407,7 +407,7 @@ impl Dump {
         }
         out.push_str("\n## Recorded events (chronological)\n\n");
         for e in &self.events {
-            out.push_str(&format!(
+            out.push_fmt(format_args!(
                 "### #{} · {} · {}\n\n{} · branch {}\n\n",
                 e.id, e.step, e.kind, e.timestamp, e.branch
             ));
@@ -427,12 +427,9 @@ impl Dump {
         }
         out.push_str("## Exact message dictionary\n\nmodel.request lists message hashes in exact prepared order. Reused messages are stored once. model.response references visible returned text. Provider-added chat template/hidden reasoning is unavailable.\n\n");
         for (id, message) in &self.messages {
-            out.push_str(&format!("### Message {id}\n\n"));
-            body(
-                &mut out,
-                &serde_json::to_string_pretty(message).unwrap_or_default(),
-                preview,
-            );
+            out.push_fmt(format_args!("### Message {id}\n\n"));
+            let pretty = crate::resource_limits::json_pretty_bytes(message, out.remaining())?;
+            body(&mut out, std::str::from_utf8(&pretty)?, preview);
         }
         out.finish()
     }
@@ -470,27 +467,30 @@ fn body(out: &mut crate::resource_limits::Text, text: &str, preview: bool) {
         return;
     }
     if long {
-        let fence = "`".repeat(
-            excerpt
-                .split(|c| c != '`')
-                .map(str::len)
-                .max()
-                .unwrap_or(0)
-                .max(2)
-                + 1,
-        );
-        out.push_str(&format!("{fence}\n{excerpt}\n{fence}\n"));
-        out.push_str("\n\n<details><summary>Full recorded body</summary>\n\n");
-    }
-    let fence = "`".repeat(
-        text.split(|c| c != '`')
+        let fence = excerpt
+            .split(|c| c != '`')
             .map(str::len)
             .max()
             .unwrap_or(0)
             .max(2)
-            + 1,
-    );
-    out.push_str(&format!("{fence}\n{text}\n{fence}\n\n"));
+            + 1;
+        out.push_repeat("`", fence);
+        out.push_fmt(format_args!("\n{excerpt}\n"));
+        out.push_repeat("`", fence);
+        out.push_str("\n");
+        out.push_str("\n\n<details><summary>Full recorded body</summary>\n\n");
+    }
+    let fence = text
+        .split(|c| c != '`')
+        .map(str::len)
+        .max()
+        .unwrap_or(0)
+        .max(2)
+        + 1;
+    out.push_repeat("`", fence);
+    out.push_fmt(format_args!("\n{text}\n"));
+    out.push_repeat("`", fence);
+    out.push_str("\n\n");
     if long {
         out.push_str("</details>\n\n");
     }

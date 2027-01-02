@@ -73,6 +73,12 @@ impl Budget {
 
 /// Serialization refuses excess output before extending the allocation.
 pub fn json_bytes(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
+    bounded_json(value, limit, false)
+}
+pub fn json_pretty_bytes(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
+    bounded_json(value, limit, true)
+}
+fn bounded_json(value: &impl Serialize, limit: usize, pretty: bool) -> Result<Vec<u8>> {
     struct Writer {
         bytes: Vec<u8>,
         limit: usize,
@@ -95,7 +101,11 @@ pub fn json_bytes(value: &impl Serialize, limit: usize) -> Result<Vec<u8>> {
         bytes: Vec::new(),
         limit,
     };
-    serde_json::to_writer(&mut writer, value)?;
+    if pretty {
+        serde_json::to_writer_pretty(&mut writer, value)?;
+    } else {
+        serde_json::to_writer(&mut writer, value)?;
+    }
     Ok(writer.bytes)
 }
 
@@ -119,10 +129,99 @@ impl Text {
             self.bytes.push_str(text);
         }
     }
+    pub fn remaining(&self) -> usize {
+        if self.exceeded {
+            0
+        } else {
+            self.limit - self.bytes.len()
+        }
+    }
+    pub fn push_repeat(&mut self, text: &str, count: usize) {
+        if self.exceeded || text.is_empty() {
+            return;
+        }
+        if text
+            .len()
+            .checked_mul(count)
+            .is_none_or(|bytes| bytes > self.remaining())
+        {
+            self.exceeded = true;
+            return;
+        }
+        for _ in 0..count {
+            self.bytes.push_str(text);
+        }
+    }
+    /// Stream formatting through the same bound, without a temporary formatted String.
+    pub fn push_fmt(&mut self, args: std::fmt::Arguments<'_>) {
+        if !self.exceeded && std::fmt::write(self, args).is_err() {
+            self.exceeded = true;
+        }
+    }
     pub fn finish(self) -> Result<String> {
         if self.exceeded {
-            bail!("Conversation rendering exceeds limits.export_bytes; no partial full export was produced. Increase the limit and restart.");
+            bail!("Evidence rendering exceeds its configured byte budget; no partial full export or evidence output was produced. Increase limits.materialized_bytes/export_bytes and restart.");
         }
         Ok(self.bytes)
+    }
+}
+
+impl std::fmt::Write for Text {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        self.push_str(text);
+        if self.exceeded {
+            Err(std::fmt::Error)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn formatted_text_checks_utf8_bytes_and_never_returns_a_partial_result() {
+        let text = "é🚦";
+        let mut out = Text::new(text.len());
+        out.push_fmt(format_args!("{text}"));
+        assert_eq!(out.finish().unwrap(), text);
+        let mut out = Text::new(text.len() - 1);
+        out.push_fmt(format_args!("{text}"));
+        assert!(out.bytes.is_empty());
+        assert!(out.finish().is_err());
+    }
+    #[test]
+    fn pretty_json_and_fences_are_bounded_before_extension() {
+        let value = serde_json::json!({"literal": "é🚦\n\"".repeat(1024)});
+        let expected = serde_json::to_vec_pretty(&value).unwrap();
+        assert_eq!(json_pretty_bytes(&value, expected.len()).unwrap(), expected);
+        assert!(json_pretty_bytes(&value, expected.len() - 1).is_err());
+        assert!(json_pretty_bytes(&value, 1).is_err());
+        let mut out = Text::new(4);
+        out.push_repeat("é", 2);
+        assert_eq!(out.finish().unwrap(), "éé");
+        let mut out = Text::new(4);
+        out.push_repeat("", usize::MAX);
+        out.push_repeat("`", usize::MAX);
+        assert!(out.bytes.is_empty());
+        assert!(out.finish().is_err());
+    }
+    #[test]
+    fn formatting_stops_before_later_arguments_after_exceeding_limit() {
+        struct MustNotRender;
+        impl std::fmt::Display for MustNotRender {
+            fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                panic!("formatting should already have stopped")
+            }
+        }
+        let mut out = Text::new(1);
+        out.push_fmt(format_args!(
+            "{}{}",
+            "large borrowed evidence", MustNotRender
+        ));
+        out.push_fmt(format_args!("{}", MustNotRender));
+        assert!(out.bytes.is_empty());
+        assert!(out.finish().is_err());
     }
 }

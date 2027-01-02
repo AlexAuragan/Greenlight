@@ -1,3 +1,13 @@
+## Post-review inspector allocation order and bounded rendering
+
+**Verification:** 1089 ordinary tests pass (1077 unit, six source-boundary checks, six real-CLI integrations); nineteen opt-in tests remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass. No inference or merge is included.
+
+Reviewer inspections now preflight borrowed projected fields and container slots before any output clone or vector allocation. Accounting follows the neutral response shape rather than CLI/TUI diagnostic text. Returned snapshots carry their rendering bound, and the shared formatter streams into bounded text without constructing full evidence strings first. Oversized evidence is explicitly unavailable; native records, questions and action identities are unchanged.
+
+The adjacent audit replaces late text checks in branch comparisons and removes full formatting/pretty-JSON/fence temporaries from dump rendering. Pretty JSON is bounded before extension; an excerpted dump preview can now refuse a message that cannot fit the remaining rendering allowance. Existing native snapshot limits remain independent. This is not a peak-RSS measurement or a claim that every application allocation is bounded.
+
+Five new regressions cover nineteen oversized field variants before projection, exact retained facts, excluded execution-only data, container overhead, UTF-8 boundaries, aborted formatting, pretty JSON and fence overflow. Existing native/fake UI, archived inspector, conversation export and branch cases retain integration coverage. [Review scope](78-architecture-and-mission-review.md#r07--a-materialization-check-should-precede-materialization).
+
 ## Post-review budget enforcement without full reports
 
 Request-count-only budgets now use a session-indexed SQL aggregate over ledger status instead of constructing the full accounting report. All branches and purposes count, retries retain separate dispatch IDs, `not-sent` is excluded, and repeated finishes do not add charges. Checking and insertion remain inside the existing immediate transaction. Ledger count/blob/materialization policy limits are retained; malformed JSON or missing/non-text status blocks dispatch. Only the status is interpreted on this path; unrelated token/pricing payload validation remains with full accounting.

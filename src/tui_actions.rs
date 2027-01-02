@@ -335,10 +335,11 @@ pub fn compare_branches(
     b.active_branch = right.into();
     let ah = store.history(&a)?;
     let bh = store.history(&b)?;
-    let mut report=format!("Recorded branch comparison\nLeft: {left} · through event #{}\nRight: {right} · through event #{}\nHashes describe captured files, not current disk contents or restorable bodies.\n",ah.last().map(|e|e.0).unwrap_or(0),bh.last().map(|e|e.0).unwrap_or(0));
+    let mut report = crate::resource_limits::Text::new(store.limits.materialized_bytes);
+    report.push_fmt(format_args!("Recorded branch comparison\nLeft: {left} · through event #{}\nRight: {right} · through event #{}\nHashes describe captured files, not current disk contents or restorable bodies.\n",ah.last().map(|e|e.0).unwrap_or(0),bh.last().map(|e|e.0).unwrap_or(0)));
     for (label, id) in [("Left", left), ("Right", right)] {
         let branch = branches.iter().find(|b| b.id == id).unwrap();
-        report.push_str(&format!(
+        report.push_fmt(format_args!(
             "{label} parent: {} · fork checkpoint: {:?}\n",
             branch.parent.as_deref().unwrap_or("root"),
             branch.fork_event
@@ -346,16 +347,15 @@ pub fn compare_branches(
     }
     match (crate::workspace::latest(&ah)?,crate::workspace::latest(&bh)?) {
         (Some((aid,_,a)),Some((bid,_,b)))=> {
-            report.push_str(&format!("Workspace scans: #{aid} → #{bid}\n"));
+            report.push_fmt(format_args!("Workspace scans: #{aid} → #{bid}\n"));
             let differences=crate::workspace::differences(&a,&b);
             if differences.is_empty() {report.push_str("No hash differences within captured coverage.\n");}
-            for change in differences {report.push_str(&format!("{} · {}\n",change.change,change.path.escape_debug()));}
-            report.push_str(&format!("Omitted paths: left {} · right {}. Exclusions are outside this comparison.\n",a.skipped.len(),b.skipped.len()));
+            for change in differences {report.push_fmt(format_args!("{} · {}\n",change.change,change.path.escape_debug()));}
+            report.push_fmt(format_args!("Omitted paths: left {} · right {}. Exclusions are outside this comparison.\n",a.skipped.len(),b.skipped.len()));
         }
         _=>report.push_str("Comparison unavailable: at least one branch has no visible workspace scan. This does not establish equality.\n"),
     }
-    crate::resource_limits::Budget::new(store.limits.materialized_bytes).charge(report.len())?;
-    Ok(report)
+    report.finish()
 }
 
 pub fn candidates_for_session(

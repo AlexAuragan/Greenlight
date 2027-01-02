@@ -68,6 +68,7 @@ fn fixture() -> (FakeApplication, Session, ChildTarget) {
         queued_guidance: 1,
     };
     let inspector = ReviewerInspection {
+        materialized_limit: crate::resource_limits::Limits::default().materialized_bytes,
         checkpoint: ReviewerIdentity {
             id: "checkpoint".into(),
             session: session.id.clone(),

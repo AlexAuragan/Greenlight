@@ -96,7 +96,8 @@ impl LiveApplication<'_> {
         if branches.len() > self.store.limits.history_events {
             bail!("Branch count exceeds configured history limit");
         }
-        let mut report = String::from("Compare recorded branches against the selected branch. No files or session state are changed.\n\n");
+        let mut report = crate::resource_limits::Text::new(self.store.limits.materialized_bytes);
+        report.push_str("Compare recorded branches against the selected branch. No files or session state are changed.\n\n");
         for branch in branches
             .iter()
             .filter(|branch| branch.id != session.active_branch)
@@ -107,14 +108,12 @@ impl LiveApplication<'_> {
                 &session.active_branch,
                 &branch.id,
             )?);
-            report.push('\n');
-            crate::resource_limits::Budget::new(self.store.limits.materialized_bytes)
-                .charge(report.len())?;
+            report.push_str("\n");
         }
         if branches.len() < 2 {
             report.push_str("No other branches recorded for this session.");
         }
-        Ok(report)
+        report.finish()
     }
     pub(super) fn inbox_child(
         &self,

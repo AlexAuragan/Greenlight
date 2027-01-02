@@ -161,6 +161,7 @@ mod tests {
             status: "blocked".into(),
         };
         let inspector = ReviewerInspection {
+            materialized_limit: crate::resource_limits::Limits::default().materialized_bytes,
             checkpoint: ReviewerIdentity {
                 id: "checkpoint".into(),
                 session: session.id.clone(),
