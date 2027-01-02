@@ -48,6 +48,9 @@ The scope is one Greenlight session across **all providers, branches and purpose
 
 Before publishing each dispatch, the central dispatcher checks the ledger and persists a reservation in the same SQLite immediate transaction as its request record. Independent connections cannot both consume the last request allowance. Denied dispatches append a `budget.blocked` diagnostic but create no model-call/usage charge and send no model completion request. Pricing metadata lookup may occur before the guard.
 
+Request-count-only enforcement aggregates ledger statuses directly in SQLite. Token/cost enforcement and the compact budget-status display read one validated ledger record at a time, in accounting order, through the same budget rules. They do not build the full per-model/per-attempt usage report or retain every call. Detailed usage inspection still does. Existing ledger resource-policy limits remain enforced before payload parsing; malformed richer-budget records fail closed. These paths still scan session history; no persisted/cached balance, migration or historical repricing is introduced.
+
+
 Reservations use:
 
 - Estimated serialized-message input tokens, using the existing tokenizer fallback.

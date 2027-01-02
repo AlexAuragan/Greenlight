@@ -769,6 +769,40 @@ impl Store {
         }
         Ok(requests)
     }
+    /// One validated ledger record at a time, in the same order as full accounting.
+    /// No report groups or retained call vector are needed for enforcement/status.
+    pub(crate) fn session_model_budget_totals(
+        &self,
+        s: &Session,
+    ) -> Result<crate::model_budget::Totals> {
+        self.check_session_usage_limits(s)?;
+        let mut query = self
+            .db
+            .prepare("SELECT payload FROM model_calls WHERE session=?1 ORDER BY created_event")?;
+        let mut rows = query.query([&s.id])?;
+        let mut total = crate::model_budget::Totals::empty();
+        while let Some(row) = rows.next()? {
+            let payload = row.get_ref(0)?.as_str()?;
+            let call: Call =
+                serde_json::from_str(payload).context("invalid persisted usage record")?;
+            total.add(&call);
+        }
+        Ok(total)
+    }
+
+    /// Shared policy preflight before any full ledger payload is materialized.
+    pub(crate) fn check_session_usage_limits(&self, s: &Session) -> Result<()> {
+        let (count, bytes, largest): (usize, usize, usize) = self.db.query_row(
+            "SELECT count(*),coalesce(sum(octet_length(payload)+96),0),coalesce(max(octet_length(payload)),0) FROM model_calls WHERE session=?1", [&s.id],
+            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+        if count > self.limits.history_events || largest > self.limits.blob_bytes {
+            bail!(
+                "Usage exceeds limits.history_events/blob_bytes; no partial totals were computed"
+            );
+        }
+        crate::resource_limits::Budget::new(self.limits.materialized_bytes).charge(bytes)?;
+        Ok(())
+    }
     pub fn usage_report(&self, s: &Session, scope: Scope) -> Result<Report> {
         let history = if matches!(scope, Scope::Visible) {
             Some(self.history(s)?)
@@ -785,15 +819,7 @@ impl Store {
     ) -> Result<Report> {
         let visible = matches!(scope, Scope::Visible)
             .then(|| history.iter().map(|event| event.0).collect::<BTreeSet<_>>());
-        let (count, bytes, largest): (usize, usize, usize) = self.db.query_row(
-            "SELECT count(*),coalesce(sum(octet_length(payload)+96),0),coalesce(max(octet_length(payload)),0) FROM model_calls WHERE session=?1", [&s.id],
-            |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-        if count > self.limits.history_events || largest > self.limits.blob_bytes {
-            bail!(
-                "Usage exceeds limits.history_events/blob_bytes; no partial totals were computed"
-            );
-        }
-        crate::resource_limits::Budget::new(self.limits.materialized_bytes).charge(bytes)?;
+        self.check_session_usage_limits(s)?;
         let mut query=self.db.prepare("SELECT branch,created_event,payload FROM model_calls WHERE session=?1 ORDER BY created_event")?;
         let rows = query.query_map([&s.id], |r| {
             Ok((

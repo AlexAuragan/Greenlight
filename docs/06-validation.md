@@ -1,12 +1,15 @@
-## Post-review request-only budget enforcement
+# Validation
+
+## Post-review budget enforcement without full reports
 
 Request-count-only budgets now use a session-indexed SQL aggregate over ledger status instead of constructing the full accounting report. All branches and purposes count, retries retain separate dispatch IDs, `not-sent` is excluded, and repeated finishes do not add charges. Checking and insertion remain inside the existing immediate transaction. Ledger count/blob/materialization policy limits are retained; malformed JSON or missing/non-text status blocks dispatch. Only the status is interpreted on this path; unrelated token/pricing payload validation remains with full accounting.
 
-Two new regressions compare counts and allow/block decisions with the accounting oracle across statuses and branches, and cover empty/corrupt/limited ledgers. Existing failed-reservation and two-connection exclusion tests exercise the new path. This avoids report allocation but still scans/parses ledger JSON; no constant-time or whole-app speedup claim is made. R06 remains open for token/cost aggregation; explicit status displays retain full accounting. No schema migration, inference or merge is included.
+Token/cost enforcement and compact budget status now stream validated calls in accounting order through one budget accumulator. The usage module owns SQL and bounded record reading; the budget module owns reservation, unknown-value, overflow and pricing policy. Shared preflight preserves event/blob/materialization policy bounds before parsing. No per-model/per-attempt grouping, retained call vector, extra owned payload string or derived balance table is needed. Detailed usage inspection remains unchanged.
 
-# Validation
+Five regressions cover request-count/report parity, all-branch/status/retry behavior, exact token/cost decision boundaries, unknown/foreign-currency/priority/model-mismatch history, repeated finishes, integer/floating overflow, corrupt/limited ledgers, and independent-connection contention on each limit. The three new streaming cases extend the two prior request-only cases. Full ledger validation remains active for richer budgets, including excluded `not-sent` rows. The targeted R06 full-report construction issue is fixed. O(N) scans and richer-record deserialization remain an explicit cost, with no constant-time, peak-RSS or whole-app speedup claim. No migration, balance cache, inference or merge is included.
 
-**Verification:** 1081 ordinary tests pass (1069 unit, six source-boundary checks, six real-CLI integrations); nineteen opt-in tests remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
+
+**Verification:** 1084 ordinary tests pass (1072 unit, six source-boundary checks, six real-CLI integrations); nineteen opt-in tests remain ignored. Strict all-target Clippy, formatting and actual Rust 1.89.0 all-target compilation pass.
 
 ## Post-review versioned checkpoint message storage
 

@@ -1,7 +1,7 @@
 //! Session-wide dispatch guards. Estimates/reservations are not provider billing caps.
 use crate::{
     store::{Session, Store},
-    usage::{Call, Scope},
+    usage::Call,
 };
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
@@ -55,22 +55,28 @@ impl std::fmt::Display for Blocked {
     }
 }
 impl std::error::Error for Blocked {}
-#[derive(Debug)]
-struct Totals {
+#[derive(Debug, PartialEq)]
+pub(crate) struct Totals {
     requests: u64,
     input: Option<u64>,
     output: Option<u64>,
     cost: Option<f64>,
 }
-fn totals(calls: &[Call]) -> Totals {
-    let mut total = Totals {
-        requests: 0,
-        input: Some(0),
-        output: Some(0),
-        cost: Some(0.0),
-    };
-    for call in calls.iter().filter(|c| c.status != "not-sent") {
-        total.requests = total.requests.saturating_add(1);
+impl Totals {
+    pub(crate) fn empty() -> Self {
+        Self {
+            requests: 0,
+            input: Some(0),
+            output: Some(0),
+            cost: Some(0.0),
+        }
+    }
+
+    pub(crate) fn add(&mut self, call: &Call) {
+        if call.status == "not-sent" {
+            return;
+        }
+        self.requests = self.requests.saturating_add(1);
         let reserve = call.reservation.as_ref();
         let complete = call.status == "response-received";
         let input = if complete {
@@ -112,12 +118,19 @@ fn totals(calls: &[Call]) -> Totals {
                 (_, reserved) => reserved,
             }
         };
-        total.input = total.input.zip(input).and_then(|(a, b)| a.checked_add(b));
-        total.output = total.output.zip(output).and_then(|(a, b)| a.checked_add(b));
-        total.cost = total.cost.zip(cost).and_then(|(a, b)| {
+        self.input = self.input.zip(input).and_then(|(a, b)| a.checked_add(b));
+        self.output = self.output.zip(output).and_then(|(a, b)| a.checked_add(b));
+        self.cost = self.cost.zip(cost).and_then(|(a, b)| {
             let sum = a + b;
             sum.is_finite().then_some(sum)
         });
+    }
+}
+#[cfg(test)]
+fn totals(calls: &[Call]) -> Totals {
+    let mut total = Totals::empty();
+    for call in calls {
+        total.add(call);
     }
     total
 }
@@ -201,10 +214,8 @@ impl Store {
                 cost: None,
             }
         } else {
-            let usage = self
-                .usage_report(s, Scope::Session)
-                .map_err(|error| Blocked(format!("session accounting unavailable: {error:#}")))?;
-            totals(&usage.calls)
+            self.session_model_budget_totals(s)
+                .map_err(|error| Blocked(format!("session accounting unavailable: {error:#}")))?
         };
         if limits.requests.is_some_and(|limit| total.requests >= limit) {
             return Err(Blocked(format!(
@@ -246,8 +257,7 @@ impl Store {
         if !config.session.enabled() {
             return Ok("Session model budgets: disabled".into());
         }
-        let usage = self.usage_report(s, Scope::Session)?;
-        let total = totals(&usage.calls);
+        let total = self.session_model_budget_totals(s)?;
         Ok(format!("Session model budgets · all branches/purposes\nLimits: requests {} · input {} · output {} · estimated USD {}\nReserved/accounted: {} requests · input {} · output {} · estimated USD {}\nPending/failed requests retain reservations. Unknown history is not zero. Limits are a policy snapshot; restart active workers after changing configuration. Tokenization/pricing are estimates, not provider billing guarantees. Cached input is part of input, not added again.",config.session.requests.map(|v|v.to_string()).unwrap_or_else(||"disabled".into()),config.session.input_tokens.map(|v|v.to_string()).unwrap_or_else(||"disabled".into()),config.session.output_tokens.map(|v|v.to_string()).unwrap_or_else(||"disabled".into()),config.session.estimated_cost_usd.map(|v|format!("{v:.8}")).unwrap_or_else(||"disabled".into()),total.requests,total.input.map(|n|n.to_string()).unwrap_or_else(||"unknown".into()),total.output.map(|n|n.to_string()).unwrap_or_else(||"unknown".into()),total.cost.map(|n|format!("{n:.8}")).unwrap_or_else(||"unknown".into())))
     }
 }
@@ -255,7 +265,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usage::ModelMetadata;
+    use crate::usage::{ModelMetadata, Scope};
     use serde_json::json;
     fn metadata() -> ModelMetadata {
         serde_json::from_value(json!({"pricing":{
@@ -413,6 +423,294 @@ mod tests {
             .unwrap();
         assert_eq!(store.session_request_count(&s).unwrap(), 1);
         assert!(store.usage_report(&s, Scope::Session).is_err());
+    }
+
+    #[test]
+    fn streamed_totals_match_full_accounting_and_exact_budget_boundaries() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).unwrap();
+        let mut s = store.create("demo", "goal", "work").unwrap();
+        assert_eq!(
+            store.session_model_budget_totals(&s).unwrap(),
+            Totals::empty()
+        );
+        for (status, input, output, cost) in [
+            ("failed-response", 20, 4, 0.5),
+            ("response-received", 11, 7, 0.125),
+            ("not-sent", u64::MAX, u64::MAX, f64::MAX),
+        ] {
+            let mut call = pending(&s);
+            call.status = status.into();
+            call.counts.input.value = Some(input);
+            call.counts.output.value = Some(output);
+            call.estimated_cost = Some(cost);
+            call.reservation = Some(Reservation {
+                input_tokens: 10,
+                output_tokens: 100,
+                estimated_cost_usd: Some(0.25),
+            });
+            store.begin_model_call(&s, &mut call).unwrap();
+            store.finish_model_call(&s, &call).unwrap();
+            store.finish_model_call(&s, &call).unwrap();
+            let cutoff = store.history(&s).unwrap().last().unwrap().0;
+            store.fork(&mut s, cutoff, "work").unwrap();
+        }
+        // Unrelated sessions must never contribute to this budget.
+        let other = store.create("demo", "other", "work").unwrap();
+        store
+            .begin_model_call(&other, &mut pending(&other))
+            .unwrap();
+        let expected = Totals {
+            requests: 2,
+            input: Some(31),
+            output: Some(107),
+            cost: Some(0.625),
+        };
+        assert_eq!(store.session_model_budget_totals(&s).unwrap(), expected);
+        assert_eq!(
+            totals(&store.usage_report(&s, Scope::Session).unwrap().calls),
+            expected
+        );
+        let next = pending(&s);
+        let input = next.counts.input.value.unwrap();
+        let cost = reserve_cost(&next, input, 100, false).unwrap();
+        for (limits, allowed) in [
+            (
+                Limits {
+                    input_tokens: Some(31 + input),
+                    ..Default::default()
+                },
+                true,
+            ),
+            (
+                Limits {
+                    input_tokens: Some(30 + input),
+                    ..Default::default()
+                },
+                false,
+            ),
+            (
+                Limits {
+                    output_tokens: Some(207),
+                    ..Default::default()
+                },
+                true,
+            ),
+            (
+                Limits {
+                    output_tokens: Some(206),
+                    ..Default::default()
+                },
+                false,
+            ),
+            (
+                Limits {
+                    estimated_cost_usd: Some(0.625 + cost),
+                    ..Default::default()
+                },
+                true,
+            ),
+            (
+                Limits {
+                    estimated_cost_usd: Some(0.625),
+                    ..Default::default()
+                },
+                false,
+            ),
+            (
+                Limits {
+                    requests: Some(2),
+                    input_tokens: Some(31 + input),
+                    ..Default::default()
+                },
+                false,
+            ),
+        ] {
+            let tx = rusqlite::Transaction::new_unchecked(
+                &store.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )
+            .unwrap();
+            let result = store.reserve_model_budget(
+                &s,
+                &Config { session: limits },
+                &mut next.clone(),
+                100,
+                false,
+            );
+            assert_eq!(result.is_ok(), allowed, "{result:?}");
+            tx.rollback().unwrap();
+        }
+        let status = store
+            .model_budget_status(
+                &s,
+                &Config {
+                    session: Limits {
+                        input_tokens: Some(1000),
+                        ..Default::default()
+                    },
+                },
+            )
+            .unwrap();
+        assert!(status.contains("2 requests · input 31 · output 107 · estimated USD 0.62500000"));
+    }
+
+    #[test]
+    fn streamed_totals_keep_unknown_overflow_and_invalid_history_failures() {
+        let root = tempfile::tempdir().unwrap();
+        let mut store = Store::open(root.path()).unwrap();
+        let s = store.create("demo", "goal", "work").unwrap();
+        let mut call = pending(&s);
+        call.status = "response-received".into();
+        call.counts.input.value = Some(10);
+        call.counts.output.value = Some(2);
+        call.estimated_cost = Some(0.5);
+        store.begin_model_call(&s, &mut call).unwrap();
+        for case in 0..6 {
+            let mut changed = call.clone();
+            match case {
+                0 => changed.counts.input.value = None,
+                1 => changed.counts.output.value = None,
+                2 => changed.metadata.pricing.as_mut().unwrap().currency = "EUR".into(),
+                3 => changed.response_model = Some("other-model".into()),
+                4 => changed
+                    .counts
+                    .notes
+                    .push("Requested service_tier: priority".into()),
+                _ => {
+                    changed.status = "failed-response".into();
+                    changed.reservation = None;
+                }
+            }
+            store.finish_model_call(&s, &changed).unwrap();
+            let streamed = store.session_model_budget_totals(&s).unwrap();
+            assert_eq!(
+                streamed,
+                totals(&store.usage_report(&s, Scope::Session).unwrap().calls)
+            );
+            let limits = match case {
+                0 => Limits {
+                    input_tokens: Some(u64::MAX),
+                    ..Default::default()
+                },
+                1 | 5 => Limits {
+                    output_tokens: Some(u64::MAX),
+                    ..Default::default()
+                },
+                _ => Limits {
+                    estimated_cost_usd: Some(f64::MAX),
+                    ..Default::default()
+                },
+            };
+            assert!(register(&store, &s, &mut pending(&s), limits, 100).is_err());
+        }
+        call.counts.input.value = Some(u64::MAX);
+        call.counts.output.value = Some(u64::MAX);
+        call.estimated_cost = Some(f64::MAX);
+        store.finish_model_call(&s, &call).unwrap();
+        let mut second = call.clone();
+        second.id = uuid::Uuid::new_v4().to_string();
+        store.begin_model_call(&s, &mut second).unwrap();
+        assert_eq!(
+            store.session_model_budget_totals(&s).unwrap(),
+            Totals {
+                requests: 2,
+                input: None,
+                output: None,
+                cost: None,
+            }
+        );
+        assert!(register(
+            &store,
+            &s,
+            &mut pending(&s),
+            Limits {
+                input_tokens: Some(u64::MAX),
+                ..Default::default()
+            },
+            100
+        )
+        .is_err());
+        let original = store.limits.clone();
+        for axis in 0..3 {
+            match axis {
+                0 => store.limits.history_events = 0,
+                1 => store.limits.blob_bytes = 1,
+                _ => store.limits.materialized_bytes = 1,
+            }
+            assert!(store.session_model_budget_totals(&s).is_err());
+            store.limits = original.clone();
+        }
+        for payload in ["{", "{}", r#"{"status":"not-sent"}"#] {
+            store
+                .db
+                .execute(
+                    "UPDATE model_calls SET payload=?1 WHERE id=?2",
+                    rusqlite::params![payload, call.id],
+                )
+                .unwrap();
+            let error = store.session_model_budget_totals(&s).unwrap_err();
+            assert!(error.to_string().contains("invalid persisted usage record"));
+            assert!(register(
+                &store,
+                &s,
+                &mut pending(&s),
+                Limits {
+                    output_tokens: Some(u64::MAX),
+                    ..Default::default()
+                },
+                100
+            )
+            .is_err());
+        }
+    }
+
+    #[test]
+    fn two_connections_cannot_overbook_token_or_cost_reservations() {
+        for axis in 0..3 {
+            let root = tempfile::tempdir().unwrap();
+            let store = Store::open(root.path()).unwrap();
+            let s = store.create("demo", "goal", "work").unwrap();
+            let call = pending(&s);
+            let input = call.counts.input.value.unwrap();
+            let limits = match axis {
+                0 => Limits {
+                    input_tokens: Some(input),
+                    ..Default::default()
+                },
+                1 => Limits {
+                    output_tokens: Some(100),
+                    ..Default::default()
+                },
+                _ => Limits {
+                    estimated_cost_usd: reserve_cost(&call, input, 100, false),
+                    ..Default::default()
+                },
+            };
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let mut threads = Vec::new();
+            for _ in 0..2 {
+                let root = root.path().to_path_buf();
+                let id = s.id.clone();
+                let limits = limits.clone();
+                let barrier = barrier.clone();
+                threads.push(std::thread::spawn(move || {
+                    let store = Store::open(&root).unwrap();
+                    let s = store.session(&id).unwrap();
+                    barrier.wait();
+                    register(&store, &s, &mut pending(&s), limits, 100).is_ok()
+                }));
+            }
+            assert_eq!(
+                threads
+                    .into_iter()
+                    .map(|t| t.join().unwrap())
+                    .filter(|ok| *ok)
+                    .count(),
+                1
+            );
+            assert_eq!(store.session_model_budget_totals(&s).unwrap().requests, 1);
+        }
     }
 
     #[test]
